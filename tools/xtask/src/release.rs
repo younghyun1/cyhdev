@@ -67,7 +67,7 @@ pub(crate) fn run(root: &Path) -> TaskResult<()> {
             "--build-arg",
             &format!("RUST_DOCKER_TAG={}", options.rust_docker_tag),
         ])
-        .args(["--output"])
+        .args(["--build-arg", "CYHDEV_BUILD_TOOLCHAIN", "--output"])
         .arg(format!("type=local,dest={}", output_directory.display()))
         .arg(".")
         .env("DOCKER_BUILDKIT", "1")

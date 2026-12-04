@@ -24,6 +24,7 @@ pub(super) fn command(program: impl AsRef<std::ffi::OsStr>, root: &Path) -> Comm
         "CARGO_HOME",
         "RUSTUP_HOME",
         "RUSTUP_TOOLCHAIN",
+        "CYHDEV_BUILD_TOOLCHAIN",
         "DOCKER_HOST",
         "DOCKER_CONTEXT",
         "DOCKER_CONFIG",

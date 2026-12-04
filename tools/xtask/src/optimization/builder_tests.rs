@@ -22,11 +22,10 @@ fn same_compiler_reuses_cache_and_new_nightly_changes_the_builder_input() -> cra
         arguments(&build(Some("nightly-2026-10-07")))
     );
     let args = arguments(&current);
-    assert!(args.windows(2).any(|pair| pair
-        == [
-            "--build-arg",
-            "OPTIMIZATION_RUST_TOOLCHAIN=nightly-2026-10-06"
-        ]));
+    assert!(
+        args.windows(2)
+            .any(|pair| pair == ["--build-arg", "CYHDEV_BUILD_TOOLCHAIN=nightly-2026-10-06"])
+    );
     assert!(args.contains(&std::ffi::OsStr::new("--pull")));
     assert!(
         !args
@@ -35,16 +34,17 @@ fn same_compiler_reuses_cache_and_new_nightly_changes_the_builder_input() -> cra
     );
     assert_eq!(current.get_current_dir(), Some(root));
     let pinned = build(None);
-    assert!(!arguments(&pinned).iter().any(|arg| {
-        arg.to_string_lossy()
-            .starts_with("OPTIMIZATION_RUST_TOOLCHAIN=")
-    }));
+    assert!(
+        !arguments(&pinned)
+            .iter()
+            .any(|arg| { arg.to_string_lossy().starts_with("CYHDEV_BUILD_TOOLCHAIN=") })
+    );
     let dockerfile = include_str!("../../../../rust-be-template/Dockerfile");
     let stage = match dockerfile.split_once(" AS optimization-builder\n") {
         Some((_, stage)) => stage,
         None => return Err(crate::TaskError("missing optimization builder".into())),
     };
-    let declaration = stage.find("ARG OPTIMIZATION_RUST_TOOLCHAIN=${RUST_VERSION}");
+    let declaration = stage.find("ARG CYHDEV_BUILD_TOOLCHAIN=${OPTIMIZATION_RUST_TOOLCHAIN}");
     let install = stage.find("rustup toolchain install \"$RUSTUP_TOOLCHAIN\"");
     let native_packages = stage.find("apt-get install");
     assert!(
@@ -53,7 +53,7 @@ fn same_compiler_reuses_cache_and_new_nightly_changes_the_builder_input() -> cra
     assert!(
         matches!((declaration, install), (Some(declaration), Some(install)) if declaration < install)
     );
-    assert!(stage.contains("RUSTUP_TOOLCHAIN=\"${OPTIMIZATION_RUST_TOOLCHAIN}\""));
+    assert!(stage.contains("RUSTUP_TOOLCHAIN=\"${CYHDEV_BUILD_TOOLCHAIN}\""));
     Ok(())
 }
 
@@ -106,6 +106,22 @@ fn wrapper_preserves_root_arguments_freshness_request_and_exit_status()
     let bin = fixture.0.join("bin");
     fs::create_dir(&root)?;
     fs::create_dir(&bin)?;
+    fs::create_dir(root.join("tools"))?;
+    fs::write(
+        root.join("tools/build-nightly.sh"),
+        include_str!("../../../build-nightly.sh"),
+    )?;
+    for (name, source) in [
+        ("curl", "#!/bin/sh\nprintf %s 2026-12-04\n"),
+        (
+            "rustup",
+            "#!/bin/sh\ntest \"$*\" = 'toolchain install nightly-2026-12-04 --profile minimal --no-self-update'\n",
+        ),
+    ] {
+        let path = bin.join(name);
+        fs::write(&path, source)?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;
+    }
     let script = root.join("build_pgo_and_bolt.sh");
     fs::write(&script, include_str!("../../../../build_pgo_and_bolt.sh"))?;
     fs::set_permissions(&script, fs::Permissions::from_mode(0o755))?;
@@ -151,6 +167,31 @@ fn wrapper_preserves_root_arguments_freshness_request_and_exit_status()
             ]
         );
         assert_eq!(stdout.lines().skip(10).collect::<Vec<_>>(), expected);
+    }
+    let regular = root.join("build.sh");
+    fs::write(&regular, include_str!("../../../../build.sh"))?;
+    for script in [&regular, &script] {
+        let invoke = || {
+            Command::new("sh")
+                .arg(script)
+                .current_dir(&fixture.0)
+                .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+                .env("RUSTUP_TOOLCHAIN", "stable")
+                .output()
+        };
+        fs::write(
+            &cargo,
+            "#!/bin/sh\nprintf '%s %s' \"$RUSTUP_TOOLCHAIN\" \"$CYHDEV_BUILD_TOOLCHAIN\"\n",
+        )?;
+        let result = invoke()?;
+        assert!(result.status.success());
+        assert_eq!(result.stdout, b"nightly-2026-12-04 nightly-2026-12-04");
+        let curl = bin.join("curl");
+        fs::write(&curl, "#!/bin/sh\nexit 22\n")?;
+        let failed = invoke()?;
+        assert_eq!(failed.status.code(), Some(22));
+        assert!(failed.stdout.is_empty());
+        fs::write(curl, "#!/bin/sh\nprintf %s 2026-12-04\n")?;
     }
     Ok(())
 }

@@ -57,7 +57,7 @@ pub(super) fn builder_command(
     if let Some(toolchain) = toolchain {
         command.args([
             "--build-arg",
-            &format!("OPTIMIZATION_RUST_TOOLCHAIN={toolchain}"),
+            &format!("CYHDEV_BUILD_TOOLCHAIN={toolchain}"),
         ]);
     }
     command.arg(".");

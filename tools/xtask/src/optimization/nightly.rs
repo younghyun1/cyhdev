@@ -20,6 +20,13 @@ pub(super) fn requested() -> TaskResult<Option<String>> {
             ));
         }
     }
+    if let Some(toolchain) = env::var_os("CYHDEV_BUILD_TOOLCHAIN") {
+        let name = toolchain.to_string_lossy();
+        if name.strip_prefix("nightly-").is_some_and(valid_date) {
+            return Ok(Some(name.into_owned()));
+        }
+        return Err(TaskError("invalid dated build toolchain".into()));
+    }
     let manifest = match process::output(&mut manifest_command()) {
         Ok(manifest) => manifest,
         Err(error) => {

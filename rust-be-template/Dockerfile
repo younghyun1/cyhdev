@@ -17,9 +17,10 @@ ARG ALPINE_DOCKER_TAG=3.23@sha256:85fe1e81d6758c208f3e1eed4338a1997e19d4be002d4d
 # wasm-opt silently, so the build step checks both first.
 FROM rustlang/rust:${RUST_ALPINE_DOCKER_TAG} AS eu5-wasm
 ARG WASM_PACK_VERSION=0.15.0
-ENV RUSTUP_TOOLCHAIN="${RUST_VERSION}"
-RUN apk add --no-cache binaryen clang lld musl-dev git ca-certificates make perl \
-    && rustup target add wasm32-unknown-unknown --toolchain "$RUSTUP_TOOLCHAIN" \
+RUN apk add --no-cache binaryen clang lld musl-dev git ca-certificates make perl
+ARG CYHDEV_BUILD_TOOLCHAIN=${RUST_VERSION}
+ENV RUSTUP_TOOLCHAIN="${CYHDEV_BUILD_TOOLCHAIN}"
+RUN rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown \
     && cargo install wasm-pack --version "$WASM_PACK_VERSION" --locked
 # Must equal the wasm-bindgen version in vendor/eu5-location-filter/Cargo.lock;
 # the build step rejects a mismatch after the submodule moves.
@@ -108,15 +109,14 @@ ARG APP_NAME
 ENV RUST_MIN_STACK=33554432
 ARG RUST_TARGET=x86_64-unknown-linux-gnu
 ARG RUST_TARGET_CPU=znver3
-# Bind Cargo and rustup to the dated nightly contained by the freshly pulled
-# image. Otherwise rust-toolchain.toml selects a second, mutable nightly alias.
-ENV RUSTUP_TOOLCHAIN="${RUST_VERSION}"
 WORKDIR /workspace
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ca-certificates clang git gzip libpq-dev libzstd-dev lld make perl pkg-config zstd \
-    && rm -rf /var/lib/apt/lists/* \
-    && rustup component add rust-src --toolchain "$RUSTUP_TOOLCHAIN"
+    && rm -rf /var/lib/apt/lists/*
+ARG CYHDEV_BUILD_TOOLCHAIN=${RUST_VERSION}
+ENV RUSTUP_TOOLCHAIN="${CYHDEV_BUILD_TOOLCHAIN}"
+RUN rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rust-src
 COPY . ./
 COPY --from=frontend /workspace/solid-csr-spa-template/dist/ solid-csr-spa-template/dist/
 ARG APP_BUILD_EPOCH
@@ -157,7 +157,8 @@ RUN apt-get update \
     && test -s /usr/lib/llvm-19/lib/libbolt_rt_instr.a
 # A new nightly invalidates Rust layers while retaining the native tool packages.
 ARG OPTIMIZATION_RUST_TOOLCHAIN=${RUST_VERSION}
-ENV RUSTUP_TOOLCHAIN="${OPTIMIZATION_RUST_TOOLCHAIN}"
+ARG CYHDEV_BUILD_TOOLCHAIN=${OPTIMIZATION_RUST_TOOLCHAIN}
+ENV RUSTUP_TOOLCHAIN="${CYHDEV_BUILD_TOOLCHAIN}"
 RUN rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rust-src --component llvm-tools-preview
 COPY . ./
 COPY --from=frontend /workspace/solid-csr-spa-template/dist/ solid-csr-spa-template/dist/

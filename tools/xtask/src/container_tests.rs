@@ -143,8 +143,7 @@ fn container_build_epochs_follow_stable_dependency_layers() {
     let artifact_start = required_index(dockerfile, "FROM scratch AS artifact");
     let host = &dockerfile[host_start..artifact_start];
     assert!(
-        required_index(host, "rustup component add rust-src")
-            < required_index(host, "ARG APP_BUILD_EPOCH")
+        required_index(host, "--component rust-src") < required_index(host, "ARG APP_BUILD_EPOCH")
     );
     assert!(
         required_index(host, "COPY --from=frontend") < required_index(host, "ARG APP_BUILD_EPOCH")
