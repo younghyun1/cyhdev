@@ -21,11 +21,11 @@ diesel-async = { version = "0.10.0", features = ["bb8", "postgres"] }
 uuid = { version = "1.29.3", features = ["serde", "v4"] }
 zeroize = "1.9.2"
 axum = { version = "0.8.9", features = ["ws"] }
-rustls = "0.23.46"
+rustls = "0.23.48"
 tokio-rustls = "0.26.6"
 openidconnect = { version = "4.1.0", default-features = false }
 base64 = "0.23.1"
-sha2 = "0.11.1"
+sha2 = "0.11.3"
 futures-util = { version = "0.3.34", features = ["sink"] }
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 reqwest = { version = "0.13.5", features = ["json"] }

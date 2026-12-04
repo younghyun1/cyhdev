@@ -124,7 +124,7 @@ uuid = { version = "1.29.3", features = [
     "zerocopy",
     "fast-rng",
 ] }
-ipnet = "2.12.2"
+ipnet = "2.12.3"
 
 # regex/verification
 # regex = { version = "1.11.1", features = ["perf-dfa-full"] }
@@ -135,8 +135,8 @@ argon2 = "0.6.0"
 base64 = "0.23.1"
 getrandom = "0.4.3"
 rand = "0.10"
-rustls = { version = "0.23.46", features = [] }
-sha2 = "0.11.1"
+rustls = { version = "0.23.48", features = [] }
+sha2 = "0.11.3"
 time = "0.3.55"
 zeroize = { version = "1.9.2", features = ["derive"] }
 
@@ -144,7 +144,7 @@ zeroize = { version = "1.9.2", features = ["derive"] }
 mimalloc.workspace = true
 
 # email
-lettre = { version = "0.11.24", default-features = false, features = [
+lettre = { version = "0.11.25", default-features = false, features = [
     "builder",
     "hostname",
     "pool",
@@ -175,7 +175,7 @@ tempfile = "3.27.0"
 
 # markdown
 # Only the library renderer is used; CLI and syntax-highlighter defaults add unused parsers.
-comrak = { version = "1.2.0", default-features = false, features = ["shortcodes"] }
+comrak = { version = "1.3.0", default-features = false, features = ["shortcodes"] }
 ansi-to-html = "0.2.4"
 
 # full-text search
@@ -195,20 +195,20 @@ memmap2 = "0.9.12"
 
 # aws
 # Preserve S3 defaults except its legacy rustls feature, which pulls Hyper 0.14/Rustls 0.21.
-aws-sdk-s3 = { version = "1.161.0", default-features = false, features = [
+aws-sdk-s3 = { version = "1.163.0", default-features = false, features = [
     "behavior-version-latest",
     "default-https-client",
     "http-1x",
     "rt-tokio",
     "sigv4a",
 ] }
-aws-config = { version = "1.13.3", features = [
+aws-config = { version = "1.13.4", features = [
     "default-https-client",
     "behavior-version-latest",
 ] }
 aws-types = "1.7.0"
-rtc = "0.21.1"
-webrtc = "0.21.1"
+rtc = "0.21.2"
+webrtc = "0.21.2"
 nutype = "0.8.0"
 
 # enable for dockerization?
@@ -223,8 +223,8 @@ serde_json.workspace = true
 libc = { version = "0.2.191", features = [] }
 
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
-zstd = { version = "0.14.4", features = ["fat-lto", "zstdmt", "pkg-config"] }
+zstd = { version = "0.14.5", features = ["fat-lto", "zstdmt", "pkg-config"] }
 
 [target.'cfg(all(target_os = "linux", target_env = "musl"))'.dependencies]
-zstd = { version = "0.14.4", features = ["zstdmt"] }
-pq-sys = { version = "0.7.9", default-features = false, features = ["bundled_without_openssl"] }
+zstd = { version = "0.14.5", features = ["zstdmt"] }
+pq-sys = { version = "0.7.10", default-features = false, features = ["bundled_without_openssl"] }

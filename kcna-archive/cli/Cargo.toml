@@ -14,7 +14,7 @@ path = "src/main.rs"
 
 [dependencies]
 kcna-archive-core = { path = "../core", features = ["diesel"] }
-clap = { version = "4.6.9", default-features = false, features = ["derive", "error-context", "help", "std", "usage"] }
+clap = { version = "4.6.10", default-features = false, features = ["derive", "error-context", "help", "std", "usage"] }
 # postgres_backend, not postgres: the importer talks to PostgreSQL through
 # diesel-async and needs no libpq of its own. `without-deprecated` is left
 # off on purpose: Cargo unifies features across a workspace build, and that
@@ -26,7 +26,7 @@ diesel_migrations = { version = "2.4.0", default-features = false, features = ["
 encoding_rs = "0.8.44"
 futures = { version = "0.3.34", default-features = false, features = ["async-await", "std"] }
 hex = "0.4.3"
-jiff = { version = "1.0.3", features = ["serde"] }
+jiff = { version = "1.1.0", features = ["serde"] }
 mimalloc.workspace = true
 nutype = { version = "0.8.0", default-features = false, features = ["serde", "std"] }
 regex = "1.13.2"
@@ -34,7 +34,7 @@ reqwest = { version = "0.13.5", default-features = false, features = ["brotli", 
 scraper = { version = "0.29.0", default-features = false }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json.workspace = true
-sha2 = "0.11.1"
+sha2 = "0.11.3"
 tantivy = { version = "0.27.0", default-features = false, features = ["lz4-compression", "mmap", "zstd-compression"] }
 thiserror = "2.0.21"
 time = { version = "0.3.55", default-features = false, features = ["formatting", "macros", "parsing", "std"] }
