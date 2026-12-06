@@ -1,4 +1,4 @@
-use super::super::observation_gate::Phase;
+use super::super::observation_gate::{COOLDOWN, Phase};
 use super::*;
 use crate::features::minecraft::domain::prediction::GENERATOR_REVISION;
 use serde_json::{Value, json};
@@ -178,19 +178,31 @@ async fn all_generated_preview_skips_worker_and_never_serializes_seed() -> anyho
 }
 
 #[tokio::test]
-async fn cancelled_preview_preserves_shared_reservation() -> anyhow::Result<()> {
+async fn cancelled_preview_holds_the_slot_until_paper_answers() -> anyhow::Result<()> {
     let path = std::env::temp_dir().join(format!("cyhdev-pred-{}.sock", uuid::Uuid::new_v4()));
     let listener = tokio::net::UnixListener::bind(&path)?;
     let mut service = WorldQueryService::from_path(Some(path.clone()))?;
     service.predictor = Some("/unused".into());
     let (sent, received) = tokio::sync::oneshot::channel();
+    let (finish_tx, finish_rx) = tokio::sync::oneshot::channel::<()>();
     let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await?;
-        let mut line = String::new();
-        let mut reader = BufReader::new(stream);
-        reader.read_line(&mut line).await?;
-        let _ = sent.send(());
-        std::future::pending::<()>().await;
+        let mut first = Some((sent, finish_rx));
+        // The preview reads coverage before and after its prediction.
+        for _ in 0..2 {
+            let (stream, _) = listener.accept().await?;
+            let mut line = String::new();
+            let mut reader = BufReader::new(stream);
+            reader.read_line(&mut line).await?;
+            if let Some((sent, finish)) = first.take() {
+                let _ = sent.send(());
+                finish.await?;
+            }
+            let reply = context("generated", now_ms()?);
+            reader
+                .get_mut()
+                .write_all(format!("{reply}\n").as_bytes())
+                .await?;
+        }
         Ok::<_, anyhow::Error>(())
     });
     let mut operation = Box::pin(service.predict(query()));
@@ -198,18 +210,32 @@ async fn cancelled_preview_preserves_shared_reservation() -> anyhow::Result<()> 
         result = &mut operation => { result?; anyhow::bail!("Preview completed without context"); }
         result = received => { result?; }
     }
+    // The caller goes away while Paper is still working: the slot stays held.
     drop(operation);
-    let Some(Phase::Reserved { until }) = service.gate.phase() else {
-        anyhow::bail!("a cancelled preview must leave its reservation in place");
-    };
-    assert!(until.saturating_duration_since(Instant::now()) > Duration::from_secs(19));
+    assert_eq!(service.gate.phase(), None);
     assert!(matches!(
         service
             .query(crate::features::minecraft::domain::map_query::MapQuery::Catalog)
             .await,
         Err(MapError::Busy)
     ));
-    server.abort();
+    let released = Instant::now();
+    finish_tx
+        .send(())
+        .map_err(|()| anyhow::anyhow!("the peer stopped before replying"))?;
+    // Paper's answers end the preview and start the ordinary cooldown, not a full reservation.
+    let until = loop {
+        match service.gate.phase() {
+            Some(Phase::CoolingDown { until }) => break until,
+            Some(phase) => anyhow::bail!("unexpected phase after the reply: {phase:?}"),
+            None if released.elapsed() > Duration::from_secs(5) => {
+                anyhow::bail!("the slot was not released after the reply")
+            }
+            None => tokio::time::sleep(Duration::from_millis(10)).await,
+        }
+    };
+    assert!(until <= Instant::now() + COOLDOWN);
+    server.await??;
     tokio::fs::remove_file(path).await?;
     Ok(())
 }

@@ -13,7 +13,9 @@ use crate::features::minecraft::{
     error::MapError,
 };
 use std::{
+    future::Future,
     path::{Path, PathBuf},
+    sync::Arc,
     time::Duration,
 };
 use tokio::{
@@ -33,7 +35,7 @@ pub(super) const CATALOG_TTL: Duration = Duration::from_secs(30);
 pub struct WorldQueryService {
     pub(super) path: Option<PathBuf>,
     pub(super) predictor: Option<PathBuf>,
-    pub(super) prediction_cache: super::prediction_cache::PredictionCache,
+    pub(super) prediction_cache: Arc<super::prediction_cache::PredictionCache>,
     pub(super) gate: ObservationGate,
     /// One slot, replaced in place; response validation bounds it to sixteen worlds and
     /// 4096 block identifiers.
@@ -68,7 +70,7 @@ impl WorldQueryService {
         Ok(Self {
             path,
             predictor: None,
-            prediction_cache: super::prediction_cache::PredictionCache::new(),
+            prediction_cache: Arc::new(super::prediction_cache::PredictionCache::new()),
             gate: ObservationGate::new(),
             catalog: RwLock::new(None),
         })
@@ -116,23 +118,32 @@ impl WorldQueryService {
 }
 
 /// Finish the exchange even when the HTTP caller goes away.
-///
-/// Paper cannot see a browser disconnect and keeps working, so the slot must stay taken
-/// until it answers. A task that owns the reservation waits for that answer and then
-/// starts the cooldown; a cancelled request therefore frees the slot one cooldown after
-/// Paper is done, instead of leaving a reservation for the whole deadline. The discarded
-/// reply is bounded by the reply limit, the deadline and the single slot.
 async fn exchange_detached(
     reservation: Reservation,
     path: PathBuf,
     request: Vec<u8>,
 ) -> Option<Vec<u8>> {
+    run_reserved(reservation, async move { exchange(&path, &request).await }).await
+}
+
+/// Runs `work` to its end on a task that owns the reservation, then starts the cooldown.
+///
+/// Paper cannot see a browser disconnect and keeps working, so the slot must stay taken
+/// until it answers. A cancelled request therefore frees the slot one cooldown after the
+/// work is done, instead of leaving a reservation for the whole deadline. A discarded
+/// result is bounded by the reply limit, the deadline and the single slot. `None` means
+/// the work failed, missed the deadline, or ended without answering.
+pub(super) async fn run_reserved<T, F>(reservation: Reservation, work: F) -> Option<T>
+where
+    T: Send + 'static,
+    F: Future<Output = anyhow::Result<T>> + Send + 'static,
+{
     let (reply, response) = oneshot::channel();
     tokio::spawn(async move {
-        let result = tokio::time::timeout(OPERATION_DEADLINE, exchange(&path, &request)).await;
+        let result = tokio::time::timeout(OPERATION_DEADLINE, work).await;
         reservation.finish(COOLDOWN);
         let _ = reply.send(match result {
-            Ok(Ok(bytes)) => Some(bytes),
+            Ok(Ok(value)) => Some(value),
             Ok(Err(_)) | Err(_) => None,
         });
     });
