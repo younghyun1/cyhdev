@@ -11,12 +11,14 @@ use rtc::media_stream::MediaStreamTrack;
 use rtc::rtcp::payload_feedbacks::full_intra_request::FullIntraRequest;
 use rtc::rtcp::payload_feedbacks::picture_loss_indication::PictureLossIndication;
 use rtc::rtp::Packet;
+use rtc::shared::marshal::MarshalSize;
 use tokio::sync::{broadcast, watch};
-use tracing::debug;
+use tracing::{debug, warn};
 use webrtc::media_stream::track_local::static_rtp::TrackLocalStaticRTP;
 use webrtc::media_stream::track_local::{TrackLocal, TrackLocalEvent};
 use webrtc::media_stream::track_remote::{TrackRemote, TrackRemoteEvent};
 
+use super::ingress_limit::{RtpIngressBudget, RtpIngressLimiter};
 use crate::features::live_chat::domain::rtc::MediaKind;
 
 /// Number of RTP packets retained for each subscriber before old packets drop.
@@ -115,8 +117,16 @@ fn keyframe_request_due(now_ms: u64, last_ms: u64) -> bool {
 }
 
 /// Poll one publisher track and distribute its RTP packets to subscribers.
+///
+/// Packets above the track's ingress budget are dropped here, before the
+/// fan-out: each forwarded packet is encrypted and sent once per other
+/// participant, so this is where one publisher's rate becomes everyone's cost.
 pub fn spawn_rtp_publish(remote: Arc<dyn TrackRemote>, publication: Arc<RtcPublication>) {
     tokio::spawn(async move {
+        let mut limiter = RtpIngressLimiter::new(
+            RtpIngressBudget::for_kind(publication.kind),
+            tokio::time::Instant::now(),
+        );
         let mut closed = publication.closed.subscribe();
         while !*closed.borrow() {
             let event = tokio::select! {
@@ -126,7 +136,18 @@ pub fn spawn_rtp_publish(remote: Arc<dyn TrackRemote>, publication: Arc<RtcPubli
             let Some(event) = event else { break };
             match event {
                 TrackRemoteEvent::OnRtpPacket(packet) => {
-                    let _ = publication.rtp_tx.send(packet);
+                    let now = tokio::time::Instant::now();
+                    if limiter.admit(packet.marshal_size(), now) {
+                        let _ = publication.rtp_tx.send(packet);
+                    }
+                    if let Some(dropped) = limiter.take_drop_report(now) {
+                        warn!(
+                            dropped,
+                            kind = ?publication.kind,
+                            media_ssrc = publication.media_ssrc,
+                            "Dropped publisher RTP above the ingress budget"
+                        );
+                    }
                 }
                 TrackRemoteEvent::OnEnded | TrackRemoteEvent::OnError => break,
                 _ => {}
