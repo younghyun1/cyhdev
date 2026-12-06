@@ -81,6 +81,16 @@ describe("post editor load state", () => {
     expect(readPost).toHaveBeenCalledTimes(2);
   });
 
+  it("shows the error and the retry for a failure that carries no message", async () => {
+    readPost.mockRejectedValueOnce(new Error(""));
+    readPost.mockResolvedValueOnce(loaded());
+    const { container } = render(() => <EditPostPage />);
+    expect((await screen.findByRole("alert")).textContent).toContain("Failed to load post.");
+    expect(container.querySelector("form")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(((await screen.findByPlaceholderText("Title")) as HTMLInputElement).value).toBe("Existing title");
+  });
+
   it("treats an unsuccessful answer as a failed load", async () => {
     readPost.mockResolvedValue({ success: false, data: null, meta: {} });
     const { container } = render(() => <EditPostPage />);
