@@ -73,8 +73,11 @@ pub(crate) fn run_frontend_checks(root: &Path) -> TaskResult<()> {
             .args(["ci", "--no-audit", "--no-fund"])
             .current_dir(&frontend),
     )?;
-    let checks: [(&str, &[&str]); 5] = [
+    let checks: [(&str, &[&str]); 6] = [
         ("typecheck", &["run", "typecheck"]),
+        // The application project does not cover the browser specs, the build
+        // plugin, or the Vite and Playwright configuration; this one does.
+        ("tooling typecheck", &["run", "typecheck:tooling"]),
         ("lint", &["run", "lint", "--", "--max-warnings", "0"]),
         ("unit tests", &["run", "test"]),
         ("optimization driver", &["run", "optimization:check"]),
