@@ -1,6 +1,6 @@
 //! Atomic full-profile updates for active accounts.
 
-use diesel::{ExpressionMethods, OptionalExtension, QueryDsl, SelectableHelper, dsl::exists};
+use diesel::{ExpressionMethods, OptionalExtension, QueryDsl, SelectableHelper};
 use diesel_async::{AsyncConnection, RunQueryDsl};
 use jiff::Timestamp;
 use jiff_diesel::ToDiesel;
@@ -11,11 +11,11 @@ use crate::{
         domain::account::{AccountProfile, ProfileUpdateCommand},
         error::AccountError,
         repository::{
-            account_repository::AccountRepository, records::AccountProfileRecord,
-            registration::USER_NAME_UNIQUE_CONSTRAINT,
+            account_repository::AccountRepository, geography::ensure_account_geography,
+            records::AccountProfileRecord, registration::USER_NAME_UNIQUE_CONSTRAINT,
         },
     },
-    schema::{iso_country, iso_country_subdivision, iso_language, users},
+    schema::users,
 };
 
 impl AccountRepository {
@@ -45,31 +45,13 @@ impl AccountRepository {
                     return Err(AccountError::AccountChanged);
                 }
 
-                let subdivision_id = command.subdivision.unwrap_or(i32::MIN);
-                let (country_exists, language_exists, subdivision_exists) = diesel::select((
-                    exists(
-                        iso_country::table
-                            .filter(iso_country::country_code.eq(command.country))
-                            .filter(iso_country::is_country.eq(true)),
-                    ),
-                    exists(
-                        iso_language::table
-                            .filter(iso_language::language_code.eq(command.language)),
-                    ),
-                    exists(
-                        iso_country_subdivision::table
-                            .filter(iso_country_subdivision::subdivision_id.eq(subdivision_id))
-                            .filter(iso_country_subdivision::country_code.eq(command.country)),
-                    ),
-                ))
-                .get_result::<(bool, bool, bool)>(&mut *connection)
+                ensure_account_geography(
+                    connection,
+                    command.country,
+                    command.language,
+                    command.subdivision,
+                )
                 .await?;
-                if !country_exists
-                    || !language_exists
-                    || (command.subdivision.is_some() && !subdivision_exists)
-                {
-                    return Err(AccountError::InvalidAccountGeography);
-                }
 
                 diesel::update(users::table.filter(users::user_id.eq(user_id)))
                     .set((

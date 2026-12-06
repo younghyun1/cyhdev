@@ -6,6 +6,7 @@ pub mod authorization_mutations;
 pub mod authorization_queries;
 pub mod authorization_records;
 pub mod forum_authority;
+mod geography;
 pub mod hard_purge;
 pub mod lifecycle;
 pub mod media_cleanup;

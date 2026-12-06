@@ -14,6 +14,7 @@ use crate::{
         error::AccountError,
         repository::{
             account_repository::AccountRepository,
+            geography::ensure_account_geography,
             records::{NewAccountRecord, NewEmailVerificationTokenRecord, NewUserRoleRecord},
             sql_functions::lower,
         },
@@ -22,6 +23,10 @@ use crate::{
 };
 
 impl AccountRepository {
+    /// Inserts the account, its default role, and its verification token atomically.
+    ///
+    /// Geography is validated first, so an invalid code is refused identically whether or
+    /// not the email is already registered.
     pub async fn register_account(
         &self,
         registration: &NewAccountRegistration,
@@ -38,7 +43,14 @@ impl AccountRepository {
         };
 
         let transaction_result = connection
-            .transaction::<(), diesel::result::Error, _>(async |connection| {
+            .transaction::<(), AccountError, _>(async |connection| {
+                ensure_account_geography(
+                    connection,
+                    account.country,
+                    account.language,
+                    account.subdivision,
+                )
+                .await?;
                 let user_id = diesel::insert_into(users::table)
                     .values(new_account)
                     .returning(users::user_id)
@@ -53,11 +65,12 @@ impl AccountRepository {
                     .execute(&mut *connection)
                     .await?;
 
-                insert_verification_token(connection, user_id, registration).await
+                insert_verification_token(connection, user_id, registration).await?;
+                Ok(())
             })
             .await;
 
-        transaction_result.map_err(classify_registration_error)
+        transaction_result.map_err(classify_transaction_error)
     }
 
     /// Settles a signup whose email already exists.
@@ -75,6 +88,15 @@ impl AccountRepository {
         let account = &registration.account;
         let result = connection
             .transaction::<DuplicateRegistration, AccountError, _>(async move |connection| {
+                // Checked before the email is looked up, so the outcome for invalid
+                // geography does not depend on whether that email is verified.
+                ensure_account_geography(
+                    connection,
+                    account.country,
+                    account.language,
+                    account.subdivision,
+                )
+                .await?;
                 let existing = users::table
                     .filter(lower(users::user_email).eq(lower(&account.user_email)))
                     .filter(users::user_deleted_at.is_null())
@@ -120,10 +142,15 @@ impl AccountRepository {
                 Ok(DuplicateRegistration::ReplacedUnverified { user_id })
             })
             .await;
-        result.map_err(|error| match error {
-            AccountError::Mutation(error) => classify_registration_error(error),
-            error => error,
-        })
+        result.map_err(classify_transaction_error)
+    }
+}
+
+/// Names the identity conflict behind a failed registration statement, if there is one.
+fn classify_transaction_error(error: AccountError) -> AccountError {
+    match error {
+        AccountError::Mutation(error) => classify_registration_error(error),
+        error => error,
     }
 }
 
