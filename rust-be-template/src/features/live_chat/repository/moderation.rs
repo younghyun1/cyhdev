@@ -23,9 +23,7 @@ impl LiveChatRepository {
                     .await
                     .map_err(|error| match error {
                         ActiveUserWriteError::Inactive => LiveChatError::Unauthorized,
-                        ActiveUserWriteError::Denied | ActiveUserWriteError::TargetNotFound => {
-                            LiveChatError::Forbidden
-                        }
+                        ActiveUserWriteError::Denied => LiveChatError::Forbidden,
                         ActiveUserWriteError::Database(error) => LiveChatError::Database(error),
                     })?;
                 diesel::update(

@@ -23,10 +23,6 @@ pub enum ActiveUserWriteError {
     Inactive,
     #[error("authenticated account cannot mutate this content")]
     Denied,
-    /// Never produced by the locks in this module. It stays because callers
-    /// match this enum exhaustively; it can go once none of them names it.
-    #[error("content target does not exist")]
-    TargetNotFound,
     #[error("content write failed: {0}")]
     Database(#[from] diesel::result::Error),
 }

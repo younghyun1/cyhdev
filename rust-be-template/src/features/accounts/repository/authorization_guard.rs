@@ -52,11 +52,9 @@ pub(super) async fn lock_current_owner(
     match lock_active_superuser(connection, requester_id).await {
         Ok(()) => Ok(()),
         Err(ActiveUserWriteError::Database(error)) => Err(AccountError::Mutation(error)),
-        Err(
-            ActiveUserWriteError::Inactive
-            | ActiveUserWriteError::Denied
-            | ActiveUserWriteError::TargetNotFound,
-        ) => Err(AccountError::HardPurgeRequesterUnauthorized),
+        Err(ActiveUserWriteError::Inactive | ActiveUserWriteError::Denied) => {
+            Err(AccountError::HardPurgeRequesterUnauthorized)
+        }
     }
 }
 
