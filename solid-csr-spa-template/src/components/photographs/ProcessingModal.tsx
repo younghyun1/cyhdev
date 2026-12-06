@@ -4,8 +4,7 @@
 // module-scoped batch store directly. Reuses the page's `.modal-overlay` /
 // `.modal-content` shell plus a `.processing-modal` rule in styles/photographs.css.
 
-import { Show, createMemo } from "solid-js";
-import { Key } from "@solid-primitives/keyed";
+import { For, Show, createMemo } from "solid-js";
 import {
   batches,
   clearFinishedBatches,
@@ -95,7 +94,9 @@ export default function ProcessingModal(props: ProcessingModalProps) {
             fallback={<p class={pageStyles.muted}>{t("photos.batch_no_active")}</p>}
           >
             <div class="flex flex-col gap-5">
-              <Key each={visibleBatches()} by={(entry) => entry.batch_id}>
+              {/* Keyed by identifier: each poll replaces a batch's status object, and a row
+                  that stays must show the new one without being rebuilt. */}
+              <For each={visibleBatches()} keyed={(entry) => entry.batch_id}>
                 {(entry) => (
                   <div class={`${pageStyles.card} p-4`}>
                     <p class="text-sm font-semibold mb-2" aria-live="polite">
@@ -112,9 +113,9 @@ export default function ProcessingModal(props: ProcessingModalProps) {
                       />
                     </div>
                     <div class="flex flex-wrap gap-2">
-                      <Key
+                      <For
                         each={entry().status?.items ?? []}
-                        by={(item) => item.item_id}
+                        keyed={(item) => item.item_id}
                       >
                         {(item) => (
                           <span
@@ -126,11 +127,11 @@ export default function ProcessingModal(props: ProcessingModalProps) {
                             {" · " + t(STATUS_LABEL[item().status.status])}
                           </span>
                         )}
-                      </Key>
+                      </For>
                     </div>
                   </div>
                 )}
-              </Key>
+              </For>
             </div>
           </Show>
       </MobileDialog>

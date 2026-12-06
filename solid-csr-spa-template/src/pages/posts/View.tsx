@@ -7,7 +7,6 @@ import {
   createStore,
   isPending,
 } from "solid-js";
-import { Key } from "@solid-primitives/keyed";
 import { createKeyedStore } from "../../state/keyed_store";
 import { mergeCommentPages } from "../../utils/commentPages";
 import { useParams, useNavigate } from "@solidjs/router";
@@ -589,7 +588,7 @@ function PostView(props: { readonly postKey: string }) {
     // Keyed by comment_id so a sort change reorders existing DOM nodes instead of
     // tearing the whole tree down and rebuilding it.
     return (
-      <Key each={comments} by={(c) => c.comment_id}>
+      <For each={comments} keyed={(c) => c.comment_id}>
         {(comment) => {
           const voteState = () =>
             optimisticVotes.comments[comment().comment_id]?.vote_state ??
@@ -795,7 +794,7 @@ function PostView(props: { readonly postKey: string }) {
             </div>
           );
         }}
-      </Key>
+      </For>
     );
   }
 
