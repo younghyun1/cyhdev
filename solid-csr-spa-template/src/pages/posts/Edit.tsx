@@ -37,6 +37,20 @@ const markdownContentFromMetadata = (metadata: unknown): string | null => {
   return typeof markdownContent === "string" ? markdownContent : null;
 };
 
+/**
+ * Whether the post being edited has arrived. The form exists only in `ready`,
+ * which also carries the post's canonical UUID: the route parameter may be a
+ * slug, which the read endpoint accepts and the update endpoint does not.
+ */
+type EditorLoad =
+  | { readonly kind: "loading" }
+  | { readonly kind: "failed"; readonly message: string }
+  | {
+      readonly kind: "ready";
+      readonly postId: string;
+      readonly initialPublished: boolean;
+    };
+
 export default function EditPostPage() {
   const params = useParams();
   const navigate = useNavigate();
@@ -45,65 +59,68 @@ export default function EditPostPage() {
   const [tags, setTags] = createSignal("");
   const [body, setBody] = createSignal("");
   const [isPublished, setIsPublished] = createSignal(true);
-  const [initialPublished, setInitialPublished] = createSignal<boolean | null>(
-    null,
-  );
   const [isSubmitting, setIsSubmitting] = createSignal(false);
-  const [isLoading, setIsLoading] = createSignal(true);
-  const [error, setError] = createSignal<string | null>(null);
-  // Canonical post UUID from the loaded post. The route param may be a slug
-  // (read endpoint accepts both), but updatePost parses post_id as a UUID.
-  const [canonicalPostId, setCanonicalPostId] = createSignal<string | null>(
-    null,
-  );
+  const [load, setLoad] = createSignal<EditorLoad>({ kind: "loading" });
+  const [submitError, setSubmitError] = createSignal<string | null>(null);
+  const ready = () => {
+    const current = load();
+    return current.kind === "ready" ? current : null;
+  };
+  const failure = () => {
+    const current = load();
+    return current.kind === "failed" ? current.message : null;
+  };
 
-  onSettled(() => {
-    void (async () => {
-      const postId = params.post_id;
-      if (!postId) {
-        setError(t("blog.post.no_id"));
-        setIsLoading(false);
+  const loadPost = async (): Promise<void> => {
+    const postId = params.post_id;
+    if (!postId) {
+      setLoad({ kind: "failed", message: t("blog.post.no_id") });
+      return;
+    }
+    setLoad({ kind: "loading" });
+    try {
+      const res = await blogApi.readPost(postId);
+      if (!res.success || !res.data) {
+        setLoad({ kind: "failed", message: t("blog.post.failed_load") });
         return;
       }
+      const post = res.data.post;
+      setTitle(post.post_title);
+      setIsPublished(post.post_is_published);
+      const markdownFromMetadata = markdownContentFromMetadata(
+        post.post_metadata,
+      );
+      setBody(
+        typeof markdownFromMetadata === "string" &&
+          markdownFromMetadata.trim().length > 0
+          ? markdownFromMetadata
+          : normalizeMarkdown(post.post_content),
+      );
+      setTags((res.data.post_tags ?? []).join(", "));
+      setLoad({
+        kind: "ready",
+        postId: post.post_id,
+        initialPublished: post.post_is_published,
+      });
+    } catch (e: unknown) {
+      setLoad({
+        kind: "failed",
+        message: e instanceof Error ? e.message : t("blog.post.failed_load"),
+      });
+    }
+  };
 
-      try {
-        const res = await blogApi.readPost(postId);
-        if (res.success && res.data) {
-          const post = res.data.post;
-          setCanonicalPostId(post.post_id);
-          setTitle(post.post_title);
-          setIsPublished(post.post_is_published);
-          setInitialPublished(post.post_is_published);
-          const markdownFromMetadata = markdownContentFromMetadata(
-            post.post_metadata,
-          );
-          if (
-            typeof markdownFromMetadata === "string" &&
-            markdownFromMetadata.trim().length > 0
-          ) {
-            setBody(markdownFromMetadata);
-          } else {
-            setBody(normalizeMarkdown(post.post_content));
-          }
-          // Load tags from response
-          if (res.data.post_tags && res.data.post_tags.length > 0) {
-            setTags(res.data.post_tags.join(", "));
-          }
-        } else {
-          setError(t("blog.post.failed_load"));
-        }
-      } catch (e: unknown) {
-        setError(e instanceof Error ? e.message : t("blog.post.failed_load"));
-      } finally {
-        setIsLoading(false);
-      }
-    })();
+  onSettled(() => {
+    void loadPost();
   });
 
   const handleSubmit = async (e: Event) => {
     e.preventDefault();
+    // Only a loaded post can be saved: an empty form must never replace it.
+    const loaded = ready();
+    if (!loaded) return;
     setIsSubmitting(true);
-    setError(null);
+    setSubmitError(null);
 
     const postTags = tags()
       .split(",")
@@ -117,10 +134,7 @@ export default function EditPostPage() {
     } satisfies UpdatePostRequest;
 
     try {
-      const res = await blogApi.updatePost(
-        request,
-        canonicalPostId() ?? params.post_id!,
-      );
+      const res = await blogApi.updatePost(request, loaded.postId);
       if (res.success) {
         navigate(
           `/blog/${encodeURIComponent(res.data.post_slug || res.data.post_id)}`,
@@ -129,10 +143,12 @@ export default function EditPostPage() {
           },
         );
       } else {
-        setError(t("blog.post.failed_update"));
+        setSubmitError(t("blog.post.failed_update"));
       }
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : t("blog.post.failed_update"));
+      setSubmitError(
+        e instanceof Error ? e.message : t("blog.post.failed_update"),
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -146,11 +162,34 @@ export default function EditPostPage() {
             {t("page.blog.edit_title")}
           </h2>
 
-          <Show when={isLoading()}>
+          <Show when={load().kind === "loading"}>
             <div class={pageStyles.muted}>{t("blog.loading_posts")}</div>
           </Show>
 
-          <Show when={!isLoading()}>
+          <Show when={failure()}>
+            <div class="flex flex-col gap-4">
+              <div class={pageStyles.alertError} role="alert" dir="auto">
+                {failure()}
+              </div>
+              <div class="blog-form-actions flex gap-4">
+                <button
+                  type="button"
+                  class={pageStyles.buttonPrimary}
+                  onClick={() => void loadPost()}
+                >
+                  {t("app.error.try_again")}
+                </button>
+                <a
+                  class={pageStyles.buttonSecondary}
+                  href={`/blog/${encodeURIComponent(params.post_id ?? "")}`}
+                >
+                  {t("common.go_back")}
+                </a>
+              </div>
+            </div>
+          </Show>
+
+          <Show when={ready()}>
             <form onSubmit={handleSubmit} class="flex flex-col gap-4">
               <input
                 type="text"
@@ -193,7 +232,9 @@ export default function EditPostPage() {
                   options={{ height: "28rem" }}
                 />
               </div>
-              {error() && <div class={pageStyles.alertError}>{error()}</div>}
+              {submitError() && (
+                <div class={pageStyles.alertError}>{submitError()}</div>
+              )}
               <div class="blog-form-actions flex gap-4 relative z-10">
                 <button
                   type="submit"
@@ -204,7 +245,7 @@ export default function EditPostPage() {
                     ? isPublished()
                       ? t("blog.post.updating")
                       : t("common.saving")
-                    : isPublished() && initialPublished() === false
+                    : isPublished() && ready()?.initialPublished === false
                       ? t("blog.post.publish")
                       : isPublished()
                         ? t("blog.post.update")
