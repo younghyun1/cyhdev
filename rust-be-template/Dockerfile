@@ -25,7 +25,7 @@ ARG WASM_PACK_VERSION=0.15.1
 RUN cargo install wasm-pack --version "$WASM_PACK_VERSION" --locked
 # Must equal the wasm-bindgen version in vendor/eu5-location-filter/Cargo.lock;
 # the build step rejects a mismatch after the submodule moves.
-ARG WASM_BINDGEN_VERSION=0.2.127
+ARG WASM_BINDGEN_VERSION=0.2.130
 RUN cargo install wasm-bindgen-cli --version "$WASM_BINDGEN_VERSION" --locked
 ARG CYHDEV_BUILD_TOOLCHAIN=${RUST_VERSION}
 ENV RUSTUP_TOOLCHAIN="${CYHDEV_BUILD_TOOLCHAIN}"
