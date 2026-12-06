@@ -1,7 +1,7 @@
 //! Versioned palette tiles preserve exact hover values without JSON numeric arrays.
 
 use super::seed_tile_dto::{MinecraftSeedPreset, MinecraftSeedTile};
-use crate::features::minecraft::error::MapError;
+use crate::features::minecraft::{domain::map_query::identifier, error::MapError};
 
 pub const CONTENT_TYPE: &str = "application/vnd.cyhdev.biome-tile";
 pub const MAX_BYTES: usize = 40_000;
@@ -120,21 +120,6 @@ pub(crate) fn validate(tile: &MinecraftSeedTile) -> Result<(), MapError> {
         return Err(MapError::Unavailable);
     }
     Ok(())
-}
-
-fn identifier(name: &str) -> bool {
-    let Some((namespace, path)) = name.split_once(':') else {
-        return false;
-    };
-    !namespace.is_empty()
-        && !path.is_empty()
-        && name.len() <= 128
-        && namespace
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_.-".contains(&b))
-        && path
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_.-/".contains(&b))
 }
 
 fn string(bytes: &mut Vec<u8>, value: &str) -> Result<(), MapError> {

@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { MinecraftMapData, MinecraftWaypoint } from "../generated";
+import { ApiContractError, type MinecraftMapData, type MinecraftWaypoint } from "../generated";
 import Minecraft from "../pages/minecraft";
 import { sessionAnonymous } from "../state/auth";
 import { signIn } from "./session_fixture";
@@ -110,6 +110,11 @@ describe("Minecraft explorer", () => {
   it("retries unavailable analysis without resetting the selected world or point", async () => {
     transport.query.mockRejectedValueOnce(new Error("Unavailable"));
     render(() => <Minecraft />); await screen.findByTestId("terrain");
+    // The failure is on the map itself, not inside a menu that starts closed.
+    const notice = await screen.findByText(/World analysis is unavailable/);
+    expect(notice.closest("#minecraft-map-menu")).toBeNull();
+    expect(screen.getByRole("button", { name: "Layers" }).getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getByRole("button", { name: "Retry analysis" })).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Dimension"), { target: { value: "minecraft_the_nether" } });
     await waitFor(() => expect(screen.getByTestId("terrain").getAttribute("data-world")).toBe("minecraft_the_nether"));
     fireEvent.click(screen.getByTestId("terrain"));
@@ -121,6 +126,87 @@ describe("Minecraft explorer", () => {
     expect(screen.getByText(/X -1/)).toBeTruthy();
     expect(transport.worlds).toHaveBeenCalledTimes(1);
     expect(transport.settings).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(screen.queryByText(/World analysis is unavailable/)).toBeNull(), { timeout: 3000 });
+    expect(transport.query).toHaveBeenCalledTimes(2);
+  });
+
+  it("never retries a permanent catalog failure without the visitor asking", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      transport.query.mockRejectedValue(new ApiContractError(400, ""));
+      render(() => <Minecraft />); await screen.findByTestId("terrain");
+      await screen.findByText(/World analysis is unavailable/);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(transport.query).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("retries a busy catalog on its own until analysis becomes available", async () => {
+    transport.query.mockRejectedValueOnce(new ApiContractError(429, ""));
+    render(() => <Minecraft />); await screen.findByTestId("terrain");
+    await screen.findByText(/World analysis is unavailable/);
+    expect(screen.getByRole("button", { name: "Layers" }).getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getByTestId("terrain").getAttribute("data-seed-world")).toBeNull();
+    await waitFor(() => expect(transport.query).toHaveBeenCalledTimes(2), { timeout: 4000 });
+    await waitFor(() => expect(screen.queryByText(/World analysis is unavailable/)).toBeNull());
+    // Everything that hangs off the catalog comes back without a click.
+    await waitFor(() => expect(screen.getByTestId("terrain").getAttribute("data-seed-world")).toBe("minecraft:overworld"));
+    await openLayers();
+    expect((await screen.findByRole<HTMLButtonElement>("button", { name: "Survey selected area" })).disabled).toBe(false);
+  });
+
+  it("spaces automatic catalog retries from one to eight seconds and stops after five", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      transport.query.mockRejectedValue(new ApiContractError(503, ""));
+      render(() => <Minecraft />); await screen.findByTestId("terrain");
+      await screen.findByText(/World analysis is unavailable/);
+      let calls = 1;
+      for (const delay of [1000, 2000, 4000, 8000, 8000]) {
+        await vi.advanceTimersByTimeAsync(delay - 1); expect(transport.query).toHaveBeenCalledTimes(calls);
+        await vi.advanceTimersByTimeAsync(1); expect(transport.query).toHaveBeenCalledTimes(++calls);
+      }
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(transport.query).toHaveBeenCalledTimes(6);
+      expect(screen.getByRole("button", { name: "Retry analysis" })).toBeTruthy();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("pauses automatic catalog retries while the page is hidden", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      transport.query.mockRejectedValueOnce(new ApiContractError(429, ""));
+      render(() => <Minecraft />); await screen.findByTestId("terrain");
+      await screen.findByText(/World analysis is unavailable/);
+      const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+      fireEvent(document, new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(transport.query).toHaveBeenCalledTimes(1);
+      visibility.mockReturnValue("visible"); fireEvent(document, new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(transport.query).toHaveBeenCalledTimes(2);
+      await waitFor(() => expect(screen.queryByText(/World analysis is unavailable/)).toBeNull());
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("keeps a loaded catalog when a later reload fails", async () => {
+    transport.settings.mockRejectedValueOnce(new Error("Map settings are unavailable."));
+    render(() => <Minecraft />);
+    const retry = await screen.findByRole("button", { name: "Retry map" });
+    await waitFor(() => expect(transport.query).toHaveBeenCalledTimes(1));
+    // Past the one-second spacing the reload starts at once instead of being dropped by the world switch.
+    await new Promise(resolve => { setTimeout(resolve, 1100); });
+    transport.query.mockRejectedValueOnce(new ApiContractError(429, ""));
+    fireEvent.click(retry);
+    await screen.findByTestId("terrain");
+    await waitFor(() => expect(transport.query).toHaveBeenCalledTimes(2), { timeout: 4000 });
+    expect(screen.queryByText(/World analysis is unavailable/)).toBeNull();
+    expect(screen.getByTestId("terrain").getAttribute("data-seed-world")).toBe("minecraft:overworld");
+    await openLayers();
+    expect((await screen.findByRole<HTMLButtonElement>("button", { name: "Survey selected area" })).disabled).toBe(false);
+    // The retained catalog needs no retry, automatic or otherwise.
+    await new Promise(resolve => { setTimeout(resolve, 1500); });
+    expect(transport.query).toHaveBeenCalledTimes(2);
   });
 
   it("searches blocks within the chosen vertical range", async () => {

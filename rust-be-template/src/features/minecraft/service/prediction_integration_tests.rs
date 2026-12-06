@@ -86,12 +86,8 @@ async fn real_worker_cache_hit_rechecks_coverage_without_an_executable() -> anyh
     tokio::fs::copy(source, &executable).await?;
     let path = directory.0.join("world.sock");
     let listener = tokio::net::UnixListener::bind(&path)?;
-    let service = WorldQueryService {
-        path: Some(path),
-        predictor: Some(executable.clone()),
-        prediction_cache: super::super::prediction_cache::PredictionCache::new(),
-        gate: tokio::sync::Mutex::new(Instant::now()),
-    };
+    let mut service = WorldQueryService::from_path(Some(path))?;
+    service.predictor = Some(executable.clone());
     let server = tokio::spawn(serve_contexts(listener));
     let result = exercise(&service, &executable).await;
     if result.is_err() {
@@ -119,7 +115,10 @@ async fn exercise(service: &WorldQueryService, executable: &Path) -> anyhow::Res
     }
     // Removing only the copied test binary makes a second worker invocation fail definitively.
     tokio::fs::remove_file(executable).await?;
-    *service.gate.lock().await = Instant::now();
+    service
+        .gate
+        .set_phase(super::super::observation_gate::Phase::Idle)
+        .await;
     let cached = service.predict(query()).await?;
     assert_eq!(cached.cells.len(), 1008);
     assert!(

@@ -1,5 +1,5 @@
 import { createEffect, createSignal, onCleanup, onSettled, untrack } from "solid-js";
-import type { MinecraftMapData, MinecraftMapQuery, MinecraftSeedTile } from "../../generated";
+import { ApiContractError, type MinecraftMapData, type MinecraftMapQuery, type MinecraftSeedTile } from "../../generated";
 import { contractApi } from "../../services/account_api";
 import { readSeedTile, readSeedTilePng } from "../../services/minecraft_seed_tile";
 import { squaremap, type SquaremapPlayer, type SquaremapSettings, type SquaremapWorld } from "../../services/squaremap";
@@ -9,6 +9,16 @@ import { createSeedTiles } from "./seedTiles";
 
 export type LoadedMap = { readonly world: SquaremapWorld; readonly settings: SquaremapSettings };
 export const mapFailure = (cause: unknown) => cause instanceof Error ? cause.message : "The map request failed.";
+/** The catalog's whole lifecycle in one value; a failed reload never replaces data already shown. */
+export type CatalogState =
+  | { readonly status: "idle" | "loading" }
+  | { readonly status: "ready"; readonly data: MinecraftMapData }
+  | { readonly status: "failed"; readonly message: string; readonly attempts: number };
+export const CATALOG_RETRIES = 5;
+/** Wait before automatic retry number `attempt`: one second, doubling to eight. */
+export const catalogRetryDelay = (attempt: number) => Math.min(8000, 1000 * 2 ** (attempt - 1));
+/** A busy slot (429), an unavailable server (503) and a network failure pass on their own; other errors need a person. */
+const transientCatalogFailure = (cause: unknown) => cause instanceof ApiContractError ? cause.status === 429 || cause.status === 503 : cause instanceof TypeError;
 type PredictionFormat = "binary" | "png";
 const predictionFormatKey = "minecraft-prediction-format";
 const storedPredictionFormat = (): PredictionFormat => {
@@ -19,7 +29,12 @@ const storedPredictionFormat = (): PredictionFormat => {
 export function createMapExplorer() {
   const [worlds, setWorlds] = createSignal<SquaremapWorld[]>([]);
   const [loaded, setLoaded] = createSignal<LoadedMap | null>(null);
-  const [catalog, setCatalog] = createSignal<MinecraftMapData | null>(null);
+  const [catalogState, setCatalogState] = createSignal<CatalogState>({ status: "idle" });
+  // Retry decisions read this mirror: they run in timers and promise callbacks, outside any reactive read.
+  let catalogNow: CatalogState = { status: "idle" }, catalogTransient = false, catalogRetry: number | undefined;
+  const setCatalog = (next: CatalogState) => { catalogNow = next; setCatalogState(next); };
+  const catalog = () => { const state = catalogState(); return state.status === "ready" ? state.data : null; };
+  const catalogError = () => { const state = catalogState(); return state.status === "failed" ? state.message : ""; };
   const [area, setArea] = createSignal<MinecraftMapData | null>(null);
   const [matches, setMatches] = createSignal<MinecraftMapData | null>(null);
   const [predictionPreset, setPredictionPreset] = createSignal<MinecraftSeedTile["preset"] | null>(null);
@@ -41,7 +56,6 @@ export function createMapExplorer() {
   const [busy, setBusy] = createSignal(false);
   const [loading, setLoading] = createSignal(true);
   const [error, setError] = createSignal("");
-  const [catalogError, setCatalogError] = createSignal("");
   const [playerError, setPlayerError] = createSignal("");
   const [refresh, setRefresh] = createSignal(0);
   let active = true, epoch = 0, metadataPending = false, playersPending = false;
@@ -99,7 +113,7 @@ export function createMapExplorer() {
     const world = candidates.find(item => item.name === name);
     if (!world) return;
     const revision = ++epoch;
-    inspection.invalidate(); gate.invalidate();
+    inspection.invalidate(); gate.invalidate(); resumeCatalog();
     worldRequest?.abort();
     seedTiles.configure(null, predictionY(), false);
     const request = new AbortController(); worldRequest = request;
@@ -116,15 +130,35 @@ export function createMapExplorer() {
     } finally { if (active && revision === epoch) setLoading(false); }
   };
 
-  const loadCatalog = () => gate.manual({ valid: () => active, run: async () => {
-    setCatalogError("");
+  const readCatalog = async () => {
     try {
       const response = await contractApi.minecraftMapQuery({ body: { kind: "catalog" } }, { signal: lifetime.signal });
-      if (active) setCatalog(response.data);
-    } catch {
-      if (active) { setCatalog(null); setCatalogError("World analysis is unavailable. Terrain and coordinate tools remain available."); }
+      if (active) setCatalog({ status: "ready", data: response.data });
+    } catch (cause: unknown) {
+      // Predictions, waypoints and hover all hang off the catalog, so a repeat request that fails keeps the one on screen.
+      if (!active || catalogNow.status === "ready") return;
+      catalogTransient = transientCatalogFailure(cause);
+      setCatalog({ status: "failed", message: "World analysis is unavailable. Terrain and coordinate tools remain available.", attempts: catalogNow.status === "failed" ? catalogNow.attempts + 1 : 1 });
+      scheduleCatalogRetry();
     } finally { queueMicrotask(inspection.refresh); }
-  } });
+  };
+  /** The server's single slot is often busy for a second; retry a bounded number of times through the lowest-priority lane. */
+  const scheduleCatalogRetry = () => {
+    window.clearTimeout(catalogRetry);
+    if (catalogNow.status !== "failed" || !catalogTransient || catalogNow.attempts > CATALOG_RETRIES || !available()) return;
+    catalogRetry = window.setTimeout(() => gate.background({ valid: () => active && catalogNow.status === "failed", run: readCatalog }), catalogRetryDelay(catalogNow.attempts));
+  };
+  const loadCatalog = () => {
+    const accepted = gate.manual({ valid: () => active, run: async () => {
+      if (catalogNow.status !== "ready") setCatalog({ status: "loading" });
+      await readCatalog();
+    } });
+    // An explicit load replaces any automatic retry and starts a fresh retry budget if it fails.
+    if (accepted) { window.clearTimeout(catalogRetry); gate.clearBackground(); }
+    return accepted;
+  };
+  /** Invalidating the gate drops queued catalog work with everything else; put it back in line. */
+  function resumeCatalog() { if (catalogNow.status === "idle") loadCatalog(); else scheduleCatalogRetry(); }
   const initialize = async () => {
     if (metadataPending) return;
     metadataPending = true; setLoading(true); setError("");
@@ -177,15 +211,15 @@ export function createMapExplorer() {
   const terrainRefreshing = () => { inspection.invalidate(); seedTiles.refresh(); };
   const refreshMap = () => { terrainRefreshing(); setRefresh(value => value + 1); void refreshPlayers(); };
   const onVisibility = () => {
-    if (document.visibilityState !== "visible") { inspection.invalidate(); gate.invalidate(); }
-    else if (!catalog() && !catalogError()) loadCatalog();
+    if (document.visibilityState !== "visible") { inspection.invalidate(); gate.invalidate(); window.clearTimeout(catalogRetry); }
+    else resumeCatalog();
     configureSeeds();
   };
   onSettled(() => { void initialize(); });
   document.addEventListener("visibilitychange", onVisibility);
   const poll = window.setInterval(() => { if (document.visibilityState === "visible") void refreshPlayers(); }, 5000);
-  onCleanup(() => { active = false; ++epoch; seedTiles.dispose(); inspection.invalidate(); gate.invalidate(); lifetime.abort(); worldRequest?.abort(); queryRequest?.abort(); window.clearInterval(poll); document.removeEventListener("visibilitychange", onVisibility); });
-  return { worlds, loaded, catalog, area, matches, seedTiles, seedWorld, predictionFormat, selectPredictionFormat, predictionPreset, predictionNotice, predicting, predictionsEnabled, setPredictionsEnabled, predictionY, setPredictionY, surfacePrediction, setSurfacePrediction, predictionSampleY, setRenderedLookup, refreshInspection: inspection.refresh, areaRegion, matchRegion, areaSlice, matchedBlock, players, point, selectedRegion, selectRegion, view, busy, loading, error, catalogError, playerError, refresh, currentWorld, selectWorld, initialize, loadCatalog, scan, searchBlocks, terrainRefreshing, navigate, setPoint: selectPoint, refreshMap, inspect: inspection.inspect, inspection: inspection.inspection };
+  onCleanup(() => { active = false; ++epoch; window.clearTimeout(catalogRetry); seedTiles.dispose(); inspection.invalidate(); gate.invalidate(); lifetime.abort(); worldRequest?.abort(); queryRequest?.abort(); window.clearInterval(poll); document.removeEventListener("visibilitychange", onVisibility); });
+  return { worlds, loaded, catalog, catalogState, area, matches, seedTiles, seedWorld, predictionFormat, selectPredictionFormat, predictionPreset, predictionNotice, predicting, predictionsEnabled, setPredictionsEnabled, predictionY, setPredictionY, surfacePrediction, setSurfacePrediction, predictionSampleY, setRenderedLookup, refreshInspection: inspection.refresh, areaRegion, matchRegion, areaSlice, matchedBlock, players, point, selectedRegion, selectRegion, view, busy, loading, error, catalogError, playerError, refresh, currentWorld, selectWorld, initialize, loadCatalog, scan, searchBlocks, terrainRefreshing, navigate, setPoint: selectPoint, refreshMap, inspect: inspection.inspect, inspection: inspection.inspection };
 }
 
 export type MapExplorer = ReturnType<typeof createMapExplorer>;

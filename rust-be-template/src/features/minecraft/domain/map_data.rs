@@ -9,6 +9,7 @@ pub enum MapKind {
     Blocks,
 }
 
+#[derive(Clone)]
 pub struct MapData {
     pub kind: MapKind,
     pub world: Option<String>,
@@ -23,6 +24,7 @@ pub struct MapData {
     pub matches: Vec<MapMatch>,
 }
 
+#[derive(Clone)]
 pub struct MapWorld {
     pub id: String,
     pub name: String,
@@ -30,12 +32,14 @@ pub struct MapWorld {
     pub min_y: i32,
     pub max_y: i32,
 }
+#[derive(Clone)]
 pub struct MapCell {
     pub x: i32,
     pub z: i32,
     pub y: i32,
     pub biome: String,
 }
+#[derive(Clone)]
 pub struct MapStructure {
     pub kind: String,
     pub min_x: i32,
@@ -45,6 +49,7 @@ pub struct MapStructure {
     pub max_y: i32,
     pub max_z: i32,
 }
+#[derive(Clone)]
 pub struct MapMatch {
     pub x: i32,
     pub y: i32,

@@ -23,19 +23,23 @@ public final class WorldProtocolTest {
     }
 
     private static void acceptsCatalogAndSlices() throws IOException {
-        check(WorldProtocol.parse("{\"kind\":\"catalog\"}").world() == null, "Catalog world");
-        check(WorldProtocol.parse(area(0, 0, 8, 8, "null")).y() == null, "Surface biome");
-        check(WorldProtocol.parse(area(-8, -8, 8, 8, "-64")).y() == -64, "Underground biome");
-        check(WorldProtocol.parse(area(0, 0, 1, 1, "null").replace(",\"y\":null", "")).y() == null, "Omitted slice");
-        check(WorldProtocol.parse(blocks(4, 4, -64, 447)).max_y() == 447, "Inclusive 512 block height range");
-        check(WorldProtocol.parse(area(0, 0, 8, 8, "64").replace("\"area\"", "\"prediction_context\"")).y() == 64, "Fixed-height prediction context");
+        check(WorldProtocol.parse("{\"kind\":\"catalog\"}").equals(new WorldProtocol.Catalog()), "Catalog carries no fields");
+        check(parseArea(area(0, 0, 8, 8, "null")).y() == null, "Surface biome");
+        check(parseArea(area(-8, -8, 8, 8, "-64")).equals(
+            new WorldProtocol.Area("minecraft:overworld", -8, -8, 8, 8, -64)), "Underground biome");
+        check(parseArea(area(0, 0, 1, 1, "null").replace(",\"y\":null", "")).y() == null, "Omitted slice");
+        check(parseBlocks(blocks(4, 4, -64, 447)).equals(
+            new WorldProtocol.Blocks("minecraft:overworld", 0, 0, 4, 4, "minecraft:diamond_ore", -64, 447)), "Inclusive 512 block height range");
+        check(WorldProtocol.parse(area(0, 0, 8, 8, "64").replace("\"area\"", "\"prediction_context\"")).equals(
+            new WorldProtocol.PredictionArea("minecraft:overworld", 0, 0, 8, 8, 64)), "Fixed-height prediction context");
         reject(area(0, 0, 8, 8, "null").replace("\"area\"", "\"prediction_context\""));
         reject(area(0, 0, 8, 8, "null").replace("\"area\"", "\"prediction_context\"").replace(",\"y\":null", ""));
         reject(area(0, 0, 9, 8, "64").replace("\"area\"", "\"prediction_context\""));
         var profile = WorldProtocol.parse("{\"kind\":\"seed_profile\",\"world\":\"minecraft:overworld\"}");
-        check(profile.width() == 0 && profile.height() == 0 && profile.y() == null, "Seed profile requests no chunks or height slice");
+        check(profile.equals(new WorldProtocol.SeedProfile("minecraft:overworld")) && !(profile instanceof WorldProtocol.Region),
+            "Seed profile requests no chunks or height slice");
         for (String world : List.of("minecraft:the_nether", "minecraft:the_end")) {
-            check(WorldProtocol.parse("{\"kind\":\"seed_profile\",\"world\":\"" + world + "\"}").world().equals(world), "Dimension profile world preserved");
+            check(WorldProtocol.parse("{\"kind\":\"seed_profile\",\"world\":\"" + world + "\"}").equals(new WorldProtocol.SeedProfile(world)), "Dimension profile world preserved");
         }
         reject("{\"kind\":\"seed_profile\"}");
         reject("{\"kind\":\"seed_profile\",\"world\":\"overworld\"}");
@@ -69,7 +73,7 @@ public final class WorldProtocolTest {
         reject(area(0, 0, 1, -1, "null"));
         reject(blocks(5, 1, 0, 1));
         reject(blocks(1, 5, 0, 1));
-        check(WorldProtocol.parse(area(-1_875_000, 1_874_999, 1, 1, "null")).width() == 1, "World border accepted");
+        check(parseArea(area(-1_875_000, 1_874_999, 1, 1, "null")).width() == 1, "World border accepted");
         reject(area(-1_875_001, 0, 1, 1, "null"));
         reject(area(1_875_000, 0, 1, 1, "null"));
         reject(area(1_874_999, 0, 2, 1, "null"));
@@ -79,9 +83,9 @@ public final class WorldProtocolTest {
     }
 
     private static void limitsVerticalRanges() throws IOException {
-        check(WorldProtocol.parse(area(0, 0, 1, 1, "-2032")).y() == -2032, "Minimum Y accepted");
-        check(WorldProtocol.parse(area(0, 0, 1, 1, "2031")).y() == 2031, "Maximum Y accepted");
-        check(WorldProtocol.parse(blocks(1, 1, 0, 0)).min_y() == 0, "Single-layer block query");
+        check(parseArea(area(0, 0, 1, 1, "-2032")).y() == -2032, "Minimum Y accepted");
+        check(parseArea(area(0, 0, 1, 1, "2031")).y() == 2031, "Maximum Y accepted");
+        check(parseBlocks(blocks(1, 1, 0, 0)).min_y() == 0, "Single-layer block query");
         reject(area(0, 0, 1, 1, "2032"));
         reject(area(0, 0, 1, 1, "-2033"));
         reject(blocks(1, 1, -64, 448));
@@ -110,9 +114,16 @@ public final class WorldProtocolTest {
         try { WorldProtocol.encode(oversized); } catch (IOException expected) { rejected = true; }
         check(rejected, "Response size limit");
         var prediction = new WorldProtocol.PredictionResponse("prediction_context", "minecraft:overworld", "test", 1,
-            Long.MIN_VALUE, "large_biomes", "revision", List.of(new WorldProtocol.Coverage(-1, 0, "unknown")));
+            Long.MIN_VALUE, "large_biomes", "revision", List.of(
+                new WorldProtocol.Coverage(-1, 0, WorldProtocol.CoverageState.UNKNOWN),
+                new WorldProtocol.Coverage(0, 0, WorldProtocol.CoverageState.EXCLUDED),
+                new WorldProtocol.Coverage(1, 0, WorldProtocol.CoverageState.GENERATED),
+                new WorldProtocol.Coverage(2, 0, WorldProtocol.CoverageState.UNGENERATED)));
         String privateJson = StandardCharsets.UTF_8.decode(WorldProtocol.encode(prediction)).toString();
         check(privateJson.contains("\"seed\":-9223372036854775808"), "Private signed seed remains numeric");
+        check(privateJson.contains("\"coverage\":[{\"chunk_x\":-1,\"chunk_z\":0,\"state\":\"unknown\"},"
+            + "{\"chunk_x\":0,\"chunk_z\":0,\"state\":\"excluded\"},{\"chunk_x\":1,\"chunk_z\":0,\"state\":\"generated\"},"
+            + "{\"chunk_x\":2,\"chunk_z\":0,\"state\":\"ungenerated\"}]"), "Coverage states keep their lowercase wire names");
         check(!prediction.toString().contains("-9223372036854775808"), "Diagnostic text does not expose seed");
         var profile = new WorldProtocol.SeedProfileResponse("seed_profile", "minecraft:overworld", "test", 2,
             Long.MIN_VALUE, "large_biomes", "revision", new WorldProtocol.Bounds(-10, -20, 10, 20),
@@ -143,6 +154,16 @@ public final class WorldProtocolTest {
     private static String blocks(int width, int height, int min, int max) {
         return "{\"kind\":\"blocks\",\"world\":\"minecraft:overworld\",\"chunk_x\":0,\"chunk_z\":0,\"width\":" + width
             + ",\"height\":" + height + ",\"block\":\"minecraft:diamond_ore\",\"min_y\":" + min + ",\"max_y\":" + max + "}";
+    }
+
+    private static WorldProtocol.Area parseArea(String input) throws IOException {
+        if (WorldProtocol.parse(input) instanceof WorldProtocol.Area area) return area;
+        throw new AssertionError("Expected an area request: " + input);
+    }
+
+    private static WorldProtocol.Blocks parseBlocks(String input) throws IOException {
+        if (WorldProtocol.parse(input) instanceof WorldProtocol.Blocks blocks) return blocks;
+        throw new AssertionError("Expected a block request: " + input);
     }
 
     private static void reject(String input) throws IOException {

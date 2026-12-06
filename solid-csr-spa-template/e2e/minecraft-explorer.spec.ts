@@ -115,3 +115,38 @@ test("public waypoint nameplates preserve literal text and follow their dimensio
   await expect(nameplate).toHaveText(waypoint.name);
   expect(fixture.writes).toEqual([]);
 });
+
+test("a survey keeps an open waypoint popup and unchanged player polls keep their markers", async ({ page }) => {
+  await page.clock.install();
+  await installApiMocks(page, "logged-out"); await setUiPreferences(page, "en-US", "light");
+  await installMinecraftMapMocks(page);
+  let polls = 0;
+  page.on("request", request => { if (request.url().endsWith("/minecraft/map/tiles/players.json")) ++polls; });
+  await page.goto("/minecraft");
+  const waypoints = page.locator(".leaflet-minecraft-waypoints-pane");
+  const nameplate = waypoints.locator(".minecraft-waypoint-nameplate");
+  await expect(nameplate).toHaveText("Oakridge base");
+  await nameplate.evaluate(element => { element.setAttribute("data-probe", "kept"); });
+  await waypoints.locator(".minecraft-waypoint-marker").click();
+  const popup = page.locator(".minecraft-waypoint-popup .leaflet-popup-content");
+  await expect(popup).toContainText("Oakridge base");
+
+  // Surveys and block searches draw in their own layers and leave the waypoint layer alone.
+  await page.getByRole("button", { name: "Layers", exact: true }).click();
+  await page.getByRole("button", { name: "Survey selected area" }).click();
+  await expect(page.getByText(/60 chunks read · 4 unavailable/)).toBeVisible();
+  await page.getByText("Highlight biomes", { exact: true }).click();
+  await page.getByRole("checkbox", { name: "forest", exact: true }).check();
+  await expect(popup).toBeVisible();
+  await expect(waypoints.locator('.minecraft-waypoint-nameplate[data-probe="kept"]')).toHaveCount(1);
+
+  // Two polls with the same published position move nothing and rebuild nothing.
+  const head = page.locator(".minecraft-player-head");
+  await expect(head).toHaveCount(1);
+  await head.evaluate(element => { element.setAttribute("data-probe", "kept"); });
+  const before = polls;
+  await page.clock.runFor(10_200);
+  await expect.poll(() => polls).toBeGreaterThanOrEqual(before + 2);
+  await expect(page.locator(".minecraft-player-nameplate")).toHaveCount(1);
+  await expect(page.locator('.minecraft-player-head[data-probe="kept"]')).toHaveCount(1);
+});

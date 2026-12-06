@@ -6,6 +6,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import org.bukkit.World;
+import com.cyhdev.minecraft.PredictionContext.HolderState;
+import com.cyhdev.minecraft.WorldProtocol.CoverageState;
 
 /** Pure header and coverage tests; no running game server or generated terrain is needed. */
 public final class PredictionContextTest {
@@ -57,17 +59,40 @@ public final class PredictionContextTest {
     }
 
     private static void combinesConservatively(Path directory) throws Exception {
-        var request = WorldProtocol.parse("{\"kind\":\"prediction_context\",\"world\":\"minecraft:overworld\",\"chunk_x\":-2,\"chunk_z\":-3,\"width\":3,\"height\":2,\"y\":64}");
-        var before = snapshot(directory, "revision", List.of("absent", "absent", "unknown", "generated", "absent", "excluded"));
-        var after = snapshot(directory, "revision", List.of("absent", "absent", "absent", "absent", "excluded", "absent"));
+        if (!(WorldProtocol.parse("{\"kind\":\"prediction_context\",\"world\":\"minecraft:overworld\",\"chunk_x\":-2,\"chunk_z\":-3,\"width\":3,\"height\":2,\"y\":64}")
+                instanceof WorldProtocol.PredictionArea request)) throw new AssertionError("Expected a prediction request");
+        var before = snapshot(directory, "revision", List.of(HolderState.ABSENT, HolderState.ABSENT, HolderState.UNKNOWN,
+            HolderState.GENERATED, HolderState.ABSENT, HolderState.EXCLUDED));
+        var after = snapshot(directory, "revision", List.of(HolderState.ABSENT, HolderState.ABSENT, HolderState.ABSENT,
+            HolderState.ABSENT, HolderState.EXCLUDED, HolderState.ABSENT));
         var coverage = PredictionContext.combine(request, before, after, List.of(true, false, true, true, true, true));
-        check(coverage.stream().map(WorldProtocol.Coverage::state).toList().equals(
-            List.of("ungenerated", "unknown", "unknown", "generated", "excluded", "excluded")), "Conservative merge");
+        check(coverage.stream().map(WorldProtocol.Coverage::state).toList().equals(List.of(CoverageState.UNGENERATED,
+            CoverageState.UNKNOWN, CoverageState.UNKNOWN, CoverageState.GENERATED, CoverageState.EXCLUDED, CoverageState.EXCLUDED)), "Conservative merge");
         check(coverage.get(5).chunk_x() == 0 && coverage.get(5).chunk_z() == -2, "Exact row-major coverage");
         rejects(() -> PredictionContext.combine(request, before, snapshot(directory, "changed", after.states()), List.of(true)), "Profile changed during read");
+        combinesEveryPair();
     }
 
-    private static PredictionContext.Snapshot snapshot(Path directory, String revision, List<String> states) {
+    /** The merge is defined for all sixteen holder pairs and both saved-region answers. */
+    private static void combinesEveryPair() {
+        for (HolderState first : HolderState.values()) {
+            for (HolderState second : HolderState.values()) {
+                for (boolean diskAbsent : new boolean[] {false, true}) {
+                    CoverageState expected;
+                    if (first == HolderState.EXCLUDED || second == HolderState.EXCLUDED) expected = CoverageState.EXCLUDED;
+                    else if (first == HolderState.GENERATED || second == HolderState.GENERATED) expected = CoverageState.GENERATED;
+                    else if (first == HolderState.ABSENT && second == HolderState.ABSENT && diskAbsent) expected = CoverageState.UNGENERATED;
+                    else expected = CoverageState.UNKNOWN;
+                    check(PredictionContext.combine(first, second, diskAbsent) == expected,
+                        "Merge of " + first + " and " + second + " with saved entry absent=" + diskAbsent);
+                    check(PredictionContext.combine(first, second, diskAbsent) == PredictionContext.combine(second, first, diskAbsent),
+                        "Merge does not depend on observation order");
+                }
+            }
+        }
+    }
+
+    private static PredictionContext.Snapshot snapshot(Path directory, String revision, List<HolderState> states) {
         return new PredictionContext.Snapshot("minecraft:overworld", "world-id", 1, "large_biomes", revision, directory,
             new PredictionPacks.Selection(directory, List.of("vanilla", "paper")), null, states);
     }

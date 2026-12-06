@@ -14,16 +14,18 @@ async function setup(page: Page) {
   await page.route("https://mc-heads.net/avatar/**", fulfillTile);
 }
 
-test("manual terrain refresh waits for initial tiles and does not reuse a frozen-clock URL", async ({ page }) => {
+test("manual terrain refresh waits for initial tiles and never reuses a version under a frozen clock", async ({ page }) => {
   await setup(page);
   const initial: Route[] = [], refreshed: Route[] = [];
-  const nonces = new Set<string>();
-  let initialComplete = false, holdRefresh = true;
+  const versions = new Set<string>();
+  let initialComplete = false, holdRefresh = true, checks = 0;
+  // These tiles carry no validator, so every refresh has to fetch them again under a new version.
   await page.route("**/minecraft/map/tiles/**/*.png*", async route => {
-    const nonce = new URL(route.request().url()).searchParams.get("refresh");
-    if (!nonce && !initialComplete) { initial.push(route); return; }
-    if (nonce) {
-      nonces.add(nonce);
+    if (route.request().method() === "HEAD") { ++checks; await route.fulfill({ status: 200, contentType: "image/svg+xml" }); return; }
+    const version = new URL(route.request().url()).searchParams.get("v");
+    if (!version && !initialComplete) { initial.push(route); return; }
+    if (version) {
+      versions.add(version);
       if (holdRefresh) { refreshed.push(route); return; }
     }
     await fulfillTile(route);
@@ -35,18 +37,19 @@ test("manual terrain refresh waits for initial tiles and does not reuse a frozen
   await page.clock.pauseAt(new Date(Date.now() + 1000));
   await refresh.click();
   await expect(refresh).toBeDisabled();
-  expect(nonces.size).toBe(0);
+  expect(versions.size).toBe(0);
+  expect(checks).toBe(0);
   initialComplete = true;
   await Promise.all(initial.map(fulfillTile));
   await expect.poll(() => refreshed.length).toBeGreaterThan(0);
-  expect(nonces.size).toBe(1);
+  expect(versions.size).toBe(1);
   await expect(refresh).toBeDisabled();
   holdRefresh = false;
   await Promise.all(refreshed.map(fulfillTile));
   await expect(refresh).toBeEnabled();
   await expect(page.getByRole("status").filter({ hasText: "Terrain refreshed" })).toBeVisible();
   await refresh.click();
-  await expect.poll(() => nonces.size).toBe(2);
+  await expect.poll(() => versions.size).toBe(2);
   await expect(refresh).toBeEnabled();
 });
 
@@ -54,7 +57,9 @@ test("failed refreshed tiles report partial coverage and the next refresh can re
   await setup(page);
   let unavailable = true;
   await page.route("**/minecraft/map/tiles/**/*.png*", async route => {
-    if (unavailable && new URL(route.request().url()).searchParams.has("refresh")) { await route.fulfill({ status: 404 }); return; }
+    const refreshing = route.request().method() === "HEAD" || new URL(route.request().url()).searchParams.has("v");
+    if (unavailable && refreshing) { await route.fulfill({ status: 404 }); return; }
+    if (route.request().method() === "HEAD") { await route.fulfill({ status: 200, contentType: "image/svg+xml" }); return; }
     await fulfillTile(route);
   });
   await page.goto("/minecraft");
@@ -65,6 +70,47 @@ test("failed refreshed tiles report partial coverage and the next refresh can re
   unavailable = false;
   await refresh.click();
   await expect(page.getByRole("status").filter({ hasText: /^Terrain refreshed$/ })).toBeVisible();
+});
+
+test("an unchanged terrain refresh only revalidates and a changed tile is the only one fetched again", async ({ page }) => {
+  await setup(page);
+  const tags = new Map<string, string>(), loads: string[] = [], checks: string[] = [];
+  await page.route("**/minecraft/map/tiles/**/*.png*", async route => {
+    const url = new URL(route.request().url()), etag = tags.get(url.pathname) ?? '"first"';
+    if (route.request().method() === "HEAD") { checks.push(url.pathname); await route.fulfill({ status: 200, contentType: "image/svg+xml", headers: { etag } }); return; }
+    loads.push(url.pathname + url.search);
+    await route.fulfill({ contentType: "image/svg+xml", body: tile, headers: { etag } });
+  });
+  await page.goto("/minecraft");
+  const refresh = page.getByRole("button", { name: "Refresh terrain", exact: true });
+  const refreshed = page.getByRole("status").filter({ hasText: /^Terrain refreshed$/ });
+  await expect(page.locator(".leaflet-tile-loaded").first()).toBeVisible();
+  // Every loaded tile learns its validator once, without being fetched a second time.
+  await expect.poll(() => loads.length).toBeGreaterThan(0);
+  await expect.poll(() => checks.length >= loads.length).toBe(true);
+  const live = [...loads];
+  expect(live.every(path => !path.includes("?"))).toBe(true);
+  expect(new Set(live).size).toBe(live.length);
+
+  checks.length = 0;
+  await refresh.click();
+  await expect(refreshed).toBeVisible();
+  await expect(refresh).toBeEnabled();
+  expect(loads).toEqual(live);
+  expect(new Set(checks)).toEqual(new Set(live));
+
+  const changed = live[0];
+  if (!changed) throw new Error("No terrain tile was loaded");
+  tags.set(changed, '"second"');
+  checks.length = 0;
+  await refresh.click();
+  await expect.poll(() => loads.length).toBe(live.length + 1);
+  await expect(refreshed).toBeVisible();
+  await expect(refresh).toBeEnabled();
+  expect(loads.at(-1)).toBe(`${changed}?v=%22second%22`);
+  expect(loads).toHaveLength(live.length + 1);
+  // The tile element stayed in place and now shows the new version.
+  await expect(page.locator(`.leaflet-tile-loaded[src$="${changed}?v=%22second%22"]`)).toHaveCount(1);
 });
 
 for (const width of [1440, 390]) {

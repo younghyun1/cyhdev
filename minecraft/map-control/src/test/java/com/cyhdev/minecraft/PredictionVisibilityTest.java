@@ -54,10 +54,45 @@ public final class PredictionVisibilityTest {
                 check(allows(distantPolicy, x, z) == distantCircle.shouldRenderColumn(null, x, z), "Circle arithmetic at coordinate limits");
             }
         }
+        chunksFollowColumnVisibility(circle, rectangle, border);
         border.lerpSizeBetween(43.5, 20, 0, 1000);
         rejects(() -> PredictionVisibility.capture(List.of(), border), "Moving border fails closed");
         revisionsChangeWithPolicy();
         System.out.println("PredictionVisibilityTest: " + checks + " checks passed");
+    }
+
+    /** A chunk is visible exactly when all 256 of its columns are; one hidden column hides it. */
+    private static void chunksFollowColumnVisibility(VisibilityShape circle, VisibilityShape rectangle, WorldBorder border) throws Exception {
+        for (List<VisibilityShape> shapes : List.of(List.<VisibilityShape>of(), List.of(circle), List.of(rectangle), List.of(circle, rectangle))) {
+            var limits = new VisibilityLimitImpl(null);
+            limits.load(shapes);
+            for (int chunkZ = -3; chunkZ <= 3; chunkZ++) {
+                for (int chunkX = -3; chunkX <= 3; chunkX++) {
+                    boolean every = true;
+                    for (int z = chunkZ * 16; z < chunkZ * 16 + 16; z++) {
+                        for (int x = chunkX * 16; x < chunkX * 16 + 16; x++) {
+                            every &= limits.shouldRenderColumn(x, z) && border.isWithinBounds(x, z);
+                        }
+                    }
+                    check(PredictionContext.chunkVisible(limits, border, chunkX, chunkZ) == every, "Chunk visibility is the conjunction of its columns");
+                }
+            }
+        }
+        // Blocks (0,0) through (23,31): chunk (0,0) and (0,1) fit, chunk (1,0) and (1,1) cross X 23.
+        var wide = new WorldBorder();
+        wide.setSize(1024);
+        var limits = new VisibilityLimitImpl(null);
+        limits.load(List.of(rectangle(0, 0, 23, 31)));
+        check(PredictionContext.chunkVisible(limits, wide, 0, 0) && PredictionContext.chunkVisible(limits, wide, 0, 1), "Chunks inside the rectangle are visible");
+        check(!PredictionContext.chunkVisible(limits, wide, 1, 0) && !PredictionContext.chunkVisible(limits, wide, 1, 1), "A partly hidden chunk is hidden");
+        check(!PredictionContext.chunkVisible(limits, wide, -1, 0) && !PredictionContext.chunkVisible(limits, wide, 0, 2), "Chunks outside the rectangle are hidden");
+        // With no shapes only the world border limits visibility; here it ends inside chunk (0,0).
+        var unlimited = new VisibilityLimitImpl(null);
+        unlimited.load(List.of());
+        var narrow = new WorldBorder();
+        narrow.setSize(16);
+        check(PredictionContext.chunkVisible(unlimited, wide, 5, -7), "No limit shows every chunk inside the border");
+        check(!PredictionContext.chunkVisible(unlimited, narrow, 0, 0) && !PredictionContext.chunkVisible(unlimited, narrow, -1, -1), "A chunk crossing the world border is hidden");
     }
 
     private static void revisionsChangeWithPolicy() throws IOException {
@@ -66,9 +101,9 @@ public final class PredictionVisibilityTest {
         var first = new PredictionVisibility.Policy(new WorldProtocol.Bounds(-10, -10, 10, 10), List.of());
         var second = new PredictionVisibility.Policy(new WorldProtocol.Bounds(-9, -10, 10, 10), List.of());
         var before = new PredictionContext.Snapshot("minecraft:overworld", "test", 1, "large_biomes", "base",
-            Path.of("/synthetic"), packs, first, List.of());
+            Path.of("/synthetic"), packs, first, List.<PredictionContext.HolderState>of());
         var after = new PredictionContext.Snapshot("minecraft:overworld", "test", 1, "large_biomes", "base",
-            Path.of("/synthetic"), packs, second, List.of());
+            Path.of("/synthetic"), packs, second, List.<PredictionContext.HolderState>of());
         check(!generator.verifiedRevision(before, "packs").equals(generator.verifiedRevision(after, "packs")), "Visibility policy changes opaque revision");
         rejects(() -> PredictionContext.requireSameProfile(before, after), "Policy change during capture rejected");
     }

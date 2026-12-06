@@ -33,6 +33,7 @@ import org.bukkit.block.Biome;
 import org.bukkit.plugin.java.JavaPlugin;
 import xyz.jpenilla.squaremap.api.SquaremapProvider;
 import xyz.jpenilla.squaremap.api.WorldIdentifier;
+import xyz.jpenilla.squaremap.common.data.MapWorldInternal;
 
 /** One bounded, read-only world query at a time, independent of player visibility controls. */
 final class WorldDataBridge implements AutoCloseable {
@@ -107,10 +108,17 @@ final class WorldDataBridge implements AutoCloseable {
 
     private WorldProtocol.WireResponse execute(WorldProtocol.Request request, SocketChannel client, long expires) throws Exception {
         long sampledAt = System.currentTimeMillis();
-        if (request.kind().equals("catalog")) return sync(() -> catalog(sampledAt), client, expires);
-        Context context = sync(() -> prepare(request), client, expires);
-        if (request.kind().equals("prediction_context")) return prediction(request, context, sampledAt, client, expires);
-        if (request.kind().equals("seed_profile")) return seedProfile(request, context, client, expires);
+        return switch (request) {
+            case WorldProtocol.Catalog _ -> sync(() -> catalog(sampledAt), client, expires);
+            case WorldProtocol.ScanRequest scan -> scan(scan, sync(() -> prepare(scan), client, expires), sampledAt, client, expires);
+            case WorldProtocol.PredictionArea area -> prediction(area, sync(() -> prepare(area), client, expires), sampledAt, client, expires);
+            case WorldProtocol.SeedProfile profile -> seedProfile(profile, sync(() -> prepare(profile), client, expires), client, expires);
+        };
+    }
+
+    /** Walk the rectangle one chunk snapshot at a time; hidden and ungenerated chunks count as missing. */
+    private WorldProtocol.Response scan(WorldProtocol.ScanRequest request, Context context, long sampledAt,
+                                        SocketChannel client, long expires) throws Exception {
         List<WorldProtocol.Cell> cells = new ArrayList<>();
         LinkedHashSet<WorldProtocol.Structure> structures = new LinkedHashSet<>();
         List<WorldProtocol.Match> matches = new ArrayList<>();
@@ -122,35 +130,39 @@ final class WorldDataBridge implements AutoCloseable {
                 checkActive(client, expires);
                 int x = request.chunk_x() + dx;
                 int z = request.chunk_z() + dz;
-                ChunkSnapshot snapshot = capture(context, request.kind().equals("area"), x, z, client, expires);
+                ChunkSnapshot snapshot = capture(context, request instanceof WorldProtocol.Area, x, z, client, expires);
                 if (snapshot == null) {
                     missing++;
                     continue;
                 }
                 scanned++;
-                if (request.kind().equals("area")) {
-                    sampleArea(snapshot, context, request.y(), cells);
-                    try {
-                        SavedStructures.Result saved = SavedStructures.read(context.regionDirectory(), x, z);
-                        truncated |= saved.truncated();
-                        for (WorldProtocol.Structure structure : saved.structures()) {
-                            if (structures.size() < WorldProtocol.MAX_STRUCTURES) structures.add(structure);
-                            else if (!structures.contains(structure)) truncated = true;
+                switch (request) {
+                    case WorldProtocol.Area area -> {
+                        sampleArea(snapshot, context, area.y(), cells);
+                        try {
+                            SavedStructures.Result saved = SavedStructures.read(context.regionDirectory(), x, z);
+                            truncated |= saved.truncated();
+                            for (WorldProtocol.Structure structure : saved.structures()) {
+                                if (structures.size() < WorldProtocol.MAX_STRUCTURES) structures.add(structure);
+                                else if (!structures.contains(structure)) truncated = true;
+                            }
+                        } catch (IOException error) {
+                            // A concurrent world save can replace region data; keep terrain results and show incomplete structures.
+                            truncated = true;
                         }
-                    } catch (IOException error) {
-                        // A concurrent world save can replace region data; keep terrain results and show incomplete structures.
-                        truncated = true;
                     }
-                } else if (findBlocks(snapshot, context.material(), request, matches, client, expires)) {
-                    truncated = true;
-                    return response(request, sampledAt, scanned, missing, truncated, cells, structures, matches);
+                    case WorldProtocol.Blocks blocks -> {
+                        if (findBlocks(snapshot, context.material(), blocks, matches, client, expires)) {
+                            return response(request, sampledAt, scanned, missing, true, cells, structures, matches);
+                        }
+                    }
                 }
             }
         }
         return response(request, sampledAt, scanned, missing, truncated, cells, structures, matches);
     }
 
-    private WorldProtocol.PredictionResponse prediction(WorldProtocol.Request request, Context context, long sampledAt,
+    private WorldProtocol.PredictionResponse prediction(WorldProtocol.PredictionArea request, Context context, long sampledAt,
                                                         SocketChannel client, long expires) throws Exception {
         PredictionContext.Snapshot before = sync(() -> predictions.capture(context.world(), request), client, expires);
         String packsFingerprint = predictionPacks(before, expires);
@@ -159,7 +171,7 @@ final class WorldDataBridge implements AutoCloseable {
             for (int dx = 0; dx < request.width(); dx++) {
                 checkActive(client, expires);
                 boolean missing = false;
-                if (before.states().get(absent.size()).equals("absent")) {
+                if (before.states().get(absent.size()) == PredictionContext.HolderState.ABSENT) {
                     try { missing = SavedChunkCoverage.absent(context.regionDirectory(), request.chunk_x() + dx, request.chunk_z() + dz); }
                     catch (IOException error) { /* Unreadable or changing storage means unknown coverage. */ }
                 }
@@ -179,7 +191,7 @@ final class WorldDataBridge implements AutoCloseable {
         catch (IOException error) { throw new PredictionContext.Unsupported(); }
     }
 
-    private WorldProtocol.SeedProfileResponse seedProfile(WorldProtocol.Request request, Context context,
+    private WorldProtocol.SeedProfileResponse seedProfile(WorldProtocol.SeedProfile request, Context context,
                                                           SocketChannel client, long expires) throws Exception {
         PredictionContext.Snapshot before = sync(() -> predictions.capture(context.world(), request), client, expires);
         String fingerprint = predictionPacks(before, expires);
@@ -194,40 +206,69 @@ final class WorldDataBridge implements AutoCloseable {
             after.seed(), after.preset(), predictions.verifiedRevision(after, fingerprint), visibility.worldBorder(), visibility.shapes());
     }
 
-    private static WorldProtocol.Response response(WorldProtocol.Request request, long sampledAt, int scanned, int missing,
+    private static WorldProtocol.Response response(WorldProtocol.ScanRequest request, long sampledAt, int scanned, int missing,
                                                     boolean truncated, List<WorldProtocol.Cell> cells,
                                                     LinkedHashSet<WorldProtocol.Structure> structures, List<WorldProtocol.Match> matches) {
-        return new WorldProtocol.Response(request.kind(), request.world(), sampledAt, scanned, missing, truncated,
+        String kind = switch (request) {
+            case WorldProtocol.Area _ -> "area";
+            case WorldProtocol.Blocks _ -> "blocks";
+        };
+        return new WorldProtocol.Response(kind, request.world(), sampledAt, scanned, missing, truncated,
             List.of(), List.of(), cells, List.copyOf(structures), matches);
     }
 
     /** Only currently enabled squaremap worlds may be queried, including after a configuration reload. */
-    private Context prepare(WorldProtocol.Request request) throws IOException {
+    private Context prepare(WorldProtocol.WorldRequest request) throws IOException {
         if (SquaremapProvider.get().getWorldIfEnabled(WorldIdentifier.parse(request.world())).isEmpty()) throw new IOException("World is not mapped");
         NamespacedKey key = NamespacedKey.fromString(request.world());
         World world = key == null ? null : Bukkit.getWorld(key);
         if (world == null) throw new IOException("World is unavailable");
         int minimum = world.getMinHeight();
         int maximum = world.getMaxHeight() - 1;
-        if (request.y() != null && (request.y() < minimum || request.y() > maximum)) throw new IOException("Biome height outside world");
         Material material = null;
-        if (request.kind().equals("blocks")) {
-            material = Material.matchMaterial(request.block());
-            if (material == null || material.isLegacy() || !material.isBlock() || !material.getKey().toString().equals(request.block())) {
-                throw new IOException("Unknown block");
-            }
-            if (request.min_y() < minimum || request.max_y() > maximum) throw new IOException("Block height outside world");
-        }
         Map<Biome, String> biomes = new HashMap<>();
-        if (request.kind().equals("area")) {
-            var biomeRegistry = RegistryAccess.registryAccess().getRegistry(RegistryKey.BIOME);
-            for (Biome biome : biomeRegistry) {
-                NamespacedKey biomeKey = biomeRegistry.getKey(biome);
-                if (biomeKey == null || !WorldProtocol.identifier(biomeKey.toString()) || biomes.size() >= 4096) throw new IOException("Invalid biome registry");
-                biomes.put(biome, biomeKey.toString());
+        switch (request) {
+            case WorldProtocol.Area area -> {
+                if (area.y() != null) requireBiomeHeight(area.y(), minimum, maximum);
+                var biomeRegistry = RegistryAccess.registryAccess().getRegistry(RegistryKey.BIOME);
+                for (Biome biome : biomeRegistry) {
+                    NamespacedKey biomeKey = biomeRegistry.getKey(biome);
+                    if (biomeKey == null || !WorldProtocol.identifier(biomeKey.toString()) || biomes.size() >= 4096) throw new IOException("Invalid biome registry");
+                    biomes.put(biome, biomeKey.toString());
+                }
             }
+            case WorldProtocol.Blocks blocks -> {
+                material = Material.matchMaterial(blocks.block());
+                if (material == null || material.isLegacy() || !material.isBlock() || !material.getKey().toString().equals(blocks.block())) {
+                    throw new IOException("Unknown block");
+                }
+                if (blocks.min_y() < minimum || blocks.max_y() > maximum) throw new IOException("Block height outside world");
+            }
+            case WorldProtocol.PredictionArea area -> requireBiomeHeight(area.y(), minimum, maximum);
+            case WorldProtocol.SeedProfile _ -> { /* A profile names no height or block. */ }
         }
         return new Context(world, minimum, maximum, world.getWorldPath().resolve("region"), material, Map.copyOf(biomes));
+    }
+
+    private static void requireBiomeHeight(int y, int minimum, int maximum) throws IOException {
+        if (y < minimum || y > maximum) throw new IOException("Biome height outside world");
+    }
+
+    /**
+     * Whether squaremap currently shows this whole chunk. Observations follow the same
+     * visibility limit and world border as the rendered map, so a query cannot read
+     * biomes, structures, or block positions from terrain the map hides. An incompatible
+     * squaremap build fails the query instead of exposing the chunk. Main thread only.
+     */
+    private static boolean visible(Context context, int x, int z) throws IOException {
+        try {
+            var mapped = SquaremapProvider.get().getWorldIfEnabled(WorldIdentifier.parse(context.world().key().asString()));
+            if (mapped.isEmpty()) throw new IOException("World is no longer mapped");
+            if (!(mapped.get() instanceof MapWorldInternal mapWorld)) throw new IOException("World visibility is unavailable");
+            return PredictionContext.chunkVisible(mapWorld, x, z);
+        } catch (LinkageError | RuntimeException error) {
+            throw new IOException("World visibility is unavailable", error);
+        }
     }
 
     private static WorldProtocol.Response catalog(long sampledAt) throws IOException {
@@ -261,17 +302,16 @@ final class WorldDataBridge implements AutoCloseable {
         var scheduled = Bukkit.getScheduler().runTaskLater(plugin, () -> {
             try {
                 checkActive(client, expires);
-                if (SquaremapProvider.get().getWorldIfEnabled(WorldIdentifier.parse(context.world().key().asString())).isEmpty()) {
-                    throw new IOException("World is no longer mapped");
-                }
+                // A hidden chunk is reported like an ungenerated one and is never loaded.
+                if (!visible(context, x, z)) { result.complete(null); return; }
                 context.world().getChunkAtAsync(x, z, false, false).whenComplete((chunk, error) -> {
                     if (error != null) { result.completeExceptionally(error); return; }
                     try {
                         checkActive(client, expires);
-                        if (SquaremapProvider.get().getWorldIfEnabled(WorldIdentifier.parse(context.world().key().asString())).isEmpty()) {
-                            throw new IOException("World is no longer mapped");
-                        }
-                        result.complete(chunk == null || !chunk.isGenerated() ? null : chunk.getChunkSnapshot(area, area, false, false));
+                        // The limit can change while the load is pending; apply the current one.
+                        boolean shown = visible(context, x, z);
+                        result.complete(chunk == null || !chunk.isGenerated() || !shown
+                            ? null : chunk.getChunkSnapshot(area, area, false, false));
                     } catch (Exception failure) {
                         result.completeExceptionally(failure);
                     }
@@ -300,7 +340,7 @@ final class WorldDataBridge implements AutoCloseable {
     }
 
     /** Return true only after finding an additional match beyond the response cap. */
-    private static boolean findBlocks(ChunkSnapshot snapshot, Material material, WorldProtocol.Request request,
+    private static boolean findBlocks(ChunkSnapshot snapshot, Material material, WorldProtocol.Blocks request,
                                       List<WorldProtocol.Match> matches, SocketChannel client, long expires) throws Exception {
         for (int y = request.min_y(); y <= request.max_y(); y++) {
             checkActive(client, expires);

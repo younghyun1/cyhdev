@@ -1,9 +1,10 @@
 //! Coverage-checked biome preview orchestration over the existing world-query reservation.
 
 use super::{
+    observation_gate::COOLDOWN,
     prediction_process,
     prediction_wire::{self, State},
-    world_query::{WorldQueryService, exchange},
+    world_query::{OPERATION_DEADLINE, WorldQueryService, exchange},
 };
 use crate::features::minecraft::{
     domain::prediction::{PREDICTION_TTL_MS, PredictedBiome, Prediction, PredictionQuery},
@@ -11,9 +12,8 @@ use crate::features::minecraft::{
 };
 use std::{
     collections::BTreeSet,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
-use tokio::time::Instant;
 
 impl WorldQueryService {
     /// Serialize prediction and observation work; cancellation retains the full reservation.
@@ -23,12 +23,12 @@ impl WorldQueryService {
         }
         let path = self.path.as_ref().ok_or(MapError::Disabled)?;
         let executable = self.predictor.as_ref().ok_or(MapError::Disabled)?;
-        let mut gate = self.gate.try_lock().map_err(|_| MapError::Busy)?;
-        if Instant::now() < *gate {
+        // This path runs inside the request future: when the caller goes away the
+        // reservation is dropped unreported and holds the slot for the full deadline.
+        let Ok(reservation) = self.gate.try_begin(OPERATION_DEADLINE) else {
             return Err(MapError::Busy);
-        }
-        *gate = Instant::now() + Duration::from_secs(21);
-        let result = tokio::time::timeout(Duration::from_secs(20), async {
+        };
+        let result = tokio::time::timeout(OPERATION_DEADLINE, async {
             let request = prediction_wire::request(&query)?;
             let before =
                 prediction_wire::parse(&exchange(path, &request).await?, &query, now_ms()?)?;
@@ -79,7 +79,7 @@ impl WorldQueryService {
             })
         })
         .await;
-        *gate = Instant::now() + Duration::from_secs(1);
+        reservation.finish(COOLDOWN);
         match result {
             Ok(Ok(data)) => Ok(data),
             _ => {

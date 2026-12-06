@@ -50,19 +50,24 @@ pub async fn generate() -> Result<Vec<Sample>, Box<dyn std::error::Error>> {
                     })
                     .await?;
                 for mask in ["full", "masked", "empty"] {
+                    // Masking can hide a biome completely, so each variant keeps only
+                    // the palette entries it still shows, in order of first use.
                     let mut lookup = BTreeMap::new();
                     let mut palette = Vec::new();
                     let mut indices = Vec::with_capacity(4096);
-                    for (index, cell) in generated.cells.iter().enumerate() {
+                    for (index, entry) in generated.indices.iter().enumerate() {
                         let hidden = mask == "empty"
                             || (mask == "masked" && ((index % 64 < 23) || (index / 64 > 47)));
                         if hidden {
                             indices.push(None);
                             continue;
                         }
+                        let Some(biome) = generated.palette.get(usize::from(*entry)) else {
+                            return Err("generated tile names a missing palette entry".into());
+                        };
                         let next = palette.len() as u16;
-                        let value = *lookup.entry(&cell.biome).or_insert_with(|| {
-                            palette.push(cell.biome.clone());
+                        let value = *lookup.entry(*entry).or_insert_with(|| {
+                            palette.push(biome.clone());
                             next
                         });
                         indices.push(Some(value));

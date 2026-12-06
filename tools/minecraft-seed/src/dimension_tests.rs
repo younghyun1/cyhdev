@@ -135,7 +135,7 @@ fn compares_paper_dimension_noise_fixture() -> Result<(), Box<dyn Error>> {
         seed = Some(next_seed);
         let nether = super::generator::router(next_seed, Dimension::Nether, false, false);
         let mut nether = MultiNoiseSampler::generate(&nether);
-        let end = super::end_sampler::EndSampler::new(next_seed);
+        let mut end = super::end_sampler::EndSampler::new(next_seed);
         for &(sample_seed, x, z, temperature, vegetation, erosion) in &fixtures {
             if sample_seed != next_seed {
                 continue;

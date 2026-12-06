@@ -1,7 +1,7 @@
 //! Initialize only the biome router, without a server, chunks or world storage.
 
 use pumpkin_data::{
-    chunk::{NETHER_BIOME_SOURCE, OVERWORLD_BIOME_SOURCE},
+    chunk::{Biome, NETHER_BIOME_SOURCE, OVERWORLD_BIOME_SOURCE},
     noise_router::{
         BaseNoiseFunctionComponent, END_BASE_NOISE_ROUTER, LARGE_BIOMES_BASE_NOISE_ROUTER,
         OVERWORLD_BASE_NOISE_ROUTER,
@@ -17,7 +17,8 @@ use pumpkin_world::generation::{
 };
 
 use crate::{
-    Cell, Dimension, Error, PredictionRequest, PredictionResponse, end_sampler::EndSampler,
+    Dimension, Error, PredictionGrid, PredictionRequest, PredictionResponse,
+    end_sampler::EndSampler,
 };
 
 /// Exact source and generated-data revision used by this executable.
@@ -97,7 +98,7 @@ pub fn predict(request: &PredictionRequest) -> Result<PredictionResponse, Error>
         request.y.is_none(),
     );
     let mut sampler = Sampler::new(&router, request.dimension, request.seed);
-    sample(request, &mut sampler, || false)
+    sample(request, &mut sampler, || false)?.into_response(request)
 }
 
 /// Reuse seeded state on its owning CPU thread; cancellation is checked between rows.
@@ -105,12 +106,26 @@ pub(crate) fn sample(
     request: &PredictionRequest,
     sampler: &mut Sampler<'_>,
     cancelled: impl Fn() -> bool,
-) -> Result<PredictionResponse, Error> {
+) -> Result<PredictionGrid, Error> {
     request.validate()?;
     if cancelled() {
         return Err(Error::Cancelled);
     }
     let y = request.y.unwrap_or(0);
+
+    if let Sampler::End(sampler) = sampler {
+        // Validation keeps the last sample inside the world border, so it fits.
+        let last = |origin: i32, count: u32| {
+            i32::try_from(i64::from(origin) + i64::from(count - 1) * i64::from(request.step))
+        };
+        match (
+            last(request.min_x, request.width),
+            last(request.min_z, request.height),
+        ) {
+            (Ok(max_x), Ok(max_z)) => sampler.prepare(request.min_x, max_x, request.min_z, max_z),
+            _ => return Err(Error::Bounds),
+        }
+    }
 
     // Aligned quart grids can use Pumpkin's volume path. Other grids must round
     // each coordinate separately, since a block step need not be a quart step.
@@ -133,7 +148,11 @@ pub(crate) fn sample(
         ));
     }
 
-    let mut cells = Vec::with_capacity((request.width * request.height) as usize);
+    // A tile holds a handful of distinct biomes, so each name is written once and every
+    // sample stores a small index instead of its own string.
+    let mut palette: Vec<&'static Biome> = Vec::new();
+    let mut indices = Vec::with_capacity((request.width * request.height) as usize);
+    let mut previous = 0;
     for row in 0..request.height {
         if cancelled() {
             return Err(Error::Cancelled);
@@ -160,17 +179,31 @@ pub(crate) fn sample(
                     }
                 }
             };
-            cells.push(Cell {
-                x,
-                z,
-                biome: format!("minecraft:{}", biome.registry_id),
-            });
+            // Biomes form regions, so the previous sample's entry is nearly always the
+            // answer. Entries are matched by biome number: equal biomes are not
+            // guaranteed to share one address in Pumpkin's generated tables.
+            let entry = match palette.get(previous) {
+                Some(known) if known.id == biome.id => previous,
+                _ => match palette.iter().position(|known| known.id == biome.id) {
+                    Some(entry) => entry,
+                    None => {
+                        palette.push(biome);
+                        palette.len() - 1
+                    }
+                },
+            };
+            previous = entry;
+            indices.push(entry as u16);
         }
     }
-    Ok(PredictionResponse {
-        generator_revision: GENERATOR_REVISION.to_owned(),
+    Ok(PredictionGrid {
+        generator_revision: GENERATOR_REVISION,
         large_biomes: request.large_biomes,
-        cells,
+        palette: palette
+            .iter()
+            .map(|biome| format!("minecraft:{}", biome.registry_id))
+            .collect(),
+        indices,
     })
 }
 

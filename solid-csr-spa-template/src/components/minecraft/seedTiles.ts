@@ -12,6 +12,11 @@ export type SeedTileResponse = MinecraftSeedTile & { readonly image?: ImageBitma
 export type SeedTile = Omit<SeedTileResponse, "indices"> & { readonly indices: Uint16Array; readonly cost: number };
 type Listener = { draw: (tile: SeedTile | null) => void; priority: () => number };
 type Target = { query: MinecraftSeedTileQuery; listeners: Map<symbol, Listener>; retryAt: number; attempts: number; drawn: SeedTile | null };
+/** A seed-tile transport failure; busy and unavailable replies may carry the server's retry hint. */
+export type SeedTileFailure = ApiContractError & { readonly retryAfterMs?: number };
+const MIN_PAUSE_MS = 1000, MAX_PAUSE_MS = 5000;
+/** Bound an untrusted retry hint in milliseconds; a missing or malformed one becomes the minimum. */
+export const seedRetryHint = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? Math.min(MAX_PAUSE_MS, Math.max(MIN_PAUSE_MS, value)) : MIN_PAUSE_MS;
 type Options = { read: (query: MinecraftSeedTileQuery, signal: AbortSignal) => Promise<SeedTileResponse>; changed: (state: { loading: boolean; notice: string; preset: MinecraftSeedTile["preset"] | null }) => void; updated: () => void };
 export const seedTileKey = (query: MinecraftSeedTileQuery) => `${query.world}:${query.y}:${query.level}:${query.tile_x}:${query.tile_z}`;
 export const seedTileOrigin = (query: Pick<MinecraftSeedTileQuery, "level" | "tile_x" | "tile_z">) => ({ x: query.tile_x * (256 * 2 ** query.level), z: query.tile_z * (256 * 2 ** query.level) });
@@ -43,6 +48,8 @@ export function createSeedTiles(options: Options) {
   const cache = new Map<string, SeedTile>(), targets = new Map<string, Target>(), running = new Map<string, AbortController>();
   let bytes = 0, disposed = false, enabled = false, context = "", generation = 0, profile = "", profileTime = 0, notice = "";
   let expiryTimer: number | undefined;
+  // A busy or unavailable reply describes the service, not one tile: no request is sent before this instant.
+  let pausedUntil = 0, pauses = 0, pauseTimer: number | undefined;
   let preset: MinecraftSeedTile["preset"] | null = null;
   const report = () => options.changed({ loading: running.size > 0, notice, preset });
   const drop = (key: string) => { const old = cache.get(key); if (old) { bytes -= old.cost; old.image?.close(); cache.delete(key); } };
@@ -53,6 +60,7 @@ export function createSeedTiles(options: Options) {
   const clear = () => {
     ++generation;
     window.clearTimeout(expiryTimer); expiryTimer = undefined;
+    window.clearTimeout(pauseTimer); pauseTimer = undefined; pausedUntil = 0; pauses = 0;
     for (const request of running.values()) request.abort();
     // Aborted native decodes retain their slots until settlement; rapid switches cannot exceed four.
     for (const tile of cache.values()) tile.image?.close(); cache.clear(); bytes = 0; profile = ""; profileTime = 0; preset = null; notice = "";
@@ -78,6 +86,9 @@ export function createSeedTiles(options: Options) {
     const now = Date.now();
     for (const [key, tile] of cache) if (tile.expires_at_ms <= now) { drop(key); notify(key, null); options.updated(); }
     scheduleExpiry();
+    window.clearTimeout(pauseTimer); pauseTimer = undefined;
+    // One timer resumes every waiting target together at the end of the pause.
+    if (now < pausedUntil) { pauseTimer = window.setTimeout(pump, pausedUntil - now); return; }
     if (running.size >= MAX_REQUESTS) return;
     const queue = [...targets.entries()].filter(([key, target]) => `${target.query.world}:${target.query.y}` === context && target.listeners.size > 0 && !running.has(key) && target.retryAt <= now && (cache.get(key)?.expires_at_ms ?? 0) - now <= 3000)
       .map(([key, target]) => ({ key, target, priority: Math.min(...[...target.listeners.values()].map(listener => listener.priority())) }))
@@ -97,13 +108,23 @@ export function createSeedTiles(options: Options) {
           clear();
         }
         profile = tile.profile_epoch; profileTime = Math.max(profileTime, tile.sampled_at_ms); preset = tile.preset;
-        remember(key, tile); target.attempts = 0; target.retryAt = 0; notice = "";
+        remember(key, tile); target.attempts = 0; target.retryAt = 0; notice = ""; pauses = 0;
         notify(key, tile); options.updated();
       }).catch((cause: unknown) => {
         if (disposed || revision !== generation || !targets.has(key)) return;
-        const permanent = cause instanceof ApiContractError && cause.status >= 400 && cause.status < 500 && ![408, 429].includes(cause.status);
-        target.retryAt = permanent ? Infinity : Date.now() + Math.min(30_000, 2000 * 2 ** Math.min(target.attempts++, 4));
         notice = "Seed map is temporarily unavailable.";
+        if (cause instanceof ApiContractError && (cause.status === 429 || cause.status === 503)) {
+          // Failing through the queue would spend one request per visible tile and push each into
+          // its own long backoff. Wait out the server's hint instead, doubling it up to the cap
+          // while nothing succeeds, and charge no attempt to the tile that happened to ask.
+          const hint = seedRetryHint((cause as SeedTileFailure).retryAfterMs), failed = Date.now();
+          // Requests already in flight fail inside the pause their first failure began; only a new pause counts.
+          pausedUntil = failed < pausedUntil ? Math.max(pausedUntil, failed + hint) : failed + Math.min(MAX_PAUSE_MS, hint * 2 ** Math.min(pauses++, 3));
+          target.retryAt = pausedUntil;
+          return;
+        }
+        const permanent = cause instanceof ApiContractError && cause.status >= 400 && cause.status < 500 && cause.status !== 408;
+        target.retryAt = permanent ? Infinity : Date.now() + Math.min(30_000, 2000 * 2 ** Math.min(target.attempts++, 4));
       }).finally(() => {
         window.clearTimeout(deadline);
         if (running.get(key) === request) running.delete(key);

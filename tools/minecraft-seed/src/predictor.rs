@@ -1,6 +1,6 @@
 //! Persistent seeded state on one CPU worker, with bounded admission and cancellation.
 
-use crate::{Error, PredictionRequest, PredictionResponse, generator};
+use crate::{Error, PredictionGrid, PredictionRequest, generator};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use tokio::sync::oneshot;
 
@@ -8,7 +8,7 @@ const QUEUE_CAPACITY: usize = 8;
 
 struct Job {
     request: PredictionRequest,
-    reply: oneshot::Sender<Result<PredictionResponse, Error>>,
+    reply: oneshot::Sender<Result<PredictionGrid, Error>>,
 }
 
 /// Clonable in-process generator handle. Seed material never leaves this process.
@@ -37,7 +37,7 @@ impl Predictor {
     }
 
     /// Reject overflow immediately; dropping this future cancels queued or active work.
-    pub async fn predict(&self, request: PredictionRequest) -> Result<PredictionResponse, Error> {
+    pub async fn predict(&self, request: PredictionRequest) -> Result<PredictionGrid, Error> {
         request.validate()?;
         let (reply, response) = oneshot::channel();
         match self.sender.try_send(Job { request, reply }) {
