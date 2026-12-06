@@ -12,6 +12,7 @@ use crate::features::accounts::{
         OidcIdentityClaims,
     },
     error::AccountError,
+    service::authentication::validate_email,
 };
 
 /// Why an ID token was not accepted.
@@ -75,9 +76,10 @@ fn identity_from_claims(
         .map(|email| email.as_str().trim())
         .filter(|email| !email.is_empty());
     let provider_email = match (provider_email, claims.email_verified()) {
+        // The same bare-mailbox rule local accounts use, so a provider cannot supply a
+        // display name or an address literal where an email excerpt is stored.
         (Some(email), Some(true))
-            if email.len() <= MAX_OIDC_PROVIDER_EMAIL_BYTES
-                && email_address::EmailAddress::is_valid(email) =>
+            if email.len() <= MAX_OIDC_PROVIDER_EMAIL_BYTES && validate_email(email).is_ok() =>
         {
             email
         }

@@ -90,8 +90,21 @@ pub(super) fn normalize_email(email: &str) -> String {
     email.trim().to_lowercase()
 }
 
+/// Accepts only a bare mailbox address with a dotted domain.
+///
+/// The stored string is later handed to the mail builder, which parses a display name and
+/// angle brackets out of it. Accepting that form here would let many distinct stored
+/// values, each with its own account and its own per-email signup budget, deliver to one
+/// mailbox with a caller-chosen display name. Domain literals and single-label domains are
+/// refused because a public site has no deliverable address of either kind.
 pub(super) fn validate_email(email: &str) -> Result<(), AccountError> {
-    if email.len() <= MAX_EMAIL_BYTES && email_address::EmailAddress::is_valid(email) {
+    let options = email_address::Options::default()
+        .without_display_text()
+        .without_domain_literal()
+        .with_required_tld();
+    if email.len() <= MAX_EMAIL_BYTES
+        && email_address::EmailAddress::parse_with_options(email, options).is_ok()
+    {
         Ok(())
     } else {
         Err(AccountError::InvalidEmail)
@@ -104,4 +117,49 @@ pub(super) fn validate_auth_password(password: &str) -> bool {
 
 pub(super) fn password_within_auth_bound(password: &str) -> bool {
     password.len() <= MAX_PASSWORD_BYTES
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_EMAIL_BYTES, normalize_email, validate_email};
+
+    #[test]
+    fn bare_addresses_with_a_dotted_domain_are_accepted() {
+        for email in [
+            "b@example.test",
+            "first.last+tag@mail.example.test",
+            "b@xn--9t4b11yi5a.example",
+        ] {
+            assert!(validate_email(email).is_ok(), "{email} was rejected");
+        }
+        assert!(validate_email(&normalize_email("  Mixed.Case@Example.TEST ")).is_ok());
+    }
+
+    #[test]
+    fn display_names_domain_literals_and_single_label_domains_are_rejected() {
+        for email in [
+            "a <b@example.test>",
+            "<b@example.test>",
+            "\"a\" <b@example.test>",
+            "b@[127.0.0.1]",
+            "b@[IPv6:::1]",
+            "b@localhost",
+            "system@localhost",
+            "b@example.test, c@example.test",
+            "example.test",
+            "",
+        ] {
+            assert!(validate_email(email).is_err(), "{email} was accepted");
+        }
+    }
+
+    #[test]
+    fn length_is_bounded_before_parsing() {
+        let domain = "@example.test";
+        let longest = format!("{}{domain}", "a".repeat(64));
+        assert!(longest.len() <= MAX_EMAIL_BYTES);
+        assert!(validate_email(&longest).is_ok());
+        let oversized = format!("a@{}.test", "b".repeat(MAX_EMAIL_BYTES));
+        assert!(validate_email(&oversized).is_err());
+    }
 }
