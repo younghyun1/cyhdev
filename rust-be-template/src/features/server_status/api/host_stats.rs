@@ -76,9 +76,9 @@ pub async fn ws_host_stats_handler(
         // The permit lives for the whole session and is released on every exit path.
         let _permit = permit;
         // Host sampling runs only while a feed exists, so this one ends with the session.
-        let feed = service.subscribe_host_stats();
+        let mut feed = service.subscribe_host_stats();
         stream_samples(socket, SocketTiming::PRODUCTION, || {
-            std::future::ready(Bytes::from(feed.latest().to_bytes()))
+            std::future::ready(feed.latest().map(|stats| Bytes::from(stats.to_bytes())))
         })
         .await;
     })
@@ -96,13 +96,16 @@ pub(crate) fn bounded_upgrade(websocket: WebSocketUpgrade) -> WebSocketUpgrade {
 }
 
 /// Sends a sample per interval until the client closes, errs, stops reading, or goes silent.
+///
+/// A tick with no sample yet sends nothing: right after the socket opens, the
+/// first measurement can take up to two sampling periods.
 pub(crate) async fn stream_samples<F, Fut>(
     mut socket: WebSocket,
     timing: SocketTiming,
     mut sample: F,
 ) where
     F: FnMut() -> Fut,
-    Fut: Future<Output = Bytes>,
+    Fut: Future<Output = Option<Bytes>>,
 {
     let mut samples = tokio::time::interval(timing.sample_interval);
     samples.set_missed_tick_behavior(MissedTickBehavior::Skip);
@@ -115,7 +118,9 @@ pub(crate) async fn stream_samples<F, Fut>(
                     tracing::debug!("Host stats WebSocket closed after inbound silence");
                     return;
                 }
-                if !send(&mut socket, Message::Binary(sample().await), timing).await {
+                if let Some(bytes) = sample().await
+                    && !send(&mut socket, Message::Binary(bytes), timing).await
+                {
                     return;
                 }
                 if last_ping.elapsed() >= timing.ping_interval {
