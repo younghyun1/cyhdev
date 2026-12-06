@@ -125,7 +125,8 @@ pub async fn server_init_proc(start: tokio::time::Instant) -> anyhow::Result<()>
             .map_err(|e| anyhow::anyhow!("Failed to build ServerState: {}", e))?,
     );
 
-    // Failures on these should be fatal.
+    // The blog cache logs its own failure and the blog then reads through to the
+    // database. Every synchronization after it aborts startup when it fails.
     state.blog_service().synchronize_cache().await;
     state.reference_data_service().synchronize().await?;
     state.i18n_service().synchronize_file_sources().await?;

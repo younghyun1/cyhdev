@@ -6,10 +6,9 @@ use diesel_async::{AsyncPgConnection, RunQueryDsl, pooled_connection::bb8::Pool}
 use crate::{
     features::reference_data::domain::{
         country::{IsoCountry, IsoCountrySubdivision},
-        currency::IsoCurrency,
         language::IsoLanguage,
     },
-    schema::{iso_country, iso_country_subdivision, iso_currency, iso_language},
+    schema::{iso_country, iso_country_subdivision, iso_language},
 };
 
 #[derive(Queryable, Selectable)]
@@ -45,14 +44,6 @@ struct LanguageRecord {
     language_eng_name: String,
 }
 
-#[derive(Queryable, Selectable)]
-#[diesel(table_name = iso_currency, check_for_backend(diesel::pg::Pg))]
-struct CurrencyRecord {
-    currency_code: i32,
-    currency_alpha3: String,
-    currency_name: String,
-}
-
 pub struct ReferenceDataRepository {
     pool: Pool<AsyncPgConnection>,
 }
@@ -84,17 +75,6 @@ impl ReferenceDataRepository {
         Ok(iso_language::table
             .select(LanguageRecord::as_select())
             .load::<LanguageRecord>(&mut connection)
-            .await?
-            .into_iter()
-            .map(Into::into)
-            .collect())
-    }
-
-    pub async fn currencies(&self) -> anyhow::Result<Vec<IsoCurrency>> {
-        let mut connection = self.pool.get().await?;
-        Ok(iso_currency::table
-            .select(CurrencyRecord::as_select())
-            .load::<CurrencyRecord>(&mut connection)
             .await?
             .into_iter()
             .map(Into::into)
@@ -137,16 +117,6 @@ impl From<LanguageRecord> for IsoLanguage {
             language_alpha2: value.language_alpha2,
             language_alpha3: value.language_alpha3,
             language_eng_name: value.language_eng_name,
-        }
-    }
-}
-
-impl From<CurrencyRecord> for IsoCurrency {
-    fn from(value: CurrencyRecord) -> Self {
-        Self {
-            currency_code: value.currency_code,
-            currency_alpha3: value.currency_alpha3,
-            currency_name: value.currency_name,
         }
     }
 }

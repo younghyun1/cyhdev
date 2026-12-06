@@ -19,7 +19,7 @@ pub async fn get_languages(
 ) -> HandlerResponse<impl IntoResponse> {
     let start = tokio_now();
     Ok(http_resp(
-        state.reference_data_service().languages().await,
+        state.reference_data_service().languages_json().await,
         (),
         start,
     ))

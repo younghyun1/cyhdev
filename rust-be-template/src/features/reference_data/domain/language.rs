@@ -1,6 +1,6 @@
-//! ISO 639 language values and fixed lookup indexes.
+//! ISO 639 language values and their fixed lookup index.
 
-use std::collections::{BTreeMap, HashMap};
+use std::{collections::HashMap, sync::Arc};
 
 use serde_derive::{Deserialize, Serialize};
 use tracing::error;
@@ -14,54 +14,31 @@ pub struct IsoLanguage {
     pub language_eng_name: String,
 }
 
-#[derive(Serialize, ToSchema)]
-pub struct TruncatedLanguage {
-    pub language_alpha2: String,
-    pub language_alpha3: String,
-    pub language_eng_name: String,
-}
-
-#[derive(Serialize)]
 pub struct IsoLanguageTable {
     rows: Vec<IsoLanguage>,
     by_code: HashMap<i32, usize>,
-    by_alpha2: HashMap<String, usize>,
-    by_alpha3: HashMap<String, usize>,
-    pub serialized_map: serde_json::Value,
+    /// The whole list as JSON, built once so each list request shares it.
+    serialized_list: Arc<serde_json::Value>,
 }
 
 impl From<Vec<IsoLanguage>> for IsoLanguageTable {
     fn from(rows: Vec<IsoLanguage>) -> Self {
-        let mut by_code = HashMap::with_capacity(rows.len());
-        let mut by_alpha2 = HashMap::with_capacity(rows.len());
-        let mut by_alpha3 = HashMap::with_capacity(rows.len());
-        let mut languages = BTreeMap::<i32, TruncatedLanguage>::new();
-        for (index, row) in rows.iter().enumerate() {
-            by_code.insert(row.language_code, index);
-            by_alpha2.insert(row.language_alpha2.clone(), index);
-            by_alpha3.insert(row.language_alpha3.clone(), index);
-            languages.insert(
-                row.language_code,
-                TruncatedLanguage {
-                    language_alpha2: row.language_alpha2.clone(),
-                    language_alpha3: row.language_alpha3.clone(),
-                    language_eng_name: row.language_eng_name.clone(),
-                },
-            );
-        }
-        let serialized_map = match serde_json::to_value(&languages) {
+        let by_code = rows
+            .iter()
+            .enumerate()
+            .map(|(index, row)| (row.language_code, index))
+            .collect();
+        let serialized_list = match serde_json::to_value(&rows) {
             Ok(value) => value,
             Err(error) => {
-                error!(error = %error, "Failed to serialize language reference cache");
-                serde_json::Value::Null
+                error!(error = %error, "Failed to serialize language reference list");
+                serde_json::Value::Array(Vec::new())
             }
         };
         Self {
             rows,
             by_code,
-            by_alpha2,
-            by_alpha3,
-            serialized_map,
+            serialized_list: Arc::new(serialized_list),
         }
     }
 }
@@ -71,8 +48,8 @@ impl IsoLanguageTable {
         Self::from(Vec::new())
     }
 
-    pub fn rows(&self) -> &[IsoLanguage] {
-        &self.rows
+    pub fn serialized_list(&self) -> Arc<serde_json::Value> {
+        Arc::clone(&self.serialized_list)
     }
 
     pub fn lookup_by_code(&self, code: i32) -> Option<IsoLanguage> {
@@ -81,18 +58,41 @@ impl IsoLanguageTable {
             .and_then(|index| self.rows.get(*index))
             .cloned()
     }
+}
 
-    pub fn lookup_by_alpha2(&self, code: &str) -> Option<IsoLanguage> {
-        self.by_alpha2
-            .get(code)
-            .and_then(|index| self.rows.get(*index))
-            .cloned()
+#[cfg(test)]
+mod tests {
+    use super::{IsoLanguage, IsoLanguageTable};
+
+    fn language(code: i32, alpha2: &str, name: &str) -> IsoLanguage {
+        IsoLanguage {
+            language_code: code,
+            language_alpha2: alpha2.to_owned(),
+            language_alpha3: format!("{alpha2}x"),
+            language_eng_name: name.to_owned(),
+        }
     }
 
-    pub fn lookup_by_alpha3(&self, code: &str) -> Option<IsoLanguage> {
-        self.by_alpha3
-            .get(code)
-            .and_then(|index| self.rows.get(*index))
-            .cloned()
+    #[test]
+    fn serialized_list_matches_the_rows_and_is_shared() -> Result<(), serde_json::Error> {
+        let rows = vec![language(41, "en", "English"), language(86, "ko", "Korean")];
+        let expected = serde_json::to_value(&rows)?;
+        let table = IsoLanguageTable::from(rows);
+
+        let first = table.serialized_list();
+        assert_eq!(*first, expected);
+        assert!(std::sync::Arc::ptr_eq(&first, &table.serialized_list()));
+        assert_eq!(
+            table
+                .lookup_by_code(86)
+                .map(|language| language.language_eng_name),
+            Some("Korean".to_owned())
+        );
+        assert!(table.lookup_by_code(999).is_none());
+        assert_eq!(
+            *IsoLanguageTable::new_empty().serialized_list(),
+            serde_json::json!([])
+        );
+        Ok(())
     }
 }
