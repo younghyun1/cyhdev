@@ -1,6 +1,8 @@
 import { cleanup, render } from "@solidjs/testing-library";
+import { createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import Histogram from "../components/kcna_archive/Histogram";
 import Reader from "../components/kcna_archive/Reader";
 import Segments from "../components/kcna_archive/Segments";
 import { Notice } from "../components/kcna_archive/Notice";
@@ -107,6 +109,69 @@ describe("archive text rendering", () => {
     expect(rows[0]?.children[0]?.getAttribute("lang")).toBe("kor");
     expect(rows[0]?.children[1]?.getAttribute("lang")).toBe("eng");
     expect(result.container.querySelector("[aria-pressed='true']")?.textContent).toBe("Close side by side");
+  });
+});
+
+describe("archive lists across reads", () => {
+  beforeEach(() => {
+    setLocaleSignal("en-US");
+    setTexts(EN_US_DEFAULT_TEXTS);
+  });
+  afterEach(() => cleanup());
+
+  // Every read answers with new objects, even for records already on screen.
+  const months = (scale: number) =>
+    ["2024-11-01", "2024-12-01", "2025-01-01", "2025-02-01", "2026-01-01"].map((start, index) => ({
+      start,
+      count: (index + 1) * scale,
+    }));
+
+  it("keeps each histogram bar and year label when a search returns the same months", () => {
+    const [buckets, setBuckets] = createSignal(months(1));
+    const result = render(() => (
+      <Histogram buckets={buckets()} from={null} to={null} onSelect={() => {}} />
+    ));
+    const bars = Array.from(result.container.querySelectorAll("rect"));
+    const labels = Array.from(result.container.querySelectorAll(".kcna-histogram-axis span"));
+    expect(bars.length).toBeGreaterThan(5);
+    expect(labels.map((label) => label.textContent)).toEqual(["2025", "2026"]);
+    const tallest = () => bars.at(-1)?.getAttribute("style");
+    const before = tallest();
+
+    setBuckets(months(2).map((bucket, index) => (index === 0 ? { ...bucket, count: 50 } : bucket)));
+    flush();
+
+    const barsAfter = Array.from(result.container.querySelectorAll("rect"));
+    expect(barsAfter).toHaveLength(bars.length);
+    expect(barsAfter.every((bar, index) => bar === bars[index])).toBe(true);
+    const labelsAfter = Array.from(result.container.querySelectorAll(".kcna-histogram-axis span"));
+    expect(labelsAfter.every((label, index) => label === labels[index])).toBe(true);
+    // The kept bars still follow the new counts.
+    expect(tallest()).not.toBe(before);
+  });
+
+  it("keeps each translation row when the document is read again", () => {
+    const [current, setCurrent] = createSignal<ArchiveDocumentResponse>(document_);
+    const result = render(() => (
+      <Reader
+        document={current()}
+        beside={undefined}
+        besideLanguage={undefined}
+        hrefFor={(id) => `/x/${id}`}
+        onBeside={() => {}}
+      />
+    ));
+    const row = result.container.querySelector(".kcna-translation");
+    expect(row).not.toBeNull();
+
+    setCurrent({
+      ...document_,
+      translations: document_.translations.map((translation) => ({ ...translation, title: "Bridge (revised)" })),
+    });
+    flush();
+
+    expect(result.container.querySelector(".kcna-translation")).toBe(row);
+    expect(row?.querySelector(".kcna-translation-title")?.textContent).toBe("Bridge (revised)");
   });
 });
 

@@ -83,20 +83,22 @@ const Reader: Component<ReaderProps> = (props) => {
         <div class="kcna-translations">
           <p class="kcna-label">{t("kcna.reader.translations")}</p>
           <ul class="kcna-translation-list">
-            <For each={props.document.translations}>
+            {/* Each read of a document answers with new translation objects; keyed
+                by id, a translation that is still listed keeps its row. */}
+            <For each={props.document.translations} keyed={(translation) => translation.id}>
               {(translation) => {
-                const open = (): boolean => props.besideLanguage === translation.language;
+                const open = (): boolean => props.besideLanguage === translation().language;
                 return (
                   <li class="kcna-translation">
                     <a
                       class="kcna-translation-link"
-                      href={props.hrefFor(translation.id)}
+                      href={props.hrefFor(translation().id)}
                       noscroll={props.keepScroll === true}
-                      title={translation.title}
+                      title={translation().title}
                     >
-                      <span class="kcna-translation-language">{t(languageKey(translation.language))}</span>
-                      <span class="kcna-translation-title" lang={translation.language} dir="ltr">
-                        {translation.title}
+                      <span class="kcna-translation-language">{t(languageKey(translation().language))}</span>
+                      <span class="kcna-translation-title" lang={translation().language} dir="ltr">
+                        {translation().title}
                       </span>
                     </a>
                     <button
@@ -104,7 +106,7 @@ const Reader: Component<ReaderProps> = (props) => {
                       class="kcna-toggle kcna-toggle--wide"
                       aria-pressed={open() ? "true" : "false"}
                       title={open() ? t("kcna.reader.close_beside") : t("kcna.reader.beside")}
-                      onClick={() => props.onBeside(open() ? undefined : translation.language)}
+                      onClick={() => props.onBeside(open() ? undefined : translation().language)}
                     >
                       <span class="kcna-toggle-label">
                         {open() ? t("kcna.reader.close_beside") : t("kcna.reader.beside")}
