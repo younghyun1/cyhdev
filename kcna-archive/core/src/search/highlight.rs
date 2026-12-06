@@ -25,37 +25,44 @@ pub fn matches(text: &str, clauses: &[Clause]) -> Vec<Range<usize>> {
     if clauses.is_empty() || text.is_empty() {
         return Vec::new();
     }
-    let mut lexemes = Vec::new();
-    search_text::document_spans(text, |lexeme, range| {
-        lexemes.push((lexeme.to_owned(), range))
-    });
+    let has_phrase = clauses
+        .iter()
+        .any(|clause| matches!(clause, Clause::Phrase(_)));
     let mut ranges = Vec::new();
-    for clause in clauses {
-        match clause {
-            Clause::Term(term) => ranges.extend(
-                lexemes
-                    .iter()
-                    .filter(|(lexeme, _)| lexeme == term)
-                    .map(|(_, range)| range.clone()),
-            ),
-            Clause::Prefix(prefix) => ranges.extend(
-                lexemes
-                    .iter()
-                    .filter(|(lexeme, _)| lexeme.starts_with(prefix.as_str()))
-                    // Only the queried character matched, not the whole bigram.
-                    .map(|(_, range)| range.start..range.start + prefix.len()),
-            ),
-            Clause::Phrase(phrase) => {
-                for window in lexemes.windows(phrase.len().max(1)) {
-                    let equal = window
-                        .iter()
-                        .zip(phrase)
-                        .all(|((lexeme, _), expected)| lexeme == expected);
-                    if let (true, Some(first), Some(last)) = (equal, window.first(), window.last())
-                    {
-                        ranges.push(first.1.start..last.1.end);
-                    }
+    // Where each lexeme came from, in order; only a phrase looks at neighbours.
+    let mut spans: Vec<Range<usize>> = Vec::new();
+    // Terms and prefixes are decided as each lexeme goes by, so no lexeme is
+    // copied: a long body yields one per character.
+    search_text::document_spans(text, |lexeme, range| {
+        for clause in clauses {
+            match clause {
+                Clause::Term(term) if lexeme == term.as_str() => ranges.push(range.clone()),
+                // Only the queried character matched, not the whole bigram.
+                Clause::Prefix(prefix) if lexeme.starts_with(prefix.as_str()) => {
+                    ranges.push(range.start..range.start + prefix.len());
                 }
+                Clause::Term(_) | Clause::Prefix(_) | Clause::Phrase(_) => {}
+            }
+        }
+        if has_phrase {
+            spans.push(range);
+        }
+    });
+    // A phrase element is a CJK bigram, and a CJK lexeme is exactly the text
+    // it was read from, so the source slice stands for the lexeme. A word
+    // lexeme is lowercased and may differ from its slice, but neither form of
+    // a word can equal a CJK bigram.
+    for clause in clauses {
+        let Clause::Phrase(phrase) = clause else {
+            continue;
+        };
+        for window in spans.windows(phrase.len().max(1)) {
+            let equal = window
+                .iter()
+                .zip(phrase)
+                .all(|(span, expected)| text[span.clone()] == **expected);
+            if let (true, Some(first), Some(last)) = (equal, window.first(), window.last()) {
+                ranges.push(first.start..last.end);
             }
         }
     }
