@@ -229,7 +229,7 @@ GET /api/live-chat/cache-stats
 GET /api/users/:user_name
 ```
 
-Message pagination is keyset/cursor-based. The first request without `before_message_id` returns the newest cached page in chronological display order. Older pages pass the oldest currently displayed `live_chat_message_id` as `before_message_id`; the backend resolves that cursor and returns older rows from Postgres, also in chronological display order.
+Message pagination is keyset/cursor-based. The first request without `before_message_id` returns the newest cached page in chronological display order. Older pages pass the oldest currently displayed `live_chat_message_id` as `before_message_id`; the backend returns the older rows in chronological display order. A page that lies wholly inside the cached range is served from the cache without a database round trip; the service falls back to Postgres when the cursor is not cached (evicted, or a moderation tombstone), when the cache holds fewer older messages than the page size, or when the page reaches history the byte budget has evicted. Pages served from the cache, including the newest page, carry the sender flag and profile picture recorded when the message was cached.
 
 The response should include:
 

@@ -164,6 +164,14 @@ impl LiveChatCache {
         }
     }
 
+    /// Apply current deletion markers to messages read from the cache for a
+    /// public response, as [`Self::anonymize_event_for_public`] does for events.
+    pub fn anonymize_messages_for_public(&self, messages: &mut [super::CachedChatMessage]) {
+        for message in messages {
+            self.anonymize_message_if_disabled(message);
+        }
+    }
+
     fn anonymize_actor_if_disabled(&self, actor: &mut super::ChatActor) {
         let Some(user_id) = actor.user_id else {
             return;
