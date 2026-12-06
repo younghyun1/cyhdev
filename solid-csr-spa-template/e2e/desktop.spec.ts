@@ -97,8 +97,8 @@ test("desktop editor, modal, table, chart, and authentication views stay functio
   await installApiMocks(page, "superuser");
 
   await page.goto("/blog/new");
-  await expect(page.locator(".toastui-editor-defaultUI")).toBeVisible();
-  await expect(page.locator(".toastui-editor-md-preview")).toBeVisible();
+  await expect(page.locator(".markdown-editor .cm-editor")).toBeVisible();
+  await expect(page.locator(".markdown-editor-preview")).toBeVisible();
 
   await page.goto("/projects");
   await page.locator(".project-card").click();

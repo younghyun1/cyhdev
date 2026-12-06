@@ -1,4 +1,4 @@
-import { createSignal, onSettled, Show } from "solid-js";
+import { createSignal, createUniqueId, onSettled, Show } from "solid-js";
 import { useNavigate, useParams } from "@solidjs/router";
 import { blogApi } from "../../services/all_api";
 import type { UpdatePostRequest } from "../../generated";
@@ -54,6 +54,7 @@ type EditorLoad =
 export default function EditPostPage() {
   const params = useParams();
   const navigate = useNavigate();
+  const contentLabelId = createUniqueId();
 
   const [title, setTitle] = createSignal("");
   const [tags, setTags] = createSignal("");
@@ -230,12 +231,13 @@ export default function EditPostPage() {
                 </div>
               )}
               <div class="blog-editor w-full min-w-0 mb-8 relative z-0">
-                <label class="font-medium text-ink mb-2 block">
+                <label id={contentLabelId} class="font-medium text-ink mb-2 block">
                   {t("blog.post.content_markdown")}
                 </label>
                 <MarkdownEditor
                   value={body()}
                   onChange={setBody}
+                  labelledBy={contentLabelId}
                   options={{ height: "28rem" }}
                 />
               </div>

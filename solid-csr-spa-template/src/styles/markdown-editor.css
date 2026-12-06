@@ -1,0 +1,198 @@
+/* Blog post Markdown editor (components/MarkdownEditor.tsx): CodeMirror source
+   beside a rendered preview, or Write and Preview tabs below 768px. Every
+   colour is a site token, so the editor follows light and dark mode and the
+   chosen accent. Controls have fixed sizes and logical properties, so no
+   language or reading direction moves them. */
+
+.markdown-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-inline-size: 0;
+}
+
+.markdown-editor-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+.markdown-editor-tool {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  inline-size: 2.25rem;
+  block-size: 2.25rem;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 0.125rem;
+  background: var(--surface);
+  color: var(--ink-muted);
+  transition: color 90ms ease, background-color 90ms ease;
+}
+
+.markdown-editor-tool:hover {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+
+.markdown-editor-tool svg {
+  inline-size: 1.125rem;
+  block-size: 1.125rem;
+}
+
+/* List and quote icons draw their markers on the starting side. */
+:root[dir="rtl"] .markdown-editor-tool--directional svg {
+  transform: scaleX(-1);
+}
+
+.markdown-editor-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-block-end: 1px solid var(--line);
+}
+
+.markdown-editor-tab {
+  box-sizing: border-box;
+  block-size: 2.75rem;
+  padding-inline: 0.5rem;
+  border-block-end: 2px solid transparent;
+  color: var(--ink-muted);
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-align: center;
+}
+
+.markdown-editor-tab[aria-selected="true"] {
+  border-block-end-color: var(--accent);
+  color: var(--ink);
+}
+
+.markdown-editor-panes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  box-sizing: border-box;
+  block-size: var(--markdown-editor-height);
+  min-block-size: var(--markdown-editor-min-height);
+  border: 1px solid var(--line);
+  border-radius: 0.125rem;
+  background: var(--surface);
+}
+
+.markdown-editor-panes > [hidden] {
+  display: none;
+}
+
+.markdown-editor-write {
+  min-inline-size: 0;
+  min-block-size: 0;
+}
+
+.markdown-editor-preview {
+  min-inline-size: 0;
+  min-block-size: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0.75rem 1rem;
+  border-inline-start: 1px solid var(--line);
+}
+
+.markdown-editor-preview .prose {
+  max-inline-size: none;
+}
+
+.markdown-editor-hint,
+.markdown-editor-status {
+  color: var(--ink-muted);
+  font-size: 0.75rem;
+}
+
+.markdown-editor-status:empty {
+  display: none;
+}
+
+/* CodeMirror. Its base theme ships with the library; these rules replace its
+   colours and type with the site's. */
+.markdown-editor .cm-editor {
+  block-size: 100%;
+  background: transparent;
+  color: var(--ink);
+}
+
+.markdown-editor .cm-editor.cm-focused {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.markdown-editor .cm-editor .cm-scroller {
+  font-family: inherit;
+  font-size: 0.875rem;
+  line-height: 1.6;
+  overscroll-behavior: contain;
+}
+
+.markdown-editor .cm-editor .cm-content {
+  padding-block: 0.75rem;
+  caret-color: var(--accent);
+}
+
+.markdown-editor .cm-editor .cm-line {
+  padding-inline: 0.75rem;
+}
+
+.markdown-editor .md-heading {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.markdown-editor .md-strong {
+  font-weight: 700;
+}
+
+.markdown-editor .md-emphasis {
+  font-style: italic;
+}
+
+.markdown-editor .md-strike {
+  text-decoration: line-through;
+}
+
+.markdown-editor .md-link {
+  color: var(--accent);
+}
+
+.markdown-editor .md-code {
+  font-family: var(--font-mono);
+  font-size: 0.95em;
+}
+
+.markdown-editor .md-quote {
+  color: var(--ink-muted);
+}
+
+.markdown-editor .md-mark,
+.markdown-editor .md-comment {
+  color: var(--ink-faint);
+}
+
+@media (max-width: 767px) {
+  .markdown-editor-panes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .markdown-editor-preview {
+    border-inline-start: 0;
+  }
+
+  .markdown-editor-tool {
+    inline-size: 2.75rem;
+    block-size: 2.75rem;
+  }
+
+  /* 16px text keeps mobile browsers from zooming into the editor on focus. */
+  .markdown-editor .cm-editor .cm-scroller {
+    font-size: 1rem;
+  }
+}

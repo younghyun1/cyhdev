@@ -382,7 +382,8 @@ const content: AboutBlogContent = {
                 {
                   label: "Компоненты",
                   items: [
-                    "Toast UI Editor",
+                    "CodeMirror",
+                    "marked",
                     "Leaflet",
                     "Chart.js",
                     "highlight.js",

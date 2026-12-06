@@ -1,4 +1,4 @@
-import { createSignal } from "solid-js";
+import { createSignal, createUniqueId } from "solid-js";
 import { useNavigate } from "@solidjs/router";
 import { blogApi } from "../../services/all_api";
 import type { SubmitPostRequest } from "../../generated";
@@ -14,6 +14,7 @@ export default function NewPostPage() {
   const [isSubmitting, setIsSubmitting] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
   const navigate = useNavigate();
+  const contentLabelId = createUniqueId();
 
   const handleSubmit = async (e: Event) => {
     e.preventDefault();
@@ -90,12 +91,13 @@ export default function NewPostPage() {
               </div>
             )}
             <div class="blog-editor w-full min-w-0 mb-8 relative z-0">
-              <label class="font-medium text-ink mb-2 block">
+              <label id={contentLabelId} class="font-medium text-ink mb-2 block">
                 {t("blog.post.content_markdown")}
               </label>
               <MarkdownEditor
                 value={body()}
                 onChange={setBody}
+                labelledBy={contentLabelId}
                 options={{ height: "28rem" }}
               />
             </div>

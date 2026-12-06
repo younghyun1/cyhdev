@@ -187,38 +187,6 @@
   line-height: 1.25;
 }
 
-/* MarkdownEditor gives the editing surface and each preview block a direction.
-   Each source line is also ordered by its own script, so Arabic words and Latin
-   words in one line read correctly whichever way the surface is aligned. */
-.blog-editor .ProseMirror > * {
-  unicode-bidi: plaintext;
-}
-
-/* The preview library draws list markers and the quote rule with physical
-   offsets from the left edge; blocks that read right to left mirror them. */
-.blog-editor .toastui-editor-contents :is(ul, ol)[dir="rtl"] {
-  padding-left: 0;
-  padding-right: 24px;
-}
-
-.blog-editor .toastui-editor-contents :is(ul, ol)[dir="rtl"] > li::before {
-  margin-left: 0;
-}
-
-.blog-editor .toastui-editor-contents ul[dir="rtl"] > li::before {
-  margin-right: -17px;
-}
-
-.blog-editor .toastui-editor-contents ol[dir="rtl"] > li::before {
-  margin-right: -28px;
-  text-align: left;
-}
-
-.blog-editor .toastui-editor-contents blockquote[dir="rtl"] {
-  border-left: 0;
-  border-right: 4px solid var(--line-strong);
-}
-
 @media (max-width: 767px) {
   .blog-comment-action {
     min-block-size: 44px;

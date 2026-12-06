@@ -326,7 +326,7 @@ const content: AboutBlogContent = {
               groups: [
                 { label: "Applicatie", items: ["SolidJS 2", "Solid Router 2", "TypeScript", "Vite 8"] },
                 { label: "Styling", items: ["Tailwind CSS 4", "IBM Plex Sans", "IBM Plex Mono", "OKLab"] },
-                { label: "Componenten", items: ["Toast UI Editor", "Leaflet", "Chart.js", "highlight.js", "DOMPurify"] },
+                { label: "Componenten", items: ["CodeMirror", "marked", "Leaflet", "Chart.js", "highlight.js", "DOMPurify"] },
                 { label: "Testen", items: ["Vitest", "Playwright", "axe-core"] },
               ],
             },
