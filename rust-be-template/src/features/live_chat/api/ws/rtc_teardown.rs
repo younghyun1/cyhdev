@@ -1,49 +1,47 @@
+//! Leaving a call and relaying one peer's signals to its WebSocket.
+
 use std::sync::Arc;
 
 use tokio::sync::mpsc;
 
 use crate::features::live_chat::{
-    domain::rtc::RtcServerSignal,
-    service::{
-        cache::LiveChatServerEvent,
-        rtc::{peer::RtcPeer, room::RtcRoom},
-    },
+    domain::rtc::RtcServerSignal, service::cache::LiveChatServerEvent,
 };
 
 use super::{
     protocol::{encode_event, send_event},
-    rtc::RtcSession,
+    rtc::{RtcSession, RtcSessionState},
 };
 
 impl RtcSession {
-    pub(super) async fn leave(&self) {
-        let (room, _peer, participant_id) = {
-            let mut inner = self.inner.lock().await;
-            (
-                inner.room.take(),
-                inner.peer.take(),
-                inner.participant_id.take(),
-            )
+    /// Leave the joined call, if any: tear the peer down, close the
+    /// participant row, and collect the room when it empties. Idempotent.
+    pub(super) async fn leave(&mut self) {
+        let RtcSessionState::Joined(call) =
+            std::mem::replace(&mut self.state, RtcSessionState::Idle)
+        else {
+            return;
         };
-        if let Some(room) = room.as_ref() {
-            let deleted_user_id = self
-                .actor
-                .user_id
-                .filter(|user_id| self.service.cache.is_connected_user_disabled(*user_id));
-            match deleted_user_id {
-                Some(user_id) => {
-                    room.teardown_deleted_user_peer(self.connection_id, user_id)
-                        .await
-                }
-                None => room.teardown_peer(self.connection_id).await,
+        let deleted_user_id = self
+            .actor
+            .user_id
+            .filter(|user_id| self.service.cache.is_connected_user_disabled(*user_id));
+        match deleted_user_id {
+            Some(user_id) => {
+                call.room
+                    .teardown_deleted_user_peer(self.connection_id, user_id)
+                    .await
             }
+            None => call.room.teardown_peer(self.connection_id).await,
         }
-        if let Some(participant_id) = participant_id {
-            self.service.rtc.participant_leave(participant_id).await;
-        }
-        if let Some(room) = room {
-            self.service.rtc.remove_room_if_empty(&room.room_key).await;
-        }
+        self.service
+            .rtc
+            .participant_leave(call.participant_id)
+            .await;
+        self.service
+            .rtc
+            .remove_room_if_empty(&call.room.room_key)
+            .await;
     }
 
     pub(super) fn spawn_signal_relay(&self, mut receiver: mpsc::Receiver<RtcServerSignal>) {
@@ -61,23 +59,6 @@ impl RtcSession {
                 }
             }
         });
-    }
-
-    /// The joined peer, unless the SFU already tore it down; signals for a
-    /// torn-down peer are dropped rather than applied to a closed connection.
-    pub(super) async fn current_peer(&self) -> Option<Arc<RtcPeer>> {
-        self.inner
-            .lock()
-            .await
-            .peer
-            .clone()
-            .filter(|peer| !peer.is_torn_down())
-    }
-
-    pub(super) async fn current_room_peer(&self) -> (Option<Arc<RtcRoom>>, Option<Arc<RtcPeer>>) {
-        let inner = self.inner.lock().await;
-        let peer = inner.peer.clone().filter(|peer| !peer.is_torn_down());
-        (inner.room.clone(), peer)
     }
 
     pub(super) async fn send_error(&self, code: &str, message: &str) {

@@ -21,6 +21,7 @@ mod presence;
 mod protocol;
 mod registration;
 mod rtc;
+mod rtc_join;
 mod rtc_teardown;
 mod upgrade;
 #[cfg(test)]
@@ -69,7 +70,6 @@ struct ConnectionContext {
     client_ip: IpAddr,
     wire_protocol: LiveChatWireProtocol,
     connection_id: Uuid,
-    rtc: Arc<RtcSession>,
 }
 
 async fn handle_live_chat_socket(
@@ -126,14 +126,16 @@ async fn handle_live_chat_socket(
         connected_count: service.cache.connected_count(),
     });
 
-    let rtc_session = Arc::new(RtcSession::new(
+    // Call state belongs to this task alone: frames are handled one at a time
+    // and teardown runs after the read loop, so it is passed by reference.
+    let mut rtc_session = RtcSession::new(
         Arc::clone(&service),
         connection_id,
         actor.clone(),
         client_ip,
         out_tx.clone(),
         wire_protocol,
-    ));
+    );
     let context = ConnectionContext {
         out: out_tx,
         service: Arc::clone(&service),
@@ -141,9 +143,15 @@ async fn handle_live_chat_socket(
         client_ip,
         wire_protocol,
         connection_id,
-        rtc: Arc::clone(&rtc_session),
     };
-    read_frames(&context, stream, disconnect_rx, session_end).await;
+    read_frames(
+        &context,
+        &mut rtc_session,
+        stream,
+        disconnect_rx,
+        session_end,
+    )
+    .await;
 
     // Tear down any active call for this connection before the socket closes.
     rtc_session.teardown().await;
@@ -176,6 +184,7 @@ async fn session_ended(session_end: &mut Option<SessionEnd>) {
 /// nothing arrives within the idle timeout.
 async fn read_frames(
     context: &ConnectionContext,
+    rtc: &mut RtcSession,
     mut stream: SplitStream<WebSocket>,
     mut disconnect_rx: tokio::sync::watch::Receiver<bool>,
     mut session_end: Option<SessionEnd>,
@@ -207,7 +216,7 @@ async fn read_frames(
             inbound = stream.next() => match inbound {
                 Some(Ok(message)) => {
                     idle.as_mut().reset(tokio::time::Instant::now() + LIVE_CHAT_IDLE_TIMEOUT);
-                    match handle_client_frame(context, &mut guard, message).await {
+                    match handle_client_frame(context, &mut guard, rtc, message).await {
                         FrameOutcome::Continue => {}
                         FrameOutcome::Close => return,
                     }

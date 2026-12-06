@@ -8,6 +8,7 @@ use super::{
     ConnectionContext, LIVE_CHAT_MAX_MESSAGE_CHARS,
     event_budget::{BudgetDecision, ClientEventBudget, control_frame_cost, event_cost},
     protocol::{DecodedLiveChatClientEvent, decode_client_frame, send_error, send_event},
+    rtc::RtcSession,
 };
 use crate::features::live_chat::service::cache::{LiveChatServerEvent, MessageRateDecision};
 
@@ -76,6 +77,7 @@ impl FrameGuard {
 pub(super) async fn handle_client_frame(
     context: &ConnectionContext,
     guard: &mut FrameGuard,
+    rtc: &mut RtcSession,
     message: Message,
 ) -> FrameOutcome {
     if matches!(message, Message::Close(_)) {
@@ -143,7 +145,7 @@ pub(super) async fn handle_client_frame(
             )
             .await;
         }
-        DecodedLiveChatClientEvent::Rtc(signal) => context.rtc.dispatch(signal).await,
+        DecodedLiveChatClientEvent::Rtc(signal) => rtc.dispatch(signal).await,
     }
     FrameOutcome::Continue
 }
