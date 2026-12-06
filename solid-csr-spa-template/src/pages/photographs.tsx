@@ -21,6 +21,7 @@ import "../styles/photographs.css";
 import type {
   GetPhotographsResponse,
   PhotographItem,
+  ReadPhotographResponse,
 } from "../generated";
 import { t, tx, locale } from "../state/i18n";
 import PhotographSocial from "../components/photographs/PhotographSocial";
@@ -31,6 +32,7 @@ import {
   activeBatchCount,
 } from "../state/photo_batches";
 import { createMediaQuery } from "../utils/mediaQuery";
+import { formatCaptureTime, photographMonth } from "../utils/captureTime";
 import { MobileDialog } from "../components/MobileDialog";
 
 const loadBatchUploadFields = () =>
@@ -108,6 +110,14 @@ export default function Photographs(props: RouteSectionProps) {
   const openPhoto = (id: string) => navigate(`/photographs/${id}`);
   const closePhoto = () => navigate("/photographs");
 
+  // The detail a cold deep link fetched to find its photograph. Reading a
+  // detail counts a view, so the social block is handed this response instead
+  // of asking again. It is dropped on every route change: a later visit to
+  // the same photograph is a new view with fresh votes and comments.
+  const [coldDetail, setColdDetail] = createSignal<ReadPhotographResponse | null>(
+    null,
+  );
+
   // Resolve the route id to a photo: prefer the already-loaded list (so prev/next
   // is instant), else fetch the detail for a cold deep-link. Tracks detailId only
   // (photos read in the untracked apply phase) to avoid refetching on every
@@ -115,6 +125,7 @@ export default function Photographs(props: RouteSectionProps) {
   createEffect(
     () => detailId(),
     (id) => {
+      setColdDetail(null);
       if (!id) {
         setSelectedPhoto(null);
         return;
@@ -129,7 +140,9 @@ export default function Photographs(props: RouteSectionProps) {
       photographyApi
         .getPhotographDetail(id)
         .then((resp) => {
-          if (!cancelled) setSelectedPhoto(resp.data.photograph);
+          if (cancelled) return;
+          setColdDetail(resp.data);
+          setSelectedPhoto(resp.data.photograph);
         })
         .catch((err: unknown) => {
           console.error("Failed to load photograph detail:", err);
@@ -142,19 +155,6 @@ export default function Photographs(props: RouteSectionProps) {
   );
 
   // --- Layout Logic: month-year segments, each a masonry block ---
-  const photoDate = (p: PhotographItem) =>
-    new Date(p.photograph_shot_at ?? p.photograph_created_at);
-  // Sortable key (YYYY-MM, month 0-based but consistent, so string sort works).
-  const monthKey = (p: PhotographItem) => {
-    const d = photoDate(p);
-    return `${d.getFullYear()}-${String(d.getMonth()).padStart(2, "0")}`;
-  };
-  const monthLabel = (p: PhotographItem) =>
-    photoDate(p).toLocaleDateString(locale(), {
-      year: "numeric",
-      month: "long",
-    });
-
   interface PhotoSegment {
     key: string;
     label: string;
@@ -163,12 +163,14 @@ export default function Photographs(props: RouteSectionProps) {
 
   const segments = createMemo<PhotoSegment[]>(() => {
     const groups = new Map<string, PhotoSegment>();
+    const language = locale();
     for (const p of photos()) {
-      const key = monthKey(p);
-      let g = groups.get(key);
+      // Filed by the month on the camera, the same for every viewer.
+      const month = photographMonth(p, language);
+      let g = groups.get(month.key);
       if (!g) {
-        g = { key, label: monthLabel(p), photos: [] };
-        groups.set(key, g);
+        g = { ...month, photos: [] };
+        groups.set(month.key, g);
       }
       g.photos.push(p);
     }
@@ -412,13 +414,7 @@ export default function Photographs(props: RouteSectionProps) {
       const handleKeyDown = (e: KeyboardEvent) =>
         untrack(() => {
           if (e.defaultPrevented) return;
-          if (e.key === "Escape") {
-            if (selectedPhoto()) closePhoto();
-            else if (isSelectionMode()) {
-              setIsSelectionMode(false);
-              setSelectedForDeletion(new Set<string>());
-            }
-          }
+          if (e.key === "Escape" && selectedPhoto()) closePhoto();
           const target = e.target;
           if (
             target instanceof HTMLElement &&
@@ -726,7 +722,6 @@ export default function Photographs(props: RouteSectionProps) {
                     e.stopPropagation();
                     navigatePhoto("prev");
                   }}
-                  // ADDED: nav-btn class
                   class="nav-btn absolute start-4 top-1/2 -translate-y-1/2 p-3 bg-black/50 hover:bg-black/70 text-white rounded-full z-20 backdrop-blur-sm transition-all hover:scale-110"
                   title={t("photos.previous")}
                 >
@@ -756,7 +751,7 @@ export default function Photographs(props: RouteSectionProps) {
               {/* --- NEXT BUTTON --- */}
               <Show
                 when={
-                  // CHANGED CONDITION: Show if not last element OR if server has more
+                  // The next photograph may still be on a page not loaded yet.
                   selectedIndex() < photos().length - 1 || hasMore()
                 }
               >
@@ -765,7 +760,6 @@ export default function Photographs(props: RouteSectionProps) {
                     e.stopPropagation();
                     navigatePhoto("next");
                   }}
-                  // ADDED: nav-btn class
                   class="nav-btn absolute end-4 top-1/2 -translate-y-1/2 p-3 bg-black/50 hover:bg-black/70 text-white rounded-full z-20 backdrop-blur-sm transition-all hover:scale-110"
                   title={t("photos.next")}
                 >
@@ -821,7 +815,6 @@ export default function Photographs(props: RouteSectionProps) {
                 href={selectedPhoto()!.photograph_link}
                 target="_blank"
                 rel="noopener noreferrer"
-                // ADDED: nav-btn class (optional, if you want this to fade too)
                 class="nav-btn absolute top-4 end-4 p-2 bg-black/40 hover:bg-black/60 text-white rounded-full backdrop-blur-sm transition-colors"
                 title={t("photos.open_original")}
                 aria-label={t("photos.open_original_aria")}
@@ -867,9 +860,10 @@ export default function Photographs(props: RouteSectionProps) {
                     // Browser-formatted dates are left-to-right runs; isolate them so
                     // the comma and time stay in order inside a right-to-left line.
                     <span dir="ltr" class="inline-block">
-                      {new Date(
+                      {formatCaptureTime(
                         selectedPhoto()!.photograph_shot_at!,
-                      ).toLocaleString(locale())}
+                        locale(),
+                      )}
                     </span>
                   ) : (
                     t("common.unknown_date")
@@ -969,6 +963,7 @@ export default function Photographs(props: RouteSectionProps) {
 
               <PhotographSocial
                 photographId={selectedPhoto()!.photograph_id}
+                detail={coldDetail() ?? undefined}
               />
             </div>
         </MobileDialog>

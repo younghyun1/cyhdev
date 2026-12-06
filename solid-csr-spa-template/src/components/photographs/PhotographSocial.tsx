@@ -3,9 +3,9 @@
 // blog `posts/View.tsx` visual + interaction patterns (emerald up / rose down,
 // optimistic votes with rollback) against the separate photograph endpoints.
 //
-// The detail resource is fetched once per photograph (it records a view
+// The detail resource is read once per photograph (it records a view
 // server-side), so comment mutations update a LOCAL comment list instead of
-// refetching. The detail carries the first oldest-first comment page; "load
+// refetching. A caller that already holds that response passes it in. The detail carries the first oldest-first comment page; "load
 // more" appends later pages, and the whole accumulated list is threaded again
 // so replies attach to parents from earlier pages. Deleted comments stay as
 // tombstones so other users' replies keep their place.
@@ -18,6 +18,7 @@ import {
   createSignal,
   createStore,
   onCleanup,
+  untrack,
 } from "solid-js";
 import { Key } from "@solid-primitives/keyed";
 import { useNavigate } from "@solidjs/router";
@@ -31,6 +32,7 @@ import { UserBadge } from "../UserBadge";
 import type {
   CommentCursorResponse,
   PhotographCommentResponse,
+  ReadPhotographResponse,
   VoteState,
 } from "../../generated";
 
@@ -46,6 +48,12 @@ interface OptimisticVote {
 
 interface PhotographSocialProps {
   photographId: string;
+  /**
+   * The detail response when the caller has already fetched it, as a cold
+   * deep link does to find its photograph. It is used only for the photograph
+   * it describes and only when that photograph's block mounts.
+   */
+  detail?: ReadPhotographResponse;
 }
 
 export default function PhotographSocial(props: PhotographSocialProps) {
@@ -53,7 +61,12 @@ export default function PhotographSocial(props: PhotographSocialProps) {
   // Navigation disposes that state without remounting the gallery or dialog.
   return (
     <Show when={props.photographId} keyed>
-      {(photographId) => <PhotographSocialSession photographId={photographId} />}
+      {(photographId) => (
+        <PhotographSocialSession
+          photographId={photographId}
+          detail={props.detail}
+        />
+      )}
     </Show>
   );
 }
@@ -65,10 +78,19 @@ function PhotographSocialSession(props: PhotographSocialProps) {
     active = false;
   });
 
-  // Fetched once per photographId (this GET increments the view count).
+  // Read once per photographId (this GET increments the view count). A
+  // response the caller already fetched is taken once, here, and only if it is
+  // this photograph's: tracking the prop would fetch again when the caller
+  // lets go of it, and another photograph's detail must never seed this one.
+  const seeded = untrack(() => {
+    const provided = props.detail;
+    return provided?.photograph.photograph_id === props.photographId
+      ? provided
+      : undefined;
+  });
   const detail = createMemo(async () => {
     const id = props.photographId;
-    return (await photographyApi.getPhotographDetail(id)).data;
+    return seeded ?? (await photographyApi.getPhotographDetail(id)).data;
   });
 
   // Local, mutable comment list seeded from the detail load. Comment mutations

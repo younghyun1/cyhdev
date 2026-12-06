@@ -178,6 +178,64 @@ async function servePhotoDetails(page: Page, items: ReturnType<typeof photo>[]) 
   });
 }
 
+/** Counts reads of photograph details; each one records a view on the server. */
+function countDetailReads(page: Page): string[] {
+  const reads: string[] = [];
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (/^\/api\/photographs\/[0-9a-f-]{36}$/.test(path)) reads.push(path.split("/").pop() ?? "");
+  });
+  return reads;
+}
+
+test("a direct link to a photograph reads its detail once", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installApiMocks(page, "authenticated");
+  await serveImages(page);
+  const items = [photo(1, "First photo"), photo(2, "Second photo")];
+  await servePhotoDetails(page, items);
+  const listed = gate();
+  await page.route("**/api/photographs/get**", async (route) => {
+    // The list arrives after the route has been resolved, as on a cold visit.
+    await listed.wait;
+    await route.fulfill({ json: photoPage(items, false) });
+  });
+  const reads = countDetailReads(page);
+
+  await page.goto(`/photographs/${photo(1).photograph_id}`);
+  await expect(page.locator(".details-modal")).toBeVisible();
+  await expect(page.locator(".details-info")).toContainText("First photo");
+  // The social block is seeded from the response the page already holds.
+  await expect(page.locator(".details-modal textarea")).toBeVisible();
+  listed.open();
+  await expect(page.locator(".photo-card")).toHaveCount(2);
+  await page.waitForLoadState("networkidle");
+  expect(reads).toEqual([photo(1).photograph_id]);
+
+  // Moving on is a new view of the next photograph, and coming back a new
+  // view of the first: the response kept for the cold link is not reused.
+  await page.locator("[data-photo-close]").focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.locator(".details-info")).toContainText("Second photo");
+  await page.keyboard.press("ArrowLeft");
+  await expect(page.locator(".details-info")).toContainText("First photo");
+  await page.waitForLoadState("networkidle");
+  expect(reads).toEqual([1, 2, 1].map((index) => photo(index).photograph_id));
+});
+
+test("opening a photograph from the gallery reads its detail once", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installApiMocks(page, "authenticated");
+  await serveImages(page);
+  const items = [photo(1), photo(2)];
+  await servePhotoDetails(page, items);
+  const reads = countDetailReads(page);
+  await openViewer(page, items);
+  await expect(page.locator(".details-modal textarea")).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  expect(reads).toEqual([photo(1).photograph_id]);
+});
+
 test("comment caret arrows keep the photograph and draft selected", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await installApiMocks(page, "authenticated");
