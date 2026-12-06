@@ -326,7 +326,7 @@ const content: AboutBlogContent = {
               groups: [
                 { label: "應用程式", items: ["SolidJS 2", "Solid Router 2", "TypeScript", "Vite 8"] },
                 { label: "樣式", items: ["Tailwind CSS 4", "IBM Plex Sans", "IBM Plex Mono", "OKLab"] },
-                { label: "元件", items: ["Toast UI Editor", "Leaflet", "Chart.js", "highlight.js", "DOMPurify"] },
+                { label: "元件", items: ["CodeMirror", "marked", "Leaflet", "Chart.js", "highlight.js", "DOMPurify"] },
                 { label: "測試", items: ["Vitest", "Playwright", "axe-core"] },
               ],
             },

@@ -1,4 +1,4 @@
-import { createSignal } from "solid-js";
+import { createSignal, createUniqueId } from "solid-js";
 import { useNavigate } from "@solidjs/router";
 import { blogApi } from "../../services/all_api";
 import type { SubmitPostRequest } from "../../generated";
@@ -12,11 +12,15 @@ export default function NewPostPage() {
   const [body, setBody] = createSignal("");
   const [isPublished, setIsPublished] = createSignal(true);
   const [isSubmitting, setIsSubmitting] = createSignal(false);
+  // A post saved while an image uploads would lose that image, so saving waits.
+  const [uploadingImages, setUploadingImages] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
   const navigate = useNavigate();
+  const contentLabelId = createUniqueId();
 
   const handleSubmit = async (e: Event) => {
     e.preventDefault();
+    if (uploadingImages()) return;
     setIsSubmitting(true);
     setError(null);
 
@@ -90,20 +94,21 @@ export default function NewPostPage() {
               </div>
             )}
             <div class="blog-editor w-full min-w-0 mb-8 relative z-0">
-              <label class="font-medium text-ink mb-2 block">
+              <label id={contentLabelId} class="font-medium text-ink mb-2 block">
                 {t("blog.post.content_markdown")}
               </label>
               <MarkdownEditor
                 value={body()}
                 onChange={setBody}
-                options={{ height: "28rem" }}
+                labelledBy={contentLabelId}
+                options={{ height: "28rem", onUploadingChange: setUploadingImages }}
               />
             </div>
             {error() && <div class={pageStyles.alertError}>{error()}</div>}
             <div class="blog-form-actions flex gap-4 relative z-10">
               <button
                 type="submit"
-                disabled={isSubmitting()}
+                disabled={isSubmitting() || uploadingImages()}
                 class={pageStyles.buttonPrimary}
               >
                 {isSubmitting()

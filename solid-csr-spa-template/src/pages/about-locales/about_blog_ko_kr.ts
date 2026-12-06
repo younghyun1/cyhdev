@@ -326,7 +326,7 @@ const content: AboutBlogContent = {
               groups: [
                 { label: "애플리케이션", items: ["SolidJS 2", "Solid Router 2", "TypeScript", "Vite 8"] },
                 { label: "스타일링", items: ["Tailwind CSS 4", "IBM Plex Sans", "IBM Plex Mono", "OKLab"] },
-                { label: "컴포넌트", items: ["Toast UI Editor", "Leaflet", "Chart.js", "highlight.js", "DOMPurify"] },
+                { label: "컴포넌트", items: ["CodeMirror", "marked", "Leaflet", "Chart.js", "highlight.js", "DOMPurify"] },
                 { label: "테스트", items: ["Vitest", "Playwright", "axe-core"] },
               ],
             },

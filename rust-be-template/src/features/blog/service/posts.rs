@@ -14,7 +14,7 @@ use super::super::{
     },
     error::BlogError,
 };
-use super::blog_service::BlogService;
+use super::{blog_service::BlogService, markdown::render_post_markdown};
 
 impl BlogService {
     pub async fn save_post(
@@ -32,10 +32,7 @@ impl BlogService {
         validate_post_text(&title, &markdown)?;
         let requested_tags = normalize_tags(tags)?;
         let source = markdown.clone();
-        let rendered = tokio::task::spawn_blocking(move || {
-            comrak::markdown_to_html(&source, &comrak::Options::default())
-        })
-        .await?;
+        let rendered = tokio::task::spawn_blocking(move || render_post_markdown(&source)).await?;
         // An existing post is locked before the write. A new post has no
         // identifier until the insert returns, so its stripe is taken after.
         let existing_post = match target.post_id() {

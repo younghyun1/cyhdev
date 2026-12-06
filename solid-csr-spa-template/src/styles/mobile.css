@@ -551,24 +551,9 @@
     width: 100%;
   }
 
-  .blog-editor,
-  .blog-editor .toastui-editor-defaultUI,
-  .blog-editor .toastui-editor-main {
+  .blog-editor {
     max-width: 100%;
     min-width: 0;
-  }
-
-  .blog-editor .toastui-editor-toolbar {
-    overflow-x: auto;
-    overscroll-behavior-inline: contain;
-  }
-
-  .blog-editor .toastui-editor-md-container {
-    width: 100% !important;
-  }
-
-  .blog-editor .toastui-editor-md-preview {
-    display: none;
   }
 
   .threaded-comment {
