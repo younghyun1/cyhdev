@@ -6,7 +6,7 @@
 
 use std::{
     net::IpAddr,
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::atomic::{AtomicU64, AtomicUsize, Ordering},
     time::{Duration, Instant},
 };
 
@@ -77,6 +77,10 @@ pub struct RequestRateLimiter {
     max_clients: usize,
     next_sweep: Mutex<Option<Instant>>,
     policy: RequestRatePolicy,
+    /// Requests refused for any reason since the process started.
+    rejections: AtomicU64,
+    /// The subset refused because the client table was full.
+    saturations: AtomicU64,
 }
 
 impl RequestRateLimiter {
@@ -97,6 +101,8 @@ impl RequestRateLimiter {
             max_clients,
             next_sweep: Mutex::new(None),
             policy,
+            rejections: AtomicU64::new(0),
+            saturations: AtomicU64::new(0),
         }
     }
 
@@ -110,6 +116,51 @@ impl RequestRateLimiter {
         ip: IpAddr,
         now: Instant,
     ) -> Result<(), RequestRateRejection> {
+        let outcome = self.admit_at(ip, now).await;
+        if let Err(rejection) = &outcome {
+            self.record_rejection(rejection);
+        }
+        outcome
+    }
+
+    /// Requests refused since the process started.
+    pub fn rejections(&self) -> u64 {
+        self.rejections.load(Ordering::Relaxed)
+    }
+
+    /// Requests refused because the client table was full.
+    pub fn saturations(&self) -> u64 {
+        self.saturations.load(Ordering::Relaxed)
+    }
+
+    /// Counts a refusal and reports it when either total reaches a power of two.
+    ///
+    /// Refusals are answered outside the request log, so this is the only record that
+    /// tells a client spending its budget from a full table refusing every new client.
+    /// The logarithmic schedule keeps a flood of refusals from flooding the log.
+    fn record_rejection(&self, rejection: &RequestRateRejection) {
+        let rejected_total = self.rejections.fetch_add(1, Ordering::Relaxed) + 1;
+        let (saturated_total, report_saturation) = if rejection.saturated {
+            let total = self.saturations.fetch_add(1, Ordering::Relaxed) + 1;
+            (total, total.is_power_of_two())
+        } else {
+            (self.saturations.load(Ordering::Relaxed), false)
+        };
+        if rejected_total.is_power_of_two() || report_saturation {
+            tracing::warn!(
+                event = "request_rate_limited",
+                saturated = rejection.saturated,
+                retry_after_ms = rejection.retry_after.as_millis(),
+                rejected_total,
+                saturated_total,
+                tracked_clients = self.active_slots.load(Ordering::Acquire),
+                max_clients = self.max_clients,
+                "Rejected request admission"
+            );
+        }
+    }
+
+    async fn admit_at(&self, ip: IpAddr, now: Instant) -> Result<(), RequestRateRejection> {
         let client = client_network(ip);
         let mut swept = false;
         loop {

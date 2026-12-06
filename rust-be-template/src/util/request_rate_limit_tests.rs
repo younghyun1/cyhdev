@@ -120,6 +120,32 @@ async fn capacity_pressure_never_evicts_or_resets_existing_client_debt() {
 }
 
 #[tokio::test]
+async fn refusals_are_counted_by_cause() {
+    let limiter = RequestRateLimiter::with_capacity(1, RequestRatePolicy::HISTORICAL);
+    let now = Instant::now();
+    exhaust(&limiter, client(1), now).await;
+    assert_eq!((limiter.rejections(), limiter.saturations()), (0, 0));
+    // The tracked client has spent its burst: refused, but not by capacity.
+    for _ in 0..5 {
+        assert!(limiter.check_at(client(1), now).await.is_err());
+    }
+    assert_eq!((limiter.rejections(), limiter.saturations()), (5, 0));
+    // New clients find the one-entry table full.
+    for index in 2..5 {
+        assert!(limiter.check_at(client(index), now).await.is_err());
+    }
+    assert_eq!((limiter.rejections(), limiter.saturations()), (8, 3));
+    // An admitted request changes neither total.
+    assert!(
+        limiter
+            .check_at(client(1), now + REQUEST_REFILL_INTERVAL)
+            .await
+            .is_ok()
+    );
+    assert_eq!((limiter.rejections(), limiter.saturations()), (8, 3));
+}
+
+#[tokio::test]
 async fn capacity_recovers_only_when_request_debt_is_fully_replenished() {
     let limiter = RequestRateLimiter::with_capacity(1, RequestRatePolicy::HISTORICAL);
     let now = Instant::now();
