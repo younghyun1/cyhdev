@@ -7,165 +7,109 @@
 //! first upload and the commit, that future would leave public objects with
 //! no row and no cleanup-ledger entry pointing at them, and nothing lists the
 //! bucket to find them again.
+//!
+//! Shutdown is the same hazard at process scale: stopping the runtime drops
+//! every task. The writes are therefore counted, and the last shutdown hook
+//! waits for the count to reach zero within its share of the hook budget.
 
-use std::future::Future;
+use std::{
+    future::Future,
+    sync::{
+        Arc, LazyLock,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
 
-use tokio::task::JoinError;
+use tokio::{sync::Notify, task::JoinError};
+
+/// The process's detached writes. One counter for the whole process: shutdown
+/// has to wait for every feature's writes, not one feature's.
+static DETACHED_WRITES: LazyLock<Arc<DetachedWrites>> =
+    LazyLock::new(|| Arc::new(DetachedWrites::new()));
 
 /// Runs `work` on its own task and waits for it.
 ///
 /// Dropping the returned future cancels only the wait. The task still runs
 /// the write through to its commit or its compensation, bounded by the
-/// object-store and database timeouts rather than by the request deadline.
+/// object-store and database timeouts rather than by the request deadline,
+/// and shutdown waits for it through [`detached_writes_finished`].
 pub async fn run_detached<T, F>(work: F) -> Result<T, JoinError>
 where
     T: Send + 'static,
     F: Future<Output = T> + Send + 'static,
 {
-    tokio::spawn(work).await
+    DETACHED_WRITES.run(work).await
+}
+
+/// Resolves once no detached write is running. Writes started meanwhile are
+/// waited for too, so the caller bounds the wait.
+pub async fn detached_writes_finished() {
+    DETACHED_WRITES.idle().await;
+}
+
+/// Counts writes from the moment they are spawned until their task ends.
+pub(crate) struct DetachedWrites {
+    running: AtomicUsize,
+    finished: Notify,
+}
+
+impl DetachedWrites {
+    pub(crate) fn new() -> Self {
+        Self {
+            running: AtomicUsize::new(0),
+            finished: Notify::new(),
+        }
+    }
+
+    pub(crate) async fn run<T, F>(self: &Arc<Self>, work: F) -> Result<T, JoinError>
+    where
+        T: Send + 'static,
+        F: Future<Output = T> + Send + 'static,
+    {
+        // Counted before the task exists, so `idle` cannot observe zero between
+        // the spawn and the task's first poll. The guard moves into the task and
+        // is dropped when the write ends, panics, or is dropped with the runtime.
+        let running = Running::enter(Arc::clone(self));
+        tokio::spawn(async move {
+            let _running = running;
+            work.await
+        })
+        .await
+    }
+
+    pub(crate) async fn idle(&self) {
+        loop {
+            let finished = self.finished.notified();
+            tokio::pin!(finished);
+            // Registered before the count is read, so a write ending between the
+            // read and the wait still wakes this waiter.
+            finished.as_mut().enable();
+            if self.running.load(Ordering::SeqCst) == 0 {
+                return;
+            }
+            finished.await;
+        }
+    }
+}
+
+/// One running write; dropping it ends the count for that write.
+struct Running(Arc<DetachedWrites>);
+
+impl Running {
+    fn enter(writes: Arc<DetachedWrites>) -> Self {
+        writes.running.fetch_add(1, Ordering::SeqCst);
+        Self(writes)
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        if self.0.running.fetch_sub(1, Ordering::SeqCst) == 1 {
+            self.0.finished.notify_waiters();
+        }
+    }
 }
 
 #[cfg(test)]
-mod tests {
-    use std::{future::Future, path::PathBuf, sync::Arc, time::Duration};
-
-    use tokio::sync::{Mutex, Notify};
-
-    use super::run_detached;
-    use crate::util::media::{
-        object_store::{MediaObjectStore, MediaObjectStoreFuture, ObjectLocation},
-        persistence::{PendingMediaObject, PersistedMedia, persist_media_objects},
-    };
-
-    #[derive(Clone, Debug, PartialEq, Eq)]
-    enum Event {
-        Upload(String),
-        Delete(String),
-    }
-
-    /// Records every call and signals after each upload.
-    struct RecordingStore {
-        events: Arc<Mutex<Vec<Event>>>,
-        uploaded: Arc<Notify>,
-    }
-
-    impl MediaObjectStore for RecordingStore {
-        fn put_file<'a>(
-            &'a self,
-            location: ObjectLocation,
-            _content_type: String,
-            _source: PathBuf,
-        ) -> MediaObjectStoreFuture<'a> {
-            Box::pin(async move {
-                self.events
-                    .lock()
-                    .await
-                    .push(Event::Upload(location.key().to_owned()));
-                self.uploaded.notify_one();
-                Ok(())
-            })
-        }
-
-        fn delete<'a>(&'a self, location: ObjectLocation) -> MediaObjectStoreFuture<'a> {
-            Box::pin(async move {
-                self.events
-                    .lock()
-                    .await
-                    .push(Event::Delete(location.key().to_owned()));
-                Ok(())
-            })
-        }
-    }
-
-    struct Probe {
-        events: Arc<Mutex<Vec<Event>>>,
-        uploaded: Arc<Notify>,
-        release: Arc<Notify>,
-        finished: Arc<Notify>,
-    }
-
-    /// An upload of two objects whose metadata commit waits for `release`
-    /// and then fails, which must delete both objects again.
-    fn failing_upload(probe: &Probe) -> impl Future<Output = ()> + Send + 'static {
-        let store = RecordingStore {
-            events: Arc::clone(&probe.events),
-            uploaded: Arc::clone(&probe.uploaded),
-        };
-        let release = Arc::clone(&probe.release);
-        let finished = Arc::clone(&probe.finished);
-        async move {
-            let pending = ["images/a.avif", "thumbnails/a.avif"].map(|key| PendingMediaObject {
-                location: ObjectLocation::new("test-bucket", key),
-                content_type: "image/avif".to_owned(),
-                source: PathBuf::from(key),
-            });
-            let _ = persist_media_objects(&store, &pending, async {
-                release.notified().await;
-                Err::<PersistedMedia<()>, _>("database rejected the metadata")
-            })
-            .await;
-            finished.notify_one();
-        }
-    }
-
-    fn probe() -> Probe {
-        Probe {
-            events: Arc::new(Mutex::new(Vec::new())),
-            uploaded: Arc::new(Notify::new()),
-            release: Arc::new(Notify::new()),
-            finished: Arc::new(Notify::new()),
-        }
-    }
-
-    #[tokio::test]
-    async fn a_dropped_waiter_still_deletes_every_object_it_uploaded() -> Result<(), String> {
-        let probe = probe();
-        let mut waiter = Box::pin(run_detached(failing_upload(&probe)));
-        tokio::select! {
-            _ = &mut waiter => return Err("the upload finished before it was released".to_owned()),
-            () = probe.uploaded.notified() => {}
-        }
-        // The client goes away once objects are stored and before the commit.
-        drop(waiter);
-        probe.release.notify_one();
-        if tokio::time::timeout(Duration::from_secs(10), probe.finished.notified())
-            .await
-            .is_err()
-        {
-            return Err("the detached upload never finished".to_owned());
-        }
-        assert_eq!(
-            *probe.events.lock().await,
-            vec![
-                Event::Upload("images/a.avif".to_owned()),
-                Event::Upload("thumbnails/a.avif".to_owned()),
-                Event::Delete("thumbnails/a.avif".to_owned()),
-                Event::Delete("images/a.avif".to_owned()),
-            ]
-        );
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn the_same_upload_awaited_in_place_is_abandoned_with_its_objects() -> Result<(), String>
-    {
-        let probe = probe();
-        let mut in_place = Box::pin(failing_upload(&probe));
-        tokio::select! {
-            () = &mut in_place => return Err("the upload finished before it was released".to_owned()),
-            () = probe.uploaded.notified() => {}
-        }
-        drop(in_place);
-        probe.release.notify_one();
-        tokio::task::yield_now().await;
-        // Nothing is left to run the compensation: both objects stay behind.
-        assert_eq!(
-            *probe.events.lock().await,
-            vec![
-                Event::Upload("images/a.avif".to_owned()),
-                Event::Upload("thumbnails/a.avif".to_owned()),
-            ]
-        );
-        Ok(())
-    }
-}
+#[path = "detached_tests.rs"]
+mod tests;
