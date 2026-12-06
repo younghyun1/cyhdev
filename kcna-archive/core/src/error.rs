@@ -19,6 +19,8 @@ pub enum Error {
     Snapshot(String),
     #[error("snapshot manifest could not be read or written: {0}")]
     Manifest(#[from] serde_json::Error),
+    #[error("export could not be encoded: {0}")]
+    Export(String),
 }
 
 /// Attaches the path an I/O failure happened on.

@@ -6,6 +6,7 @@ import {
   archiveAccessBody,
   archiveReader,
   archiveReadersBody,
+  archiveSearchPageBody,
   KCNA_DOCUMENT_ID,
   KCNA_ENGLISH_ID,
   type ArchiveReaderFixture,
@@ -217,6 +218,46 @@ test.describe("access", () => {
     await expect(page.locator('[data-list="readers"]')).toContainText("Nobody is listed.");
   });
 
+  test("the reader list says it is loading, and a failed member search leaves no earlier matches", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await installApiMocks(page, "superuser");
+    await serveReaderList(page);
+    // The first read of the list is held until the page has shown its loading row.
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route("**/api/admin/kcna-archive/readers", async (route) => {
+      await held;
+      return route.fallback();
+    });
+    await setUiPreferences(page, "en-US", "light");
+    await page.goto(ADMIN);
+    const readers = page.locator('[data-list="readers"]');
+    await expect(readers).toHaveAttribute("aria-busy", "true");
+    await expect(readers.getByRole("status")).toHaveText("Loading");
+    release();
+    await expect(readers).toContainText("Nobody is listed.");
+    await expect(readers).not.toHaveAttribute("aria-busy", "true");
+
+    const field = page.getByLabel("Find a member by name or email");
+    const matches = page.locator('[data-list="matches"]');
+    await field.fill("a");
+    await field.press("Enter");
+    await expect(matches.locator(".kcna-access-row")).toHaveCount(1);
+
+    await page.route("**/api/admin/authorization/users**", (route) =>
+      route.fulfill({ status: 500, json: ENVELOPE_ERROR(1, "directory failed") }),
+    );
+    await field.fill("b");
+    await field.press("Enter");
+    await expect(
+      page.getByRole("alert").filter({ hasText: "The archive is not available right now." }),
+    ).toBeVisible();
+    // Alice matched the earlier search, not this one, so she is not offered.
+    await expect(matches).toHaveCount(0);
+  });
+
   test("a non-superuser cannot open the access page", async ({ page }) => {
     await visit(page, ADMIN, "authenticated");
     await expect(page.locator(".kcna-access")).toHaveCount(0);
@@ -263,6 +304,62 @@ test.describe("search", () => {
     await expect(page.locator(".kcna-parallel-row").first()).toBeVisible();
     await page.keyboard.press("t");
     await expect(page.locator(".kcna-parallel-row")).toHaveCount(0);
+  });
+
+  test("a filter change keeps the open document, and new text reads it again", async ({ page }) => {
+    const documents: string[] = [];
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      if (url.pathname.startsWith("/api/kcna-archive/documents/")) documents.push(url.search);
+    });
+    await visit(page, `${ROOT}?q=bridge&doc=${KCNA_DOCUMENT_ID}`);
+    await expect(page.locator(".kcna-document-title")).toBeVisible();
+    expect(documents).toEqual(["?q=bridge"]);
+
+    // A language filter changes the results. A document request for it would
+    // leave together with the search request, so the search answer is the
+    // point at which none can still be on its way.
+    const filtered = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return url.pathname === "/api/kcna-archive/search" && url.searchParams.get("lang") === "kor";
+    });
+    await page.getByRole("button", { name: /^Korean/ }).click();
+    await filtered;
+    await expect(page).toHaveURL(/lang=kor/);
+    await expect(page.locator(".kcna-document-title")).toBeVisible();
+    expect(documents).toEqual(["?q=bridge"]);
+
+    // New text marks other matches, so the document is read once more with it.
+    const input = page.locator("#kcna-search-input");
+    await input.fill("ceremony");
+    await input.press("Enter");
+    await expect(page).toHaveURL(/q=ceremony/);
+    await expect.poll(() => documents).toEqual(["?q=bridge", "?q=ceremony"]);
+  });
+
+  test("a later page that repeats rows already shown ends paging instead of asking again", async ({ page }) => {
+    const offsets: number[] = [];
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await installApiMocks(page, "superuser");
+    // Every page holds the same 50 articles, as when a reloaded snapshot
+    // moved the result set under a list that was already open.
+    await page.route("**/api/kcna-archive/search**", (route) => {
+      offsets.push(Number(new URL(route.request().url()).searchParams.get("offset") ?? 0));
+      return route.fulfill({ json: archiveSearchPageBody(50) });
+    });
+    await setUiPreferences(page, "en-US", "light");
+    await page.goto(`${ROOT}?q=bridge`);
+    await expect(page.locator(".kcna-row")).toHaveCount(50);
+
+    await page.locator(".kcna-sentinel").scrollIntoViewIfNeeded();
+    await expect.poll(() => offsets).toEqual([0, 50]);
+    // The list ended: nothing is loading and nothing more is offered.
+    await expect(page.locator(".kcna-spinner")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Load more" })).toHaveCount(0);
+    await expect(page.locator(".kcna-row")).toHaveCount(50);
+    // A loop would have asked many times by now.
+    await page.waitForTimeout(300);
+    expect(offsets).toEqual([0, 50]);
   });
 
   test("opening a result beside the list keeps the page where it was", async ({ page }) => {

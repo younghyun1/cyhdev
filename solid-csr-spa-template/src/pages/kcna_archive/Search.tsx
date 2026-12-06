@@ -59,6 +59,9 @@ const KcnaArchiveSearch: Component = () => {
   // really changed: opening a document does not refetch the results.
   const queryKey = createMemo(() => queryString(parseQuery(params)));
   const query = createMemo(() => queryFromString(queryKey()));
+  // The query is a new object on every change, so what depends on the text
+  // alone reads this string: a filter, sort, or range change leaves it equal.
+  const text = createMemo(() => query().text);
   const histogramKey = createMemo(() => queryString(withoutRange(query())));
   const documentId = createMemo(() => firstParam(params.doc));
   const besideLanguage = createMemo(() => besideLanguageOf(params.with));
@@ -69,17 +72,18 @@ const KcnaArchiveSearch: Component = () => {
   const histogram = createMemo(async () =>
     kcnaArchiveApi.histogram(queryFromString(histogramKey()), "month"),
   );
+  // The open document depends on its id and the text to mark, nothing else.
   const opened = createMemo(async () => {
     const id = documentId();
-    const text = query().text;
+    const marked = text();
     // The reader is not shown while stacked, so nothing is fetched for it.
-    return id === undefined || stacked() ? null : kcnaArchiveApi.document(id, text);
+    return id === undefined || stacked() ? null : kcnaArchiveApi.document(id, marked);
   });
   const beside = createMemo(async () => {
     const language = besideLanguage();
-    const text = query().text;
+    const marked = text();
     const link = opened()?.translations.find((translation) => translation.language === language);
-    return link === undefined ? null : kcnaArchiveApi.document(link.id, text);
+    return link === undefined ? null : kcnaArchiveApi.document(link.id, marked);
   });
 
   // Later pages are appended by hand; the gate drops a page that arrives after
@@ -91,17 +95,23 @@ const KcnaArchiveSearch: Component = () => {
   });
   const laterPages = (): LaterPages<ArchiveSearchItem> => pagesFor(later(), queryKey());
   const items = (): ReadonlyArray<ArchiveSearchItem> => [...firstPage().items, ...laterPages().items];
+  /** More can be asked for while the server has not ended the list and rows are missing. */
+  const hasMore = (): boolean =>
+    nextOffset(laterPages()) !== undefined && items().length < Math.min(firstPage().total, RESULT_WINDOW);
 
   const loadMore = async (): Promise<void> => {
     const key = queryKey();
     const current = laterPages();
     const offset = nextOffset(current);
-    if (current.loading || offset === undefined) return;
+    if (current.phase.kind === "loading" || offset === undefined) return;
+    // The first page is on screen but not in the later pages, so its rows
+    // are named here as already shown.
+    const shown = firstPage().items;
     const ticket = gate.begin();
     setLater(pageRequested(current, key));
     try {
       const page = await kcnaArchiveApi.search(queryFromString(key), offset);
-      if (gate.isCurrent(ticket)) setLater((state) => pageReceived(state, key, page.items));
+      if (gate.isCurrent(ticket)) setLater((state) => pageReceived(state, key, page.items, shown));
     } catch (error) {
       if (gate.isCurrent(ticket)) setLater((state) => pageFailed(state, key, failureKind(error)));
     }
@@ -223,10 +233,10 @@ const KcnaArchiveSearch: Component = () => {
               </header>
               <ResultList
                 items={items()}
-                total={Math.min(firstPage().total, RESULT_WINDOW)}
+                total={firstPage().total}
                 selectedId={stacked() ? undefined : documentId()}
-                loadingMore={laterPages().loading}
-                failure={laterPages().failure}
+                hasMore={hasMore()}
+                phase={laterPages().phase}
                 hrefFor={(item) => hrefFor(item.id)}
                 keepScroll={!stacked()}
                 onLoadMore={() => void loadMore()}

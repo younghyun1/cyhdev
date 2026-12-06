@@ -85,6 +85,37 @@ impl SegmentCollector for HistogramSegment {
     }
 }
 
+/// Collects nothing: fills the place of a second collector in a page query
+/// that wants only the page.
+pub struct Nothing;
+
+impl Collector for Nothing {
+    type Fruit = ();
+    type Child = Self;
+
+    fn for_segment(&self, _: SegmentOrdinal, _: &SegmentReader) -> tantivy::Result<Self> {
+        Ok(Self)
+    }
+
+    fn requires_scoring(&self) -> bool {
+        false
+    }
+
+    fn merge_fruits(&self, _: Vec<()>) -> tantivy::Result<()> {
+        Ok(())
+    }
+}
+
+impl SegmentCollector for Nothing {
+    type Fruit = ();
+
+    fn collect(&mut self, _: DocId, _: Score) {}
+
+    fn collect_block(&mut self, _: &[DocId]) {}
+
+    fn harvest(self) {}
+}
+
 /// Selected filter values as the collector checks them per document.
 #[derive(Clone, Debug, Default)]
 pub struct FacetSelection {

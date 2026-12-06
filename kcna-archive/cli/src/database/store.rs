@@ -145,6 +145,8 @@ async fn stored_states(
 /// keeps the two within 25 ms, so a corrected date cannot be applied as an
 /// update: the upsert would fail the constraint and roll back the whole batch.
 /// Deleting first lets the insert mint an identifier for the corrected time.
+/// Copies of a deleted row are stamped as changed, since they lose their
+/// preferred document with it.
 async fn delete_redated(
     connection: &mut AsyncPgConnection,
     stored: &HashMap<NaturalKey, StoredState>,
@@ -162,6 +164,19 @@ async fn delete_redated(
     if redated.is_empty() {
         return Ok(());
     }
+    // The delete clears the link of every copy of these rows, because the
+    // self-reference is `ON DELETE SET NULL`, and leaves the copy's own
+    // timestamp alone. Such a copy now stands for itself and needs an index
+    // entry, but the snapshot writer reads only rows changed since its last
+    // run. The copies are therefore marked changed here, while the link that
+    // finds them still exists.
+    diesel::update(
+        kcna_documents::table
+            .filter(kcna_documents::document_canonical_document_id.eq_any(&redated)),
+    )
+    .set(kcna_documents::document_updated_at.eq(transaction_timestamp()))
+    .execute(connection)
+    .await?;
     diesel::delete(kcna_documents::table.filter(kcna_documents::document_id.eq_any(redated)))
         .execute(connection)
         .await?;

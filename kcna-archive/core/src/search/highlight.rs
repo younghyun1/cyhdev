@@ -25,37 +25,44 @@ pub fn matches(text: &str, clauses: &[Clause]) -> Vec<Range<usize>> {
     if clauses.is_empty() || text.is_empty() {
         return Vec::new();
     }
-    let mut lexemes = Vec::new();
-    search_text::document_spans(text, |lexeme, range| {
-        lexemes.push((lexeme.to_owned(), range))
-    });
+    let has_phrase = clauses
+        .iter()
+        .any(|clause| matches!(clause, Clause::Phrase(_)));
     let mut ranges = Vec::new();
-    for clause in clauses {
-        match clause {
-            Clause::Term(term) => ranges.extend(
-                lexemes
-                    .iter()
-                    .filter(|(lexeme, _)| lexeme == term)
-                    .map(|(_, range)| range.clone()),
-            ),
-            Clause::Prefix(prefix) => ranges.extend(
-                lexemes
-                    .iter()
-                    .filter(|(lexeme, _)| lexeme.starts_with(prefix.as_str()))
-                    // Only the queried character matched, not the whole bigram.
-                    .map(|(_, range)| range.start..range.start + prefix.len()),
-            ),
-            Clause::Phrase(phrase) => {
-                for window in lexemes.windows(phrase.len().max(1)) {
-                    let equal = window
-                        .iter()
-                        .zip(phrase)
-                        .all(|((lexeme, _), expected)| lexeme == expected);
-                    if let (true, Some(first), Some(last)) = (equal, window.first(), window.last())
-                    {
-                        ranges.push(first.1.start..last.1.end);
-                    }
+    // Where each lexeme came from, in order; only a phrase looks at neighbours.
+    let mut spans: Vec<Range<usize>> = Vec::new();
+    // Terms and prefixes are decided as each lexeme goes by, so no lexeme is
+    // copied: a long body yields one per character.
+    search_text::document_spans(text, |lexeme, range| {
+        for clause in clauses {
+            match clause {
+                Clause::Term(term) if lexeme == term.as_str() => ranges.push(range.clone()),
+                // Only the queried character matched, not the whole bigram.
+                Clause::Prefix(prefix) if lexeme.starts_with(prefix.as_str()) => {
+                    ranges.push(range.start..range.start + prefix.len());
                 }
+                Clause::Term(_) | Clause::Prefix(_) | Clause::Phrase(_) => {}
+            }
+        }
+        if has_phrase {
+            spans.push(range);
+        }
+    });
+    // A phrase element is a CJK bigram, and a CJK lexeme is exactly the text
+    // it was read from, so the source slice stands for the lexeme. A word
+    // lexeme is lowercased and may differ from its slice, but neither form of
+    // a word can equal a CJK bigram.
+    for clause in clauses {
+        let Clause::Phrase(phrase) = clause else {
+            continue;
+        };
+        for window in spans.windows(phrase.len().max(1)) {
+            let equal = window
+                .iter()
+                .zip(phrase)
+                .all(|(span, expected)| text[span.clone()] == **expected);
+            if let (true, Some(first), Some(last)) = (equal, window.first(), window.last()) {
+                ranges.push(first.start..last.end);
             }
         }
     }
@@ -86,8 +93,13 @@ pub fn snippet(text: &str, clauses: &[Clause]) -> Vec<Segment> {
     let first = ranges.first().map_or(0, |range| range.start);
     let start = back_by_chars(text, first, LEAD_CHARS);
     // Start on a word where possible so the snippet does not open mid-word.
-    let start = match text[start..first].find(char::is_whitespace) {
-        Some(space) if start > 0 => start + space + 1,
+    // The space is skipped by its own width: a no-break or ideographic space
+    // is two or three bytes, and a start inside it is not a character boundary.
+    let lead = text[start..first]
+        .char_indices()
+        .find(|(_, character)| character.is_whitespace());
+    let start = match lead {
+        Some((offset, space)) if start > 0 => start + offset + space.len_utf8(),
         _ => start,
     };
     let end = forward_by_chars(text, start, SNIPPET_CHARS);
@@ -261,6 +273,17 @@ mod tests {
             .map(|part| part.text.chars().count())
             .sum::<usize>();
         assert!(visible <= SNIPPET_CHARS + 2);
+    }
+
+    #[test]
+    fn snippet_starts_after_a_space_wider_than_one_byte() {
+        // Bodies from the public dataset are stored without whitespace
+        // normalization, so the lead-in can meet these spaces.
+        for space in ['\u{3000}', '\u{a0}'] {
+            let text = format!("{}{space}{} 핵", "가".repeat(40), "나".repeat(10));
+            let rendered = marked(&snippet(&text, &clauses("핵")));
+            assert_eq!(rendered, format!("…{} [핵]", "나".repeat(10)), "{space:?}");
+        }
     }
 
     #[test]

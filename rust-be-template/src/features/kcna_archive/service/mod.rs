@@ -9,6 +9,8 @@ mod queries;
 mod reload_tests;
 pub mod state;
 #[cfg(test)]
+mod state_tests;
+#[cfg(test)]
 pub(crate) mod test_snapshot;
 #[cfg(test)]
 pub(crate) mod test_store;

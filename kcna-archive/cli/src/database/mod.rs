@@ -12,4 +12,6 @@ pub mod store_links;
 mod store_retrievals;
 #[cfg(test)]
 mod test_reads;
+#[cfg(test)]
+pub(crate) mod test_support;
 pub mod types;

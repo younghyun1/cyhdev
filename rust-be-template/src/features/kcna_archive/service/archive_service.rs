@@ -8,20 +8,21 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard},
 };
 
 use kcna_archive_core::{
     error::Error as CoreError,
     service::archive::{Archive, ServiceError},
 };
-use tokio::sync::{Mutex, RwLock, Semaphore};
+use tokio::sync::Semaphore;
 use tracing::error;
 
 use super::{
     access::{AccessPolicy, ReaderStore},
     config::KcnaArchiveConfig,
-    state::{ArchiveStatus, Shared, Slot},
+    loading::LoadClaim,
+    state::{ArchiveStatus, Reload, Slot},
 };
 use crate::features::kcna_archive::error::{ArchiveError, UnavailableReason};
 
@@ -40,12 +41,33 @@ pub type SnapshotLoader = Arc<dyn Fn(&Path) -> Result<Archive, CoreError> + Send
 pub(super) struct Inner {
     pub(super) directory: PathBuf,
     pub(super) loader: SnapshotLoader,
-    pub(super) shared: RwLock<Shared>,
-    /// Held for the whole of a load or reload, so only one runs at a time.
-    pub(super) load_gate: Arc<Mutex<()>>,
+    /// The snapshot and the load life cycle. A standard lock, not an async
+    /// one: every critical section is a read or an assignment with no await
+    /// inside, and the claim that ends an abandoned load takes it while it is
+    /// being dropped.
+    slot: RwLock<Slot>,
     pub(super) queries: Arc<Semaphore>,
     /// Who may read the archive; see the `access` module.
     pub(super) access: AccessPolicy,
+}
+
+impl Inner {
+    /// The slot for reading. No critical section can panic, so a poisoned
+    /// lock still guards a consistent value and is used as it is.
+    pub(super) fn slot(&self) -> RwLockReadGuard<'_, Slot> {
+        match self.slot.read() {
+            Ok(slot) => slot,
+            Err(poisoned) => poisoned.into_inner(),
+        }
+    }
+
+    /// The slot for a state transition; see [`Inner::slot`] on poisoning.
+    pub(super) fn slot_mut(&self) -> RwLockWriteGuard<'_, Slot> {
+        match self.slot.write() {
+            Ok(slot) => slot,
+            Err(poisoned) => poisoned.into_inner(),
+        }
+    }
 }
 
 /// Handle to the in-memory archive; cloning shares the same state.
@@ -75,50 +97,40 @@ impl KcnaArchiveService {
         loader: SnapshotLoader,
         store: Arc<dyn ReaderStore>,
     ) -> Self {
-        let load_gate = Arc::new(Mutex::new(()));
-        // A fresh mutex is free, so this returns immediately. The first load
-        // holds the gate so an early reload request gets a conflict.
-        let first_load = Arc::clone(&load_gate).lock_owned().await;
         let service = Self {
             inner: Arc::new(Inner {
                 directory,
                 loader,
-                shared: RwLock::new(Shared {
-                    slot: Slot::Loading,
-                    last_reload_failed: false,
-                }),
-                load_gate,
+                // Born loading, so an early reload request gets a conflict.
+                slot: RwLock::new(Slot::Loading),
                 queries: Arc::new(Semaphore::new(MAX_CONCURRENT_QUERIES)),
                 access: AccessPolicy::new(store),
             }),
         };
+        let first_load = LoadClaim::initial(&service);
         // One short query; the database is already up when the service starts.
         service.load_readers().await;
-        let background = service.clone();
-        tokio::spawn(async move {
-            background.finish_first_load().await;
-            drop(first_load);
-        });
+        tokio::spawn(first_load.run_first());
         service
     }
 
     /// The service state and, when ready, the snapshot's corpus summary.
     pub async fn status(&self) -> Result<ArchiveStatus, ArchiveError> {
-        let (slot, last_reload_failed) = {
-            let shared = self.inner.shared.read().await;
-            (shared.slot.clone(), shared.last_reload_failed)
-        };
+        // One read of the slot gives a consistent view, and reading never
+        // stands in the way of a reload request.
+        let slot = self.inner.slot().clone();
         let state = slot.state();
-        // A held gate while a snapshot serves means a reload is replacing it.
-        let reloading = matches!(slot, Slot::Ready(_)) && self.inner.load_gate.try_lock().is_err();
-        let snapshot = match slot {
-            Slot::Ready(archive) => Some(self.run(archive, |archive| archive.status()).await?),
-            Slot::NotInstalled | Slot::Loading | Slot::Failed => None,
+        let (reload, snapshot) = match slot {
+            Slot::Ready { archive, reload } => {
+                let summary = self.run(archive, |archive| archive.status()).await?;
+                (reload, Some(summary))
+            }
+            Slot::NotInstalled | Slot::Loading | Slot::Failed => (Reload::Idle, None),
         };
         Ok(ArchiveStatus {
             state,
-            reloading,
-            last_reload_failed,
+            reloading: reload == Reload::Running,
+            last_reload_failed: reload == Reload::Failed,
             snapshot,
         })
     }
@@ -129,14 +141,13 @@ impl KcnaArchiveService {
         T: Send + 'static,
         F: FnOnce(&Archive) -> Result<T, ServiceError> + Send + 'static,
     {
-        let archive = self.ready().await?;
+        let archive = self.ready()?;
         self.run(archive, operation).await
     }
 
-    async fn ready(&self) -> Result<Arc<Archive>, ArchiveError> {
-        let shared = self.inner.shared.read().await;
-        match &shared.slot {
-            Slot::Ready(archive) => Ok(Arc::clone(archive)),
+    fn ready(&self) -> Result<Arc<Archive>, ArchiveError> {
+        match &*self.inner.slot() {
+            Slot::Ready { archive, .. } => Ok(Arc::clone(archive)),
             Slot::NotInstalled => Err(ArchiveError::Unavailable(UnavailableReason::NotInstalled)),
             Slot::Loading => Err(ArchiveError::Unavailable(UnavailableReason::Loading)),
             Slot::Failed => Err(ArchiveError::Unavailable(UnavailableReason::Failed)),

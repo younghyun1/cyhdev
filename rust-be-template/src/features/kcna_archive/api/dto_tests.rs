@@ -1,6 +1,7 @@
 //! Contract tests: enum spellings, camelCase fields, and conversions.
 
 use kcna_archive_core::{
+    search::request::Bucket,
     service::models::{
         FacetGroups, FacetValue, HistogramResponse, SearchItem, SearchResponse, TextSegment,
     },
@@ -15,10 +16,7 @@ use super::{
     },
     status_dto::{ArchiveServiceState, ArchiveStatusResponse},
 };
-use crate::features::kcna_archive::{
-    error::ArchiveError,
-    service::state::{ArchiveStatus, ServiceState},
-};
+use crate::features::kcna_archive::service::state::{ArchiveStatus, ServiceState};
 
 fn json_of<T: serde::Serialize>(value: &T) -> Value {
     serde_json::to_value(value).unwrap_or(Value::Null)
@@ -92,20 +90,18 @@ fn a_search_response_converts_with_camel_case_fields() {
 }
 
 #[test]
-fn an_unknown_bucket_name_is_an_internal_failure() {
-    let converted = ArchiveHistogramResponse::try_from(HistogramResponse {
-        bucket: "decade",
-        buckets: Vec::new(),
-    });
-    assert!(matches!(converted, Err(ArchiveError::Internal)));
-    let year = ArchiveHistogramResponse::try_from(HistogramResponse {
-        bucket: "year",
-        buckets: Vec::new(),
-    });
-    assert_eq!(
-        year.map(|response| json_of(&response)).ok(),
-        Some(json!({"bucket": "year", "buckets": []}))
-    );
+fn every_bucket_size_converts_to_its_name() {
+    for (bucket, name) in [
+        (Bucket::Year, "year"),
+        (Bucket::Month, "month"),
+        (Bucket::Day, "day"),
+    ] {
+        let response = ArchiveHistogramResponse::from(HistogramResponse {
+            bucket,
+            buckets: Vec::new(),
+        });
+        assert_eq!(json_of(&response), json!({"bucket": name, "buckets": []}));
+    }
 }
 
 #[test]

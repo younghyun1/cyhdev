@@ -12,7 +12,7 @@ use tracing::{info, warn};
 use url::Url;
 
 use crate::{
-    archive::{Summary, live_lists},
+    archive::{Summary, live_lists, parse::Parser},
     cli::LiveEdition,
     error::{Error, Result, io_error},
     fetch::Fetcher,
@@ -33,6 +33,7 @@ pub(super) struct Edition<'a> {
     pub(super) data_dir: &'a Path,
     pub(super) manifest: &'a Manifest,
     pub(super) fetcher: &'a Fetcher,
+    pub(super) parser: &'a Parser,
     pub(super) edition: LiveEdition,
     /// Article identifiers already stored, captured before enumeration.
     pub(super) known: HashSet<String>,
@@ -43,6 +44,7 @@ pub async fn run(
     data_dir: &Path,
     manifest: Arc<Manifest>,
     fetcher: Arc<Fetcher>,
+    parser: &Parser,
     editions: Vec<LiveEdition>,
 ) -> Result<Summary> {
     let mut requested = HashSet::with_capacity(editions.len());
@@ -56,7 +58,7 @@ pub async fn run(
             async move {
                 (
                     edition,
-                    collect_edition(data_dir, manifest, fetcher, edition).await,
+                    collect_edition(data_dir, manifest, fetcher, parser, edition).await,
                 )
             }
         })
@@ -81,6 +83,7 @@ async fn collect_edition(
     data_dir: &Path,
     manifest: &Manifest,
     fetcher: &Fetcher,
+    parser: &Parser,
     edition: LiveEdition,
 ) -> Result<Summary> {
     let language = edition.path();
@@ -91,6 +94,7 @@ async fn collect_edition(
         data_dir,
         manifest,
         fetcher,
+        parser,
         edition,
         known: stored_article_ids(&article_directory(data_dir, edition)).await?,
     };
@@ -149,21 +153,36 @@ async fn collect_article(context: &Edition<'_>, url: Url) -> Result<bool> {
     let path =
         article_directory(context.data_dir, context.edition).join(format!("{article_id}.html"));
     if let Some(bytes) = storage::read_if_exists(&path).await? {
-        if extract::live(&html::decode(&bytes)).is_ok() {
+        // Every stored article is confirmed on every run, so this is most of
+        // the parsing a run does.
+        if context.parser.run(move || is_article(&bytes)).await? {
             return Ok(false);
         }
         warn!(url = %url, path = %path.display(), "Replacing non-article response");
     }
-    let bytes = fetch_valid_article(context.fetcher, &url).await?;
+    let bytes = fetch_valid_article(context.fetcher, context.parser, &url).await?;
     storage::write_atomic(&path, &bytes).await?;
     context.manifest.record(SOURCE, &url, &path, &bytes).await?;
     Ok(true)
 }
 
-async fn fetch_valid_article(fetcher: &Fetcher, url: &Url) -> Result<Vec<u8>> {
+/// Whether a response parses as an article; KCNA sometimes answers 200 with
+/// an empty shell.
+fn is_article(bytes: &[u8]) -> bool {
+    extract::live(&html::decode(bytes)).is_ok()
+}
+
+async fn fetch_valid_article(fetcher: &Fetcher, parser: &Parser, url: &Url) -> Result<Vec<u8>> {
     for attempt in 1..=SEMANTIC_ATTEMPTS {
         let bytes = fetcher.get(url).await?;
-        if extract::live(&html::decode(&bytes)).is_ok() {
+        // The bytes travel to the parser and back, since they are stored next.
+        let (bytes, valid) = parser
+            .run(move || {
+                let valid = is_article(&bytes);
+                (bytes, valid)
+            })
+            .await?;
+        if valid {
             return Ok(bytes);
         }
         warn!(url = %url, attempt, "Retrying HTTP 200 response without article content");

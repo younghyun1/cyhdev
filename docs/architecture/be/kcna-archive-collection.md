@@ -6,6 +6,8 @@ Collectors write immutable raw bytes under `data/raw` and append one line per st
 
 Each source has one `Fetcher`: a shared connection pool, a semaphore bounding requests in flight, and a minimum interval between request starts. A request is attempted six times with exponential backoff and jitter. Transport failures, truncated bodies, and HTTP 408, 429, and 5xx are retried; other statuses, redirect loops, and unbuildable requests fail at once. Bodies are read incrementally and abandoned beyond 32 MiB.
 
+One task polls every collector future of a run, so nothing CPU-bound runs on it. Extracting links from historical pages, which a discovery crawl does for every stored page, extracting links from live list pages, and checking that a stored or fetched live article parses as an article all run on the blocking pool, bounded by the core count and shared by both sources. The work shares nothing with the collectors: an interrupted run drops the results and flushes the manifest as before. On 2026-12-06, extracting the links of 400 copies of an index page took 0.93 s on the collection task and 0.15 to 0.25 s through the pool on eight cores.
+
 ## Live site (kcna.kp)
 
 Each language edition is enumerated from its category list pages and then every linked article is fetched. Pagination is a CSRF-protected POST form. KCNA keeps a rolling window of articles and inserts new ones at the front, so a page number never describes the same articles twice. Every run therefore fetches every list page again; reusing stored pages would skip whatever was published between runs beyond the first page.

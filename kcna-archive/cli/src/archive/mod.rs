@@ -6,12 +6,16 @@ mod legacy;
 mod legacy_tests;
 mod live;
 mod live_lists;
+mod parse;
+#[cfg(test)]
+mod parse_tests;
 
 use std::{path::Path, sync::Arc, time::Duration};
 
 use tracing::error;
 
 use crate::{
+    archive::parse::Parser,
     cli::{Command, CommonArgs},
     error::{Error, Result},
     fetch::Fetcher,
@@ -72,11 +76,13 @@ pub async fn run(data_dir: &Path, command: Command) -> Result<Summary> {
 }
 
 async fn collect(data_dir: &Path, manifest: Arc<Manifest>, command: Command) -> Result<Summary> {
+    // One parser for the run, so both sources share its bound.
+    let parser = Parser::new();
     match command {
-        Command::All(arguments) => run_all(data_dir, manifest, arguments).await,
+        Command::All(arguments) => run_all(data_dir, manifest, &parser, arguments).await,
         Command::Live(arguments) => {
             let fetcher = live_fetcher(arguments.concurrency)?;
-            run_live(data_dir, manifest, fetcher, arguments.languages).await
+            run_live(data_dir, manifest, fetcher, &parser, arguments.languages).await
         }
         Command::Legacy(arguments) => {
             let fetcher = legacy_fetcher(arguments.concurrency)?;
@@ -84,6 +90,7 @@ async fn collect(data_dir: &Path, manifest: Arc<Manifest>, command: Command) -> 
                 data_dir,
                 manifest,
                 fetcher,
+                &parser,
                 arguments.seed_index,
                 arguments.recheck_missing,
             )
@@ -97,17 +104,24 @@ async fn collect(data_dir: &Path, manifest: Arc<Manifest>, command: Command) -> 
 
 /// Runs both sources to completion. The hosts fail independently, so one
 /// unreachable site must not cancel hours of progress on the other.
-async fn run_all(data_dir: &Path, manifest: Arc<Manifest>, args: CommonArgs) -> Result<Summary> {
+async fn run_all(
+    data_dir: &Path,
+    manifest: Arc<Manifest>,
+    parser: &Parser,
+    args: CommonArgs,
+) -> Result<Summary> {
     let live = run_live(
         data_dir,
         Arc::clone(&manifest),
         live_fetcher(args.live_concurrency)?,
+        parser,
         args.languages,
     );
     let legacy = run_legacy(
         data_dir,
         manifest,
         legacy_fetcher(args.legacy_concurrency)?,
+        parser,
         args.seed_index,
         args.recheck_missing,
     );

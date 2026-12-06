@@ -4,3 +4,5 @@ mod corpus_stats;
 mod index_rows;
 mod index_store;
 pub mod indexer;
+#[cfg(test)]
+mod redating_tests;

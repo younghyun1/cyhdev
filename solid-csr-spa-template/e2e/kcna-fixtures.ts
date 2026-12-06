@@ -213,6 +213,19 @@ export const archiveReadersBody = (readers: ReadonlyArray<ArchiveReaderFixture>)
   envelope({ readers, limit: 500 });
 
 /**
+ * A search answer of `rows` results whose identifiers do not depend on the
+ * offset, so every page of it repeats the same articles.
+ */
+export const archiveSearchPageBody = (rows: number): unknown => {
+  const base = searchResponse(new URL("http://fixture.invalid/api/kcna-archive/search"));
+  const items = Array.from({ length: rows }, (_, index) => ({
+    ...base.items[index % base.items.length],
+    id: uuid(index + 1),
+  }));
+  return envelope({ ...base, items });
+};
+
+/**
  * The JSON body for an archive endpoint, or `undefined` when the path is not
  * one. Nobody is listed here, as on a new installation, so only a superuser
  * reads; tests override single endpoints with their own routes for other states.

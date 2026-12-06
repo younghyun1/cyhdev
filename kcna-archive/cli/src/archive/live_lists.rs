@@ -78,7 +78,15 @@ pub(super) async fn enumerate_category(
                     ("_csrf", csrf),
                 ];
                 let bytes = context.fetcher.post_form(category, &form).await?;
-                let links = article_links(category, &html::decode(&bytes), "/article/detail/")?;
+                let base = category.clone();
+                let (bytes, links) = context
+                    .parser
+                    .run(move || {
+                        let links = article_links(&base, &html::decode(&bytes), "/article/detail/");
+                        (bytes, links)
+                    })
+                    .await?;
+                let links = links?;
                 let stored = store_list_page(
                     context, category, directory, page, run_stamp, &bytes, &links,
                 )

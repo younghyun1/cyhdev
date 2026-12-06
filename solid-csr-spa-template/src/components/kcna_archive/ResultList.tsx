@@ -5,17 +5,18 @@ import { locale, t } from "../../state/i18n";
 import { languageKey, sourceKey } from "../../utils/kcna_archive/constants";
 import { failureKey, type FailureKind } from "../../utils/kcna_archive/failure";
 import { formatDate } from "../../utils/kcna_archive/format";
+import type { PagePhase } from "../../utils/kcna_archive/sequence";
 import Segments from "./Segments";
 
 interface ResultListProps {
   readonly items: ReadonlyArray<ArchiveSearchItem>;
-  /** Matches the reader may page through, already capped at the server's window. */
+  /** Matches of the query; zero shows the empty notice. */
   readonly total: number;
   readonly selectedId: string | undefined;
-  /** A later page is loading. */
-  readonly loadingMore: boolean;
-  /** Why loading a later page failed, if it did. */
-  readonly failure: FailureKind | undefined;
+  /** Whether a further page can be asked for. */
+  readonly hasMore: boolean;
+  /** Where loading the pages after the first stands. */
+  readonly phase: PagePhase;
   readonly hrefFor: (item: ArchiveSearchItem) => string;
   /** The result opens beside the list, so following it must not move the page. */
   readonly keepScroll: boolean;
@@ -26,10 +27,12 @@ const ResultList: Component<ResultListProps> = (props) => {
   let sentinel: HTMLDivElement | undefined;
   let observer: IntersectionObserver | undefined;
 
-  const hasMore = (): boolean => props.items.length < props.total;
-  // Loads automatically only while healthy: after a failure the visible retry
-  // button is the single trigger, so an outage cannot cause a request loop.
-  const wantsMore = (): boolean => hasMore() && !props.loadingMore && props.failure === undefined;
+  // Loads automatically only from idle: after a failure the visible retry
+  // button is the single trigger, and a list the server has ended stays
+  // ended, so neither an outage nor a moved result set causes a request loop.
+  const wantsMore = (): boolean => props.hasMore && props.phase.kind === "idle";
+  const failure = (): FailureKind | undefined =>
+    props.phase.kind === "failed" ? props.phase.failure : undefined;
 
   onSettled(() => {
     if (typeof IntersectionObserver === "undefined") return;
@@ -47,7 +50,7 @@ const ResultList: Component<ResultListProps> = (props) => {
   // report the current state, which keeps loading while the sentinel is still
   // near the viewport after a short page.
   createEffect(
-    () => [props.items.length, props.loadingMore] as const,
+    () => [props.items.length, props.phase.kind] as const,
     () => {
       if (observer === undefined || sentinel === undefined) return;
       observer.unobserve(sentinel);
@@ -100,10 +103,10 @@ const ResultList: Component<ResultListProps> = (props) => {
       <Show when={props.total === 0}>
         <p class="kcna-empty">{t("kcna.results.empty")}</p>
       </Show>
-      <Show when={props.failure}>
-        {(failure) => (
+      <Show when={failure()}>
+        {(kind) => (
           <p class="kcna-notice kcna-notice--error" role="alert">
-            <span class="kcna-notice-text">{t(failureKey(failure()))}</span>
+            <span class="kcna-notice-text">{t(failureKey(kind()))}</span>
             <button type="button" class="kcna-button" onClick={() => props.onLoadMore()}>
               {t("kcna.state.retry")}
             </button>
@@ -111,7 +114,7 @@ const ResultList: Component<ResultListProps> = (props) => {
         )}
       </Show>
       <div ref={sentinel} class="kcna-sentinel" aria-live="polite">
-        <Show when={props.loadingMore}>
+        <Show when={props.phase.kind === "loading"}>
           <span class="kcna-spinner" role="status" aria-label={t("common.loading")} />
         </Show>
         <Show when={wantsMore()}>

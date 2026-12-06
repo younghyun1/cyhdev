@@ -1,9 +1,9 @@
-//! Script-aware text analysis shared by the PostgreSQL and in-memory search backends.
+//! Script-aware text analysis: the one analyzer for indexing, querying, and highlighting.
 //!
 //! Whitespace tokenization cannot search this corpus. Korean attaches particles
 //! to stems, so `김정은` never equals the token `김정은동지께서`, and Chinese and
-//! Japanese have no word spaces at all. Both backends therefore index the same
-//! lexemes produced here:
+//! Japanese have no word spaces at all. The index, the query builder, and the
+//! highlighter therefore all work on the lexemes produced here:
 //!
 //! - a run of non-CJK letters or digits is one lowercased word;
 //! - a run of CJK characters becomes overlapping bigrams, followed by its last

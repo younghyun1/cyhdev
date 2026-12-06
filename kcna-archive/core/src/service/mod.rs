@@ -5,6 +5,10 @@ pub mod archive;
 mod archive_tests;
 pub mod document;
 pub mod export;
+#[cfg(test)]
+mod export_tests;
 pub mod models;
 pub mod params;
+#[cfg(test)]
+mod params_tests;
 pub mod trends;

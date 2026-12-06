@@ -4,24 +4,27 @@ use uuid::Uuid;
 
 use crate::{
     search::request::{StoredDocument, TranslationRef},
-    search_text::{self, Clause},
+    search_text::Clause,
     service::{
         archive::{Archive, ServiceError, segments},
         models::{CopyLink, DocumentResponse, TranslationLink},
+        params,
     },
 };
 
 impl Archive {
     /// One document, with the matches of `query` marked in its title and body.
+    /// The query text has the same length bound as a search.
     pub fn document(&self, id: &str, query: &str) -> Result<DocumentResponse, ServiceError> {
         let Ok(id) = Uuid::parse_str(id) else {
             return Err(ServiceError::BadRequest);
         };
+        // Refused before the lookup: an oversized query costs nothing.
+        let clauses = params::clauses(query)?;
         let Some(stored) = self.engine().document(id)? else {
             return Err(ServiceError::NotFound);
         };
         let translations = self.engine().translations(&stored)?;
-        let clauses = search_text::query_clauses(query);
         Ok(response(stored, translations, &clauses))
     }
 }

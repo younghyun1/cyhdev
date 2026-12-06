@@ -18,34 +18,63 @@ import "../styles/kcna-archive-admin.css";
 /** Matches shown for one search; the search is refined rather than paged. */
 const MATCH_LIMIT = 20;
 
-type Outcome = "saved" | "failed";
+type Readers = ReadonlyArray<ArchiveReaderItem>;
+
+/** The reader list as the page knows it. `last` is the list from before a failed read, if there was one. */
+type ReaderList =
+  | { readonly state: "loading" }
+  | { readonly state: "failed"; readonly last: Readers | null }
+  | { readonly state: "ready"; readonly readers: Readers };
+
+/** One search of the member directory. Only `found` has matches, so none outlive their search. */
+type Lookup =
+  | { readonly state: "idle" }
+  | { readonly state: "searching" }
+  | { readonly state: "failed" }
+  | { readonly state: "found"; readonly matches: ReadonlyArray<AuthorizationUserItem> };
+
+/** One change to the list; a single change runs at a time. */
+type Change =
+  | { readonly state: "idle" }
+  | { readonly state: "pending"; readonly userId: string }
+  | { readonly state: "saved" }
+  | { readonly state: "failed" };
 
 /** The accounts allowed to read the KCNA archive. Superusers always may and are not listed. */
 export default function AdminKcnaArchive() {
-  const [readers, setReaders] = createSignal<ReadonlyArray<ArchiveReaderItem> | null>(null);
-  const [loadFailed, setLoadFailed] = createSignal(false);
+  const [readerList, setReaderList] = createSignal<ReaderList>({ state: "loading" });
   const [search, setSearch] = createSignal("");
-  const [matches, setMatches] = createSignal<ReadonlyArray<AuthorizationUserItem> | null>(null);
-  const [searching, setSearching] = createSignal(false);
-  const [searchFailed, setSearchFailed] = createSignal(false);
-  // The account whose change is in flight; one change runs at a time.
-  const [changing, setChanging] = createSignal<string | null>(null);
-  const [outcome, setOutcome] = createSignal<Outcome | null>(null);
+  const [lookup, setLookup] = createSignal<Lookup>({ state: "idle" });
+  const [change, setChange] = createSignal<Change>({ state: "idle" });
+
+  /** The list to show and to check accounts against, or `null` while none has been read. */
+  const readers = (): Readers | null => {
+    const list = readerList();
+    switch (list.state) {
+      case "ready":
+        return list.readers;
+      case "failed":
+        return list.last;
+      case "loading":
+        return null;
+    }
+  };
 
   const apply = (response: ArchiveReadersResponse): void => {
-    setReaders(response.readers);
+    setReaderList({ state: "ready", readers: response.readers });
     // The "administrators only" badge follows the list at once.
     const current = archiveAccess();
     if (current !== null) setArchiveAccess({ ...current, adminOnly: response.readers.length === 0 });
   };
 
   const load = async (): Promise<void> => {
-    setLoadFailed(false);
+    const last = readers();
+    setReaderList({ state: "loading" });
     try {
       apply(await kcnaArchiveApi.readers());
     } catch (error) {
       console.error(error);
-      setLoadFailed(true);
+      setReaderList({ state: "failed", last });
     }
   };
 
@@ -59,40 +88,46 @@ export default function AdminKcnaArchive() {
   const find = async (event: SubmitEvent): Promise<void> => {
     event.preventDefault();
     const term = search().trim();
-    setSearchFailed(false);
     if (term === "") {
-      setMatches(null);
+      setLookup({ state: "idle" });
       return;
     }
-    setSearching(true);
+    setLookup({ state: "searching" });
     try {
       const response = await authorizationAdminApi.users({ search: term, limit: MATCH_LIMIT });
-      setMatches(response.data.users);
+      setLookup({ state: "found", matches: response.data.users });
     } catch (error) {
       console.error(error);
-      setSearchFailed(true);
-    } finally {
-      setSearching(false);
+      setLookup({ state: "failed" });
     }
   };
 
-  const change = async (userId: string, action: "grant" | "revoke"): Promise<void> => {
-    if (changing() !== null) return;
-    setChanging(userId);
-    setOutcome(null);
+  const pending = (): boolean => change().state === "pending";
+  /** Whether the change in flight is for this account. */
+  const pendingFor = (userId: string): boolean => {
+    const current = change();
+    return current.state === "pending" && current.userId === userId;
+  };
+
+  const update = async (userId: string, action: "grant" | "revoke"): Promise<void> => {
+    if (pending()) return;
+    setChange({ state: "pending", userId });
     try {
       apply(
         action === "grant"
           ? await kcnaArchiveApi.grantReader(userId)
           : await kcnaArchiveApi.revokeReader(userId),
       );
-      setOutcome("saved");
+      setChange({ state: "saved" });
     } catch (error) {
       console.error(error);
-      setOutcome("failed");
-    } finally {
-      setChanging(null);
+      setChange({ state: "failed" });
     }
+  };
+
+  const matches = (): ReadonlyArray<AuthorizationUserItem> | undefined => {
+    const current = lookup();
+    return current.state === "found" ? current.matches : undefined;
   };
 
   return (
@@ -106,12 +141,12 @@ export default function AdminKcnaArchive() {
         </header>
         <p class="kcna-access-description">{t("kcna.access.description")}</p>
 
-        <Show when={outcome() === "saved"}>
+        <Show when={change().state === "saved"}>
           <p class={pageStyles.alertSuccess} role="status">
             {t("kcna.access.saved")}
           </p>
         </Show>
-        <Show when={outcome() === "failed"}>
+        <Show when={change().state === "failed"}>
           <p class={pageStyles.alertError} role="alert">
             {t("kcna.access.failed")}
           </p>
@@ -121,7 +156,14 @@ export default function AdminKcnaArchive() {
           <h2 id="kcna-access-readers" class="kcna-access-heading">
             {t("kcna.access.readers")}
           </h2>
-          <Show when={loadFailed()}>
+          <Show when={readerList().state === "loading"}>
+            <ul class="kcna-access-list" data-list="readers" aria-busy="true">
+              <li class="kcna-access-empty" role="status">
+                {t("common.loading")}
+              </li>
+            </ul>
+          </Show>
+          <Show when={readerList().state === "failed"}>
             <div class={pageStyles.alertError} role="alert">
               <span>{t("kcna.failure.unavailable")}</span>{" "}
               <button type="button" class={pageStyles.link} onClick={() => void load()}>
@@ -152,8 +194,9 @@ export default function AdminKcnaArchive() {
                       <button
                         type="button"
                         class="kcna-access-action"
-                        disabled={changing() !== null}
-                        onClick={() => void change(reader.userId, "revoke")}
+                        disabled={pending()}
+                        aria-busy={pendingFor(reader.userId) ? "true" : "false"}
+                        onClick={() => void update(reader.userId, "revoke")}
                       >
                         {t("kcna.access.remove")}
                       </button>
@@ -180,12 +223,12 @@ export default function AdminKcnaArchive() {
                 value={search()}
                 onInput={(event) => setSearch(event.currentTarget.value)}
               />
-              <button type="submit" class="kcna-access-action" disabled={searching()}>
-                {searching() ? t("common.searching") : t("kcna.search.submit")}
+              <button type="submit" class="kcna-access-action" disabled={lookup().state === "searching"}>
+                {lookup().state === "searching" ? t("common.searching") : t("kcna.search.submit")}
               </button>
             </div>
           </form>
-          <Show when={searchFailed()}>
+          <Show when={lookup().state === "failed"}>
             <p class={pageStyles.alertError} role="alert">
               {t("kcna.failure.unavailable")}
             </p>
@@ -210,8 +253,9 @@ export default function AdminKcnaArchive() {
                       <button
                         type="button"
                         class="kcna-access-action"
-                        disabled={changing() !== null || readers() === null || listed(user.user_id)}
-                        onClick={() => void change(user.user_id, "grant")}
+                        disabled={pending() || readers() === null || listed(user.user_id)}
+                        aria-busy={pendingFor(user.user_id) ? "true" : "false"}
+                        onClick={() => void update(user.user_id, "grant")}
                       >
                         {t("kcna.access.allow")}
                       </button>

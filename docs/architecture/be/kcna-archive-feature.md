@@ -20,10 +20,10 @@ Reader routes are under `/api/kcna-archive` and administrator routes under `/api
 
 | Method and path | For | Purpose |
 | --- | --- | --- |
-| `GET /api/kcna-archive/search` | Readers | One page of results with highlighted snippets and facet counts. |
+| `GET /api/kcna-archive/search` | Readers | One page of results with highlighted snippets. The first page (`offset` 0) also carries the facet counts; they are the same for every page, so later pages leave them empty. |
 | `GET /api/kcna-archive/histogram` | Readers | Matches per year, month, or day bucket. |
 | `GET /api/kcna-archive/trends` | Readers | Counts for one to four repeated `term` values per bucket. |
-| `GET /api/kcna-archive/documents/{document_id}` | Readers | One document with optional `q` highlighting. |
+| `GET /api/kcna-archive/documents/{document_id}` | Readers | One document with optional `q` highlighting; `q` has the length bound of a search. |
 | `GET /api/kcna-archive/export` | Readers | Up to 10,000 results as `csv` (default) or `jsonl`, sent as an attachment. |
 | `GET /api/kcna-archive/access` | Any verified account | Whether the caller may read (`canRead`). |
 | `GET /api/admin/kcna-archive/status` | Superusers | Service state and, when a snapshot is loaded, its corpus summary. |
@@ -38,15 +38,17 @@ Reader routes are under `/api/kcna-archive` and administrator routes under `/api
 
 The service holds one of four states. `not_installed` means `snapshot.json` is absent, which is normal on machines without the corpus and logs one info line. `loading` lasts while the first load runs. `ready` holds the snapshot. `failed` means the first load failed; the cause is logged once with structured fields. Startup never waits for the load: the composition root starts it on the blocking pool and the server accepts connections meanwhile.
 
-`GET /status` always answers 200 with a `state` field, so the page can show a missing or failing archive without treating it as a transport error; `snapshot` is present only in `ready`, and `reloading` and `lastReloadFailed` describe reloads. The data routes answer 503 while not ready, with distinct error codes: 113 not installed, 114 loading (with `Retry-After`), 115 failed.
+`GET /status` always answers 200 with a `state` field, so the page can show a missing or failing archive without treating it as a transport error; `snapshot` is present only in `ready`, and `reloading` and `lastReloadFailed` describe reloads: the first is true while a reload runs beside a serving snapshot, the second after the newest reload failed, until the next one starts. The data routes answer 503 while not ready, with distinct error codes: 113 not installed, 114 loading (with `Retry-After`), 115 failed.
 
 ## Reload
 
-`POST /reload` loads the directory on the blocking pool and replaces the snapshot atomically. The old snapshot keeps answering until the new one is ready, so memory holds about two snapshots during a reload. Only one load runs at a time, including the first; a second request gets 409 (code 116). A failed reload keeps the old snapshot, sets `lastReloadFailed`, and answers 500 (code 117). A reload from `not_installed` or `failed` installs a snapshot copied after startup. The reload runs on a detached task, so a client that disconnects cannot release the single-load gate while the blocking load continues.
+`POST /reload` loads the directory on the blocking pool and replaces the snapshot atomically. The old snapshot keeps answering until the new one is ready, so memory holds about two snapshots during a reload. Only one load runs at a time, including the first; a second request gets 409 (code 116). A failed reload keeps the old snapshot, sets `lastReloadFailed`, and answers 500 (code 117). A reload from `not_installed` or `failed` installs a snapshot copied after startup. The reload runs on a detached task, so a client that disconnects does not end the load.
+
+The snapshot and the load life cycle are one value (`service/state.rs`): not installed, loading, failed, or ready with a reload that is idle, running, or failed. A reload request checks that value and claims the load in one step, so of two requests exactly one loads, and reading the status never makes a request conflict. A load whose task goes away without reporting is ended as failed, so the service cannot be left saying that a load is running.
 
 ## Bounds
 
-Queries run on the blocking pool under a 64-permit semaphore. That is well above what the listed readers produce, so they do not queue behind one another, and it still stops a runaway burst from taking every thread of the pool shared with image and password work. It is more than the server has cores, so it bounds threads, not processor time. The permit moves into the blocking task and is held until the work ends. The core crate bounds the rest: query text of 200 characters, pages of 100 results, a result window of 10,000, at most four trend terms, and 10,000 export rows. The `term` list is read one past the limit so an oversized request is rejected rather than truncated. Request bodies are capped at 1 KiB: reads take their parameters in the query string and the one body is a single account identifier. Listed accounts share the semaphore with superusers; there is no per-account limit, because the list holds only people the owner chose.
+Queries run on the blocking pool under a 64-permit semaphore. That is well above what the listed readers produce, so they do not queue behind one another, and it still stops a runaway burst from taking every thread of the pool shared with image and password work. It is more than the server has cores, so it bounds threads, not processor time. The permit moves into the blocking task and is held until the work ends. The core crate bounds the rest: query text of 200 characters, for a search and for the highlight query of a document alike, pages of 100 results, a result window of 10,000, at most four trend terms, and 10,000 export rows. The `term` list is read one past the limit so an oversized request is rejected rather than truncated. Request bodies are capped at 1 KiB: reads take their parameters in the query string and the one body is a single account identifier. Listed accounts share the semaphore with superusers; there is no per-account limit, because the list holds only people the owner chose.
 
 ## Errors
 
