@@ -1,167 +1,66 @@
-import { ApiContractError, type ApiResponse } from "../../generated";
-import { apiFetch } from "../api";
+import { contractApi } from "../account_api";
 import type {
   CreateForumReplyRequest,
   CreateForumTopicRequest,
   DeleteForumContentRequest,
-  ForumCapabilitiesResponse,
   ForumModerationAuditCursor,
-  ForumModerationAuditListResponse,
-  ForumModerationResponse,
   ForumNotificationCursor,
-  ForumNotificationListResponse,
-  ForumNotificationReadResponse,
   ForumReplyCursor,
-  ForumReplyMutationResponse,
-  ForumSubscriptionResponse,
   ForumTopicCursor,
-  ForumTopicDetailResponse,
-  ForumTopicListResponse,
-  ForumTopicMutationResponse,
   ModerateForumReplyRequest,
   ModerateForumTopicRequest,
   UpdateForumReplyRequest,
   UpdateForumTopicRequest,
 } from "./forum_types";
 
-async function forumRequest<T>(
-  path: string,
-  init: RequestInit = {},
-): Promise<ApiResponse<T>> {
-  const response = await apiFetch(path, init);
-  const raw = await response.text();
-  if (!response.ok) throw new ApiContractError(response.status, raw);
-  try {
-    return JSON.parse(raw) as ApiResponse<T>;
-  } catch {
-    throw new Error("Forum API returned malformed JSON");
-  }
-}
-
-function jsonRequest(method: string, body: unknown): RequestInit {
-  return {
-    method,
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  };
-}
-
-function addCursor(
-  query: URLSearchParams,
-  cursor:
-    | ForumTopicCursor
-    | ForumReplyCursor
-    | ForumNotificationCursor
-    | ForumModerationAuditCursor
-    | null,
-): void {
-  if (!cursor) return;
-  for (const [key, value] of Object.entries(cursor)) {
-    query.set(key, String(value));
-  }
-}
-
-function forumPath(path: string, query?: URLSearchParams): string {
-  const encoded = query?.toString();
-  return encoded ? `${path}?${encoded}` : path;
-}
-
-const encoded = (value: string) => encodeURIComponent(value);
-
+// A keyset cursor is spread into the query as a unit: every field or none.
 export const forumApi = {
-  capabilities: () =>
-    forumRequest<ForumCapabilitiesResponse>("/api/forum/capabilities"),
-  topics: (
-    search: string,
-    cursor: ForumTopicCursor | null,
-    limit = 25,
-  ) => {
-    const query = new URLSearchParams({ limit: String(limit) });
-    if (search.trim()) query.set("search", search.trim());
-    addCursor(query, cursor);
-    return forumRequest<ForumTopicListResponse>(
-      forumPath("/api/forum/topics", query),
-    );
-  },
-  topic: (topicId: string, cursor: ForumReplyCursor | null, limit = 50) => {
-    const query = new URLSearchParams({ reply_limit: String(limit) });
-    addCursor(query, cursor);
-    return forumRequest<ForumTopicDetailResponse>(
-      forumPath(`/api/forum/topics/${encoded(topicId)}`, query),
-    );
-  },
+  capabilities: () => contractApi.forumCapabilities(),
+  topics: (search: string, cursor: ForumTopicCursor | null, limit = 25) =>
+    contractApi.listForumTopics({
+      query: {
+        limit,
+        search: search.trim() || undefined,
+        ...(cursor ?? {}),
+      },
+    }),
+  topic: (topicId: string, cursor: ForumReplyCursor | null, limit = 50) =>
+    contractApi.getForumTopic({
+      path: { topic_id: topicId },
+      query: { reply_limit: limit, ...(cursor ?? {}) },
+    }),
   createTopic: (body: CreateForumTopicRequest) =>
-    forumRequest<ForumTopicMutationResponse>(
-      "/api/forum/topics",
-      jsonRequest("POST", body),
-    ),
+    contractApi.createForumTopic({ body }),
   updateTopic: (topicId: string, body: UpdateForumTopicRequest) =>
-    forumRequest<ForumTopicMutationResponse>(
-      `/api/forum/topics/${encoded(topicId)}`,
-      jsonRequest("PATCH", body),
-    ),
+    contractApi.updateForumTopic({ body, path: { topic_id: topicId } }),
   deleteTopic: (topicId: string, body: DeleteForumContentRequest) =>
-    forumRequest<ForumTopicMutationResponse>(
-      `/api/forum/topics/${encoded(topicId)}`,
-      jsonRequest("DELETE", body),
-    ),
+    contractApi.deleteForumTopic({ body, path: { topic_id: topicId } }),
   createReply: (topicId: string, body: CreateForumReplyRequest) =>
-    forumRequest<ForumReplyMutationResponse>(
-      `/api/forum/topics/${encoded(topicId)}/replies`,
-      jsonRequest("POST", body),
-    ),
+    contractApi.createForumReply({ body, path: { topic_id: topicId } }),
   updateReply: (replyId: string, body: UpdateForumReplyRequest) =>
-    forumRequest<ForumReplyMutationResponse>(
-      `/api/forum/replies/${encoded(replyId)}`,
-      jsonRequest("PATCH", body),
-    ),
+    contractApi.updateForumReply({ body, path: { reply_id: replyId } }),
   deleteReply: (replyId: string, body: DeleteForumContentRequest) =>
-    forumRequest<ForumReplyMutationResponse>(
-      `/api/forum/replies/${encoded(replyId)}`,
-      jsonRequest("DELETE", body),
-    ),
+    contractApi.deleteForumReply({ body, path: { reply_id: replyId } }),
   subscribe: (topicId: string) =>
-    forumRequest<ForumSubscriptionResponse>(
-      `/api/forum/topics/${encoded(topicId)}/subscription`,
-      { method: "POST" },
-    ),
+    contractApi.subscribeForumTopic({ path: { topic_id: topicId } }),
   unsubscribe: (topicId: string) =>
-    forumRequest<ForumSubscriptionResponse>(
-      `/api/forum/topics/${encoded(topicId)}/subscription`,
-      { method: "DELETE" },
-    ),
-  notifications: (cursor: ForumNotificationCursor | null, limit = 50) => {
-    const query = new URLSearchParams({ limit: String(limit) });
-    addCursor(query, cursor);
-    return forumRequest<ForumNotificationListResponse>(
-      forumPath("/api/forum/notifications", query),
-    );
-  },
+    contractApi.unsubscribeForumTopic({ path: { topic_id: topicId } }),
+  notifications: (cursor: ForumNotificationCursor | null, limit = 50) =>
+    contractApi.listForumNotifications({
+      query: { limit, ...(cursor ?? {}) },
+    }),
   readNotification: (notificationId: string) =>
-    forumRequest<ForumNotificationReadResponse>(
-      `/api/forum/notifications/${encoded(notificationId)}/read`,
-      { method: "POST" },
-    ),
+    contractApi.markForumNotificationRead({
+      path: { notification_id: notificationId },
+    }),
   moderateTopic: (topicId: string, body: ModerateForumTopicRequest) =>
-    forumRequest<ForumModerationResponse>(
-      `/api/forum/topics/${encoded(topicId)}/moderation`,
-      jsonRequest("POST", body),
-    ),
+    contractApi.moderateForumTopic({ body, path: { topic_id: topicId } }),
   moderateReply: (replyId: string, body: ModerateForumReplyRequest) =>
-    forumRequest<ForumModerationResponse>(
-      `/api/forum/replies/${encoded(replyId)}/moderation`,
-      jsonRequest("POST", body),
-    ),
-  moderationAudit: (
-    cursor: ForumModerationAuditCursor | null,
-    limit = 50,
-  ) => {
-    const query = new URLSearchParams({ limit: String(limit) });
-    addCursor(query, cursor);
-    return forumRequest<ForumModerationAuditListResponse>(
-      forumPath("/api/forum/moderation/audit", query),
-    );
-  },
+    contractApi.moderateForumReply({ body, path: { reply_id: replyId } }),
+  moderationAudit: (cursor: ForumModerationAuditCursor | null, limit = 50) =>
+    contractApi.listForumModerationAudit({
+      query: { limit, ...(cursor ?? {}) },
+    }),
 } as const;
 
 export type * from "./forum_types";
