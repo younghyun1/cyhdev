@@ -134,7 +134,6 @@ function ResetPasswordPage() {
               onInput={(e) => setPassword(e.currentTarget.value)}
               class={`${pageStyles.input} mb-4 rtl:text-right`}
               required
-              minlength={8}
               maxlength={128}
               autocomplete="new-password"
             />
