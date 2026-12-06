@@ -26,4 +26,5 @@ mod read_joins;
 mod read_visibility;
 mod retention_notifications;
 mod runtime_bounds;
+mod schema_indexes;
 mod wasm;
