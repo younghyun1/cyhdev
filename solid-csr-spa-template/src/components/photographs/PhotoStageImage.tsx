@@ -4,7 +4,6 @@ import {
   createMemo,
   createSignal,
   onCleanup,
-  untrack,
 } from "solid-js";
 import { t } from "../../state/i18n";
 import { createImagePreloader } from "./imagePreloader";
@@ -37,9 +36,17 @@ interface PhotoStageImageProps {
 export default function PhotoStageImage(props: PhotoStageImageProps) {
   const preloader = createImagePreloader({ maxEntries: PRELOAD_LIMIT });
   const [readySrc, setReadySrc] = createSignal<string | null>(null);
-  const [failedSrc, setFailedSrc] = createSignal<string | null>(null);
   const [slowSrc, setSlowSrc] = createSignal<string | null>(null);
   const [attempt, setAttempt] = createSignal(0);
+  // One load per photo visit or retry.
+  const load = createMemo(() => ({ src: props.src, attempt: attempt() }));
+  // A failure belongs to the load that reported it. Revisiting a photo that
+  // failed earlier, or retrying it, starts a new load, so the failure resets
+  // in the same render and that attempt shows as loading, not the stale error.
+  const [failedSrc, setFailedSrc] = createSignal<string | null>(() => {
+    load();
+    return null;
+  });
 
   // Derived from the current URL rather than written by an effect, so a
   // photo change hides the old image synchronously with the new metadata.
@@ -51,35 +58,29 @@ export default function PhotoStageImage(props: PhotoStageImageProps) {
   const indicatorVisible = () =>
     status() === "loading" && slowSrc() === props.src;
 
-  createEffect(
-    () => ({ src: props.src, attempt: attempt() }),
-    ({ src }) => {
-      // Revisiting a photo that failed earlier retries it; show that attempt
-      // as loading rather than the stale error.
-      if (untrack(failedSrc) === src) setFailedSrc(null);
-      // Cleared when the photo changes or the viewer closes, so a superseded
-      // or aborted load can never reveal its image or error.
-      let current = true;
-      const timer = setTimeout(() => {
-        if (current) setSlowSrc(src);
-      }, LOADING_INDICATOR_DELAY_MS);
-      preloader
-        .load(src, "high")
-        .then(
-          () => {
-            if (current) setReadySrc(src);
-          },
-          () => {
-            if (current) setFailedSrc(src);
-          },
-        )
-        .finally(() => clearTimeout(timer));
-      return () => {
-        current = false;
-        clearTimeout(timer);
-      };
-    },
-  );
+  createEffect(load, ({ src }) => {
+    // Cleared when the photo changes or the viewer closes, so a superseded
+    // or aborted load can never reveal its image or error.
+    let current = true;
+    const timer = setTimeout(() => {
+      if (current) setSlowSrc(src);
+    }, LOADING_INDICATOR_DELAY_MS);
+    preloader
+      .load(src, "high")
+      .then(
+        () => {
+          if (current) setReadySrc(src);
+        },
+        () => {
+          if (current) setFailedSrc(src);
+        },
+      )
+      .finally(() => clearTimeout(timer));
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  });
 
   // Keep only the current photo and its neighbours; start the neighbours
   // after the current photo settles so it gets the bandwidth first.
