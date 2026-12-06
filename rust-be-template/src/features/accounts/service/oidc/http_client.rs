@@ -1,14 +1,20 @@
-//! Bounded OIDC HTTP adapter backed by the workspace's existing reqwest/rustls stack.
+//! Bounded OIDC HTTP client backed by the workspace's existing reqwest/rustls stack.
 
-use std::{future::Future, io, pin::Pin, time::Duration};
+use std::time::Duration;
 
-use openidconnect::{AsyncHttpClient, http};
+use reqwest::{
+    StatusCode, Url,
+    header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderValue},
+};
 
-use super::config::validate_remote_url;
+use super::{config::validate_remote_url, error::OidcClientError};
 
 const MAX_OIDC_REQUEST_BYTES: usize = 64 * 1024;
-const MAX_OIDC_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
+/// Caps discovery, JWKS, and token responses alike; real documents are a few KiB.
+pub(super) const MAX_OIDC_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 const OIDC_HTTP_TIMEOUT: Duration = Duration::from_secs(10);
+pub(super) const JSON_MEDIA_TYPE: &str = "application/json";
+const FORM_MEDIA_TYPE: &str = "application/x-www-form-urlencoded";
 
 #[derive(Clone)]
 pub(super) struct OidcHttpClient {
@@ -31,64 +37,133 @@ impl OidcHttpClient {
         })
     }
 
-    async fn execute(
+    pub(super) fn allows_loopback_http(&self) -> bool {
+        self.allow_loopback_http
+    }
+
+    /// Fetches a document that must answer 200 with one of `media_types` or no content type.
+    pub(super) async fn get_json(
         &self,
-        request: http::Request<Vec<u8>>,
-    ) -> Result<http::Response<Vec<u8>>, io::Error> {
-        let (parts, body) = request.into_parts();
-        if body.len() > MAX_OIDC_REQUEST_BYTES {
-            return Err(io::Error::other("OIDC request body exceeded fixed limit"));
-        }
-        let url = reqwest::Url::parse(&parts.uri.to_string())
-            .map_err(|error| io::Error::other(format!("invalid OIDC endpoint: {error}")))?;
-        validate_remote_url(&url, self.allow_loopback_http, "discovered OIDC endpoint")
-            .map_err(io::Error::other)?;
-
-        let mut response = self
+        url: &Url,
+        field: &'static str,
+        media_types: &[&str],
+    ) -> Result<Vec<u8>, OidcClientError> {
+        self.check_url(url, field)?;
+        let request = self
             .client
-            .request(parts.method, url)
-            .headers(parts.headers)
-            .body(body)
-            .send()
-            .await
-            .map_err(io::Error::other)?;
-        if response
-            .content_length()
-            .is_some_and(|length| length > MAX_OIDC_RESPONSE_BYTES as u64)
-        {
-            return Err(io::Error::other("OIDC response body exceeded fixed limit"));
-        }
+            .get(url.clone())
+            .header(ACCEPT, HeaderValue::from_static(JSON_MEDIA_TYPE));
+        read_bounded(request, media_types).await
+    }
 
-        let status = response.status();
-        let headers = response.headers().clone();
-        let mut body = Vec::with_capacity(response.content_length().map_or(0, |length| {
-            length.min(MAX_OIDC_RESPONSE_BYTES as u64) as usize
-        }));
-        while let Some(chunk) = response.chunk().await.map_err(io::Error::other)? {
-            if body.len().saturating_add(chunk.len()) > MAX_OIDC_RESPONSE_BYTES {
-                return Err(io::Error::other("OIDC response body exceeded fixed limit"));
-            }
-            body.extend_from_slice(&chunk);
+    /// Posts a form body, with `authorization` as the `Authorization` header when present.
+    pub(super) async fn post_form(
+        &self,
+        url: &Url,
+        field: &'static str,
+        body: String,
+        authorization: Option<HeaderValue>,
+    ) -> Result<Vec<u8>, OidcClientError> {
+        if body.len() > MAX_OIDC_REQUEST_BYTES {
+            return Err(OidcClientError::RequestTooLarge);
         }
+        self.check_url(url, field)?;
+        let mut request = self
+            .client
+            .post(url.clone())
+            .header(ACCEPT, HeaderValue::from_static(JSON_MEDIA_TYPE))
+            .header(CONTENT_TYPE, HeaderValue::from_static(FORM_MEDIA_TYPE))
+            .body(body);
+        if let Some(authorization) = authorization {
+            request = request.header(AUTHORIZATION, authorization);
+        }
+        read_bounded(request, &[JSON_MEDIA_TYPE]).await
+    }
 
-        let mut result = http::Response::builder().status(status);
-        let result_headers = result
-            .headers_mut()
-            .ok_or_else(|| io::Error::other("could not construct OIDC response headers"))?;
-        *result_headers = headers;
-        result.body(body).map_err(|error| {
-            io::Error::other(format!("could not construct OIDC response: {error}"))
-        })
+    fn check_url(&self, url: &Url, field: &'static str) -> Result<(), OidcClientError> {
+        match validate_remote_url(url, self.allow_loopback_http, field) {
+            Ok(()) => Ok(()),
+            Err(_) => Err(OidcClientError::InsecureEndpoint { field }),
+        }
     }
 }
 
-impl<'client> AsyncHttpClient<'client> for OidcHttpClient {
-    type Error = io::Error;
-    type Future = Pin<
-        Box<dyn Future<Output = Result<http::Response<Vec<u8>>, Self::Error>> + Send + 'client>,
-    >;
+/// Sends the request and reads at most [`MAX_OIDC_RESPONSE_BYTES`] of a 200 JSON answer.
+///
+/// Error bodies are never read: their causes are not logged, so there is nothing to keep.
+async fn read_bounded(
+    request: reqwest::RequestBuilder,
+    media_types: &[&str],
+) -> Result<Vec<u8>, OidcClientError> {
+    let mut response = match request.send().await {
+        Ok(response) => response,
+        Err(error) => return Err(OidcClientError::Transport(error)),
+    };
+    if response.status() != StatusCode::OK {
+        return Err(OidcClientError::UnexpectedStatus(
+            response.status().as_u16(),
+        ));
+    }
+    if !content_type_allowed(response.headers().get(CONTENT_TYPE), media_types) {
+        return Err(OidcClientError::UnexpectedContentType);
+    }
+    let declared = response.content_length();
+    if declared.is_some_and(|length| length > MAX_OIDC_RESPONSE_BYTES as u64) {
+        return Err(OidcClientError::ResponseTooLarge);
+    }
+    let mut body = Vec::with_capacity(declared.map_or(0, |length| {
+        length.min(MAX_OIDC_RESPONSE_BYTES as u64) as usize
+    }));
+    loop {
+        let chunk = match response.chunk().await {
+            Ok(Some(chunk)) => chunk,
+            Ok(None) => return Ok(body),
+            Err(error) => return Err(OidcClientError::Transport(error)),
+        };
+        // A missing or false length header must not let a body grow past the bound.
+        if body.len().saturating_add(chunk.len()) > MAX_OIDC_RESPONSE_BYTES {
+            return Err(OidcClientError::ResponseTooLarge);
+        }
+        body.extend_from_slice(&chunk);
+    }
+}
 
-    fn call(&'client self, request: http::Request<Vec<u8>>) -> Self::Future {
-        Box::pin(self.execute(request))
+/// True when the header is absent or its media type, ignoring parameters, is allowed.
+///
+/// An absent header is accepted, because some providers omit it.
+fn content_type_allowed(header: Option<&HeaderValue>, allowed: &[&str]) -> bool {
+    let value = match header {
+        Some(value) => value,
+        None => return true,
+    };
+    let text = match value.to_str() {
+        Ok(text) => text,
+        Err(_) => return false,
+    };
+    let essence = match text.split_once(';') {
+        Some((essence, _parameters)) => essence,
+        None => text,
+    };
+    allowed
+        .iter()
+        .any(|media_type| essence.trim().eq_ignore_ascii_case(media_type))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn content_types_compare_by_essence_without_parameters() {
+        let allowed = [JSON_MEDIA_TYPE, "application/jwk-set+json"];
+        let check = |value: &'static str| {
+            content_type_allowed(Some(&HeaderValue::from_static(value)), &allowed)
+        };
+        assert!(content_type_allowed(None, &allowed));
+        assert!(check("application/json"));
+        assert!(check("Application/JSON; charset=utf-8"));
+        assert!(check("application/jwk-set+json"));
+        assert!(!check("text/html"));
+        assert!(!check("application/jsonp"));
     }
 }

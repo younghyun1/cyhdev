@@ -2,10 +2,6 @@
 
 use std::sync::Arc;
 
-use openidconnect::{
-    AuthorizationCode, CsrfToken, Nonce, PkceCodeChallenge, PkceCodeVerifier, Scope,
-    core::{CoreAuthenticationFlow, CoreProviderMetadata},
-};
 use zeroize::Zeroizing;
 
 use crate::{
@@ -17,14 +13,13 @@ use crate::{
 };
 
 use super::{
+    authorization::pkce_challenge,
+    client::ProviderClient,
     config::OidcConfig,
     flow_store::{
         BrowserBinding, CompletedLink, OidcFlowStores, OneTimeToken, PendingAuthorization,
         random_token,
     },
-    http_client::OidcHttpClient,
-    signing_keys::{KeyRefresh, SigningKeys},
-    validation::{IdentityRejection, validated_identity},
 };
 
 const MAX_AUTHORIZATION_CODE_BYTES: usize = 8 * 1024;
@@ -35,9 +30,7 @@ pub struct OidcService {
 
 struct EnabledOidcService {
     provider_name: Arc<str>,
-    issuer: Arc<str>,
-    keys: SigningKeys,
-    http_client: OidcHttpClient,
+    client: ProviderClient,
     flows: OidcFlowStores,
 }
 
@@ -57,34 +50,19 @@ impl OidcService {
         deployment: DeploymentEnvironment,
         public_origin: &PublicAppOrigin,
     ) -> anyhow::Result<Self> {
-        let config = match OidcConfig::from_environment(deployment, public_origin)? {
-            Some(config) => config,
-            None => return Ok(Self { enabled: None }),
-        };
-        let http_client = OidcHttpClient::new(config.allow_loopback_http)?;
-        let provider_metadata =
-            CoreProviderMetadata::discover_async(config.issuer.clone(), &http_client)
-                .await
-                .map_err(|error| anyhow::anyhow!("OIDC discovery failed: {error}"))?;
-        if provider_metadata.token_endpoint().is_none() {
-            return Err(anyhow::anyhow!(
-                "OIDC provider metadata omitted the token endpoint required by Authorization Code flow"
-            ));
+        match OidcConfig::from_environment(deployment, public_origin)? {
+            Some(config) => Self::from_config(config).await,
+            None => Ok(Self { enabled: None }),
         }
-        let issuer: Arc<str> = Arc::from(provider_metadata.issuer().as_str());
-        let keys = SigningKeys::new(
-            provider_metadata,
-            config.client_id,
-            config.client_secret,
-            config.redirect_url,
-        );
+    }
 
+    pub(super) async fn from_config(config: OidcConfig) -> anyhow::Result<Self> {
+        let provider_name = Arc::clone(&config.provider_name);
+        let client = ProviderClient::connect(config).await?;
         Ok(Self {
             enabled: Some(EnabledOidcService {
-                provider_name: config.provider_name,
-                issuer,
-                keys,
-                http_client,
+                provider_name,
+                client,
                 flows: OidcFlowStores::default(),
             }),
         })
@@ -101,7 +79,7 @@ impl OidcService {
     }
 
     pub(crate) fn issuer(&self) -> Option<&str> {
-        self.enabled.as_ref().map(|enabled| enabled.issuer.as_ref())
+        self.enabled.as_ref().map(|enabled| enabled.client.issuer())
     }
 
     /// Starts a flow bound to the browser that will present the returned binding cookie.
@@ -113,8 +91,7 @@ impl OidcService {
         let pkce_secret = random_secret()?;
         let nonce = random_secret()?;
         let browser_binding = random_token().map_err(AccountError::OidcFlowEntropy)?;
-        let verifier = PkceCodeVerifier::new(pkce_secret.as_str().to_owned());
-        let challenge = PkceCodeChallenge::from_code_verifier_sha256(&verifier);
+        let code_challenge = pkce_challenge(&pkce_secret);
         let state = enabled
             .flows
             .insert_pending(PendingAuthorization {
@@ -124,18 +101,12 @@ impl OidcService {
                 browser_binding: BrowserBinding::of_cookie(browser_binding.expose()),
             })
             .await?;
-        let client = enabled.keys.client().await;
-        let (authorization_url, _, _) = client
-            .authorize_url(
-                CoreAuthenticationFlow::AuthorizationCode,
-                move || CsrfToken::new(state.expose().to_owned()),
-                move || Nonce::new(nonce.as_str().to_owned()),
-            )
-            .add_scope(Scope::new("email".to_owned()))
-            .set_pkce_challenge(challenge)
-            .url();
+        let authorization_url =
+            enabled
+                .client
+                .authorization_url(state.expose(), &nonce, &code_challenge);
         Ok(OidcAuthorizationStart {
-            authorization_url: authorization_url.to_string(),
+            authorization_url: authorization_url.into(),
             browser_binding,
         })
     }
@@ -171,25 +142,14 @@ impl OidcService {
         if !binding_matches(&pending, browser_binding) {
             return Err(AccountError::OidcFlowRejected);
         }
-        let client = enabled.keys.client().await;
-        let token_response = client
-            .exchange_code(AuthorizationCode::new(code.to_owned()))
-            .map_err(|error| AccountError::OidcTokenExchange(anyhow::Error::new(error)))?
-            .set_pkce_verifier(PkceCodeVerifier::new(
-                pending.pkce_verifier.as_str().to_owned(),
-            ))
-            .request_async(&enabled.http_client)
-            .await
-            .map_err(|error| AccountError::OidcTokenExchange(anyhow::Error::new(error)))?;
-        let identity =
-            match validated_identity(&client, &token_response, &pending.nonce, &enabled.issuer) {
-                Ok(identity) => identity,
-                Err(IdentityRejection::Invalid(error)) => return Err(error),
-                Err(IdentityRejection::UnknownSigningKey) => {
-                    self.identity_after_key_refresh(enabled, &token_response, &pending.nonce)
-                        .await?
-                }
-            };
+        let token_response = enabled
+            .client
+            .exchange(code, &pending.pkce_verifier)
+            .await?;
+        let identity = enabled
+            .client
+            .identity(&token_response, &pending.nonce)
+            .await?;
 
         match pending.mode {
             OidcFlowMode::Login => Ok(OidcCallbackOutcome::Login(identity)),
@@ -224,7 +184,7 @@ impl OidcService {
         let Some(enabled) = self.enabled.as_ref() else {
             return;
         };
-        if let Err(error) = enabled.keys.refresh(&enabled.http_client).await {
+        if let Err(error) = enabled.client.refresh_signing_keys().await {
             tracing::warn!(
                 event = "oidc_signing_key_refresh_failed",
                 error = %error,
@@ -233,26 +193,10 @@ impl OidcService {
         }
     }
 
-    async fn identity_after_key_refresh(
-        &self,
-        enabled: &EnabledOidcService,
-        token_response: &openidconnect::core::CoreTokenResponse,
-        nonce: &str,
-    ) -> Result<OidcIdentityClaims, AccountError> {
-        let unknown_key = || {
-            AccountError::OidcTokenValidation(anyhow::anyhow!(
-                "ID token signing key is not in the provider key set"
-            ))
-        };
-        match enabled.keys.refresh(&enabled.http_client).await? {
-            KeyRefresh::Installed { .. } => {}
-            KeyRefresh::RateLimited => return Err(unknown_key()),
-        }
-        let client = enabled.keys.client().await;
-        match validated_identity(&client, token_response, nonce, &enabled.issuer) {
-            Ok(identity) => Ok(identity),
-            Err(IdentityRejection::Invalid(error)) => Err(error),
-            Err(IdentityRejection::UnknownSigningKey) => Err(unknown_key()),
+    #[cfg(test)]
+    pub(super) async fn allow_immediate_key_refresh(&self) {
+        if let Some(enabled) = self.enabled.as_ref() {
+            enabled.client.allow_immediate_key_refresh().await;
         }
     }
 }
