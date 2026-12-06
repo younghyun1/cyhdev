@@ -63,7 +63,6 @@ export default function PostsList() {
   // Only the text being typed is local; it reaches the URL after a pause.
   const [searchQuery, setSearchQuery] = createSignal(untrack(activeQuery));
   const [tagInput, setTagInput] = createSignal("");
-  const [availablePages, setAvailablePages] = createSignal(1);
 
   // The type is in the URL with a search, and alone only when it is not the
   // default, so a plain list keeps a plain address.
@@ -179,33 +178,42 @@ export default function PostsList() {
   const postsPending = () => isPending(() => posts());
 
   const navigate = useNavigate();
-  const [displayPosts, setDisplayPosts] = createSignal<
-    ReadonlyArray<PostInfoWithVote>
-  >([]);
-  const [loadError, setLoadError] = createSignal<string | null>(null);
+  // Derived in the same flush as the answer they come from. A failed request
+  // keeps the previous posts and page count on screen beside its error, so
+  // each memo carries its last good value forward.
+  const postItems = createMemo<ReadonlyArray<PostInfoWithVote>>(
+    (previous = []) => {
+      const result = posts();
+      if (!result.ok) return previous;
+      return result.res.data?.posts ?? previous;
+    },
+  );
+  const loadError = createMemo(() => {
+    const result = posts();
+    return result.ok ? null : result.error;
+  });
+  const totalPagesOf = (result: ReturnType<typeof posts>): number | null => {
+    if (!result.ok) return null;
+    const data = result.res.data;
+    return data && "available_pages" in data
+      ? Math.max(1, data.available_pages ?? 1)
+      : null;
+  };
+  const availablePages = createMemo<number>(
+    (previous = 1) => totalPagesOf(posts()) ?? previous,
+  );
+  // Clamp only against the total returned for this request; the initial
+  // placeholder must not overwrite a page restored from the URL. The
+  // out-of-range address is replaced, not kept as a step to go back to.
   createEffect(
     () => posts(),
     (result) => {
-      if (!result.ok) {
-        setLoadError(result.error);
-        return;
-      }
-      setLoadError(null);
-      const data = result.res.data;
-      if (data?.posts !== undefined) {
-        setDisplayPosts(data.posts);
-      }
-      if (data && "available_pages" in data) {
-        const totalPages = Math.max(1, data.available_pages ?? 1);
-        setAvailablePages(totalPages);
-        // Clamp only against the total returned for this request; the initial
-        // placeholder must not overwrite a page restored from the URL. The
-        // out-of-range address is replaced, not kept as a step to go back to.
-        if (result.currentPage > totalPages) goToPage(totalPages, true);
+      const totalPages = totalPagesOf(result);
+      if (result.ok && totalPages !== null && result.currentPage > totalPages) {
+        goToPage(totalPages, true);
       }
     },
   );
-  const postItems = () => displayPosts();
 
   // Search by tag when clicking a tag badge
   const searchByTag = (tag: string) => {
