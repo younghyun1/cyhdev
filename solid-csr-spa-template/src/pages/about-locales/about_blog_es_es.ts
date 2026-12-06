@@ -430,13 +430,13 @@ const content: AboutBlogContent = {
               columns: ["Conjunto de datos", "CSV", "Bundle"],
               numericColumns: [1, 2],
               rows: [
-                ["IPv4", "312,5 MB", "24,9 MB"],
-                ["IPv6", "794,2 MB", "42,4 MB"],
+                ["IPv4", "312,5 MB", "5,2 MB"],
+                ["IPv6", "794,2 MB", "3,9 MB"],
               ],
             },
             {
               kind: "paragraph",
-              text: "Al arrancar, el servidor decodifica un bundle cada vez para limitar el pico de memoria y aplica interning a los nombres de lugar repetidos. Una búsqueda encuentra el último rango que empieza en la dirección o antes y comprueba su límite final.",
+              text: "Al arrancar, el servidor decodifica los dos bundles en paralelo y cada nombre de lugar se guarda una sola vez. Una consulta halla su rango por búsqueda binaria en los inicios de rango, y las direcciones IPv4 en forma IPv6 se responden desde la tabla IPv4.",
             },
           ],
         },

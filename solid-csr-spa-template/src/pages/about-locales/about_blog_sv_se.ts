@@ -509,18 +509,18 @@ const content: AboutBlogContent = {
                 [
                   "IPv4",
                   "312,5 MB",
-                  "24,9 MB",
+                  "5,2 MB",
                 ],
                 [
                   "IPv6",
                   "794,2 MB",
-                  "42,4 MB",
+                  "3,9 MB",
                 ],
               ],
             },
             {
               kind: "paragraph",
-              text: "Vid start avkodar servern ett paket i taget för att begränsa toppminnet och internerar de upprepade ortnamnen. Ett uppslag hittar det sista intervallet som börjar vid eller under adressen och kontrollerar dess övre gräns.",
+              text: "Vid start avkodar servern båda paketen parallellt, och varje ortnamn lagras bara en gång. Ett uppslag hittar intervallet med binärsökning bland intervallstarterna, och IPv4-adresser skrivna i IPv6-form besvaras från IPv4-tabellen.",
             },
           ],
         },

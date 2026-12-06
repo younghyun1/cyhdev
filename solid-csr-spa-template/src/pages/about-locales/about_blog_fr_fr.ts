@@ -430,13 +430,13 @@ const content: AboutBlogContent = {
               columns: ["Jeu de données", "CSV", "Bundle"],
               numericColumns: [1, 2],
               rows: [
-                ["IPv4", "312,5 Mo", "24,9 Mo"],
-                ["IPv6", "794,2 Mo", "42,4 Mo"],
+                ["IPv4", "312,5 Mo", "5,2 Mo"],
+                ["IPv6", "794,2 Mo", "3,9 Mo"],
               ],
             },
             {
               kind: "paragraph",
-              text: "Au démarrage, le serveur décode un bundle à la fois pour limiter le pic de mémoire et applique l’interning aux noms de lieux répétés. Une recherche trouve la dernière plage qui commence à l’adresse ou avant, puis vérifie sa borne de fin.",
+              text: "Au démarrage, le serveur décode les deux bundles en parallèle, et chaque nom de lieu n’y est stocké qu’une fois. Une requête trouve sa plage par recherche dichotomique sur les débuts de plage, et la table IPv4 répond aux adresses IPv4 écrites sous forme IPv6.",
             },
           ],
         },

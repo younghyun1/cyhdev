@@ -509,18 +509,18 @@ const content: AboutBlogContent = {
                 [
                   "IPv4",
                   "312.5 MB",
-                  "24.9 MB",
+                  "5.2 MB",
                 ],
                 [
                   "IPv6",
                   "794.2 MB",
-                  "42.4 MB",
+                  "3.9 MB",
                 ],
               ],
             },
             {
               kind: "paragraph",
-              text: "Sa startup, isa-isang dine-decode ng server ang mga bundle upang limitahan ang peak na memory, at ini-intern ang mga paulit-ulit na pangalan ng lugar. Hinahanap ng lookup ang huling range na nagsisimula sa o mas mababa sa address at sinusuri ang end bound nito.",
+              text: "Sa startup, sabay na dine-decode ng server ang dalawang bundle, at isang beses lang iniimbak ang bawat pangalan ng lugar. Hinahanap ng lookup ang range gamit ang binary search sa mga simula, at sinasagot ng IPv4 table ang mga IPv4 address na nakasulat sa anyong IPv6.",
             },
           ],
         },

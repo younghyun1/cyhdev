@@ -509,18 +509,18 @@ const content: AboutBlogContent = {
                 [
                   "IPv4",
                   "312,5 MB",
-                  "24,9 MB",
+                  "5,2 MB",
                 ],
                 [
                   "IPv6",
                   "794,2 MB",
-                  "42,4 MB",
+                  "3,9 MB",
                 ],
               ],
             },
             {
               kind: "paragraph",
-              text: "Saat startup, server mendekode satu bundel pada satu waktu untuk membatasi puncak memori dan meng-intern nama tempat yang berulang. Pencarian menemukan rentang terakhir yang dimulai pada atau di bawah alamat tersebut, lalu memeriksa batas akhirnya.",
+              text: "Saat startup, server mendekode kedua bundel secara paralel, dan setiap nama tempat hanya disimpan sekali. Setiap kueri menemukan rentangnya dengan pencarian biner atas awal rentang, sedangkan alamat IPv4 yang ditulis dalam bentuk IPv6 dijawab dari tabel IPv4.",
             },
           ],
         },

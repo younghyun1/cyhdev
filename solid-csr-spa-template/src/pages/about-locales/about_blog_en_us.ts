@@ -430,13 +430,13 @@ const content: AboutBlogContent = {
               columns: ["Dataset", "CSV", "Bundle"],
               numericColumns: [1, 2],
               rows: [
-                ["IPv4", "312.5 MB", "24.9 MB"],
-                ["IPv6", "794.2 MB", "42.4 MB"],
+                ["IPv4", "312.5 MB", "5.2 MB"],
+                ["IPv6", "794.2 MB", "3.9 MB"],
               ],
             },
             {
               kind: "paragraph",
-              text: "At startup the server decodes one bundle at a time to limit peak memory and interns the repeated place names. A lookup finds the last range starting at or below the address and checks its end bound.",
+              text: "At startup the server decodes both bundles in parallel; each place name is stored once. A lookup binary-searches the range starts, and IPv4 addresses written in IPv6 form are answered from the IPv4 table.",
             },
           ],
         },

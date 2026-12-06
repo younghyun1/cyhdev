@@ -430,13 +430,13 @@ const content: AboutBlogContent = {
               columns: ["Dataset", "CSV", "Bundel"],
               numericColumns: [1, 2],
               rows: [
-                ["IPv4", "312,5 MB", "24,9 MB"],
-                ["IPv6", "794,2 MB", "42,4 MB"],
+                ["IPv4", "312,5 MB", "5,2 MB"],
+                ["IPv6", "794,2 MB", "3,9 MB"],
               ],
             },
             {
               kind: "paragraph",
-              text: "Bij het opstarten decodeert de server telkens één bundel om het piekgeheugen te beperken en dedupliceert hij de herhaalde plaatsnamen. Een opzoeking vindt het laatste bereik dat op of onder het adres begint en controleert de bovengrens ervan.",
+              text: "Bij het opstarten decodeert de server beide bundels parallel, en elke plaatsnaam wordt maar één keer opgeslagen. Een opzoeking vindt het bereik met binair zoeken in de beginadressen, en IPv4-adressen in IPv6-notatie worden beantwoord uit de IPv4-tabel.",
             },
           ],
         },

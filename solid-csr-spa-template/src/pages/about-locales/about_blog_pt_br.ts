@@ -509,18 +509,18 @@ const content: AboutBlogContent = {
                 [
                   "IPv4",
                   "312,5 MB",
-                  "24,9 MB",
+                  "5,2 MB",
                 ],
                 [
                   "IPv6",
                   "794,2 MB",
-                  "42,4 MB",
+                  "3,9 MB",
                 ],
               ],
             },
             {
               kind: "paragraph",
-              text: "Na inicialização, o servidor decodifica um pacote por vez para limitar o pico de memória e internaliza os nomes de lugares repetidos. Uma consulta encontra a última faixa que começa no endereço ou abaixo dele e verifica o limite final dela.",
+              text: "Na inicialização, o servidor decodifica os dois pacotes em paralelo, e cada nome de lugar é armazenado uma única vez. Uma consulta encontra a faixa por busca binária nos inícios de faixa, e endereços IPv4 escritos na forma IPv6 são respondidos pela tabela IPv4.",
             },
           ],
         },

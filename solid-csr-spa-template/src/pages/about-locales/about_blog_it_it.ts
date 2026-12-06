@@ -509,18 +509,18 @@ const content: AboutBlogContent = {
                 [
                   "IPv4",
                   "312,5 MB",
-                  "24,9 MB",
+                  "5,2 MB",
                 ],
                 [
                   "IPv6",
                   "794,2 MB",
-                  "42,4 MB",
+                  "3,9 MB",
                 ],
               ],
             },
             {
               kind: "paragraph",
-              text: "All'avvio il server decodifica un bundle alla volta per limitare il picco di memoria e internalizza i nomi di luogo ripetuti. Una ricerca trova l'ultimo intervallo che inizia all'indirizzo o prima e ne controlla il limite finale.",
+              text: "All'avvio il server decodifica i due bundle in parallelo e ogni nome di luogo è memorizzato una sola volta. Una richiesta trova l'intervallo con una ricerca binaria sugli inizi, e agli indirizzi IPv4 in forma IPv6 risponde la tabella IPv4.",
             },
           ],
         },

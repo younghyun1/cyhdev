@@ -509,18 +509,18 @@ const content: AboutBlogContent = {
                 [
                   "IPv4",
                   "312,5 MB",
-                  "24,9 MB",
+                  "5,2 MB",
                 ],
                 [
                   "IPv6",
                   "794,2 MB",
-                  "42,4 MB",
+                  "3,9 MB",
                 ],
               ],
             },
             {
               kind: "paragraph",
-              text: "Khi khởi động, máy chủ giải mã từng gói một để hạn chế mức bộ nhớ đỉnh và dùng chung các tên địa danh lặp lại. Một lần tra cứu tìm dải cuối cùng bắt đầu tại hoặc dưới địa chỉ đó rồi kiểm tra cận cuối của dải.",
+              text: "Khi khởi động, máy chủ giải mã song song cả hai gói, và mỗi tên địa danh chỉ được lưu một lần. Một lần tra cứu tìm dải bằng tìm kiếm nhị phân trên các điểm bắt đầu, còn địa chỉ IPv4 viết dưới dạng IPv6 được trả lời từ bảng IPv4.",
             },
           ],
         },

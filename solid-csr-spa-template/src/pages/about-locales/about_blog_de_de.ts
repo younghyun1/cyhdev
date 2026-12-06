@@ -430,13 +430,13 @@ const content: AboutBlogContent = {
               columns: ["Datensatz", "CSV", "Bundle"],
               numericColumns: [1, 2],
               rows: [
-                ["IPv4", "312,5 MB", "24,9 MB"],
-                ["IPv6", "794,2 MB", "42,4 MB"],
+                ["IPv4", "312,5 MB", "5,2 MB"],
+                ["IPv6", "794,2 MB", "3,9 MB"],
               ],
             },
             {
               kind: "paragraph",
-              text: "Beim Start dekodiert der Server jeweils ein Bundle, um den Spitzenspeicher zu begrenzen, und interniert die wiederholten Ortsnamen. Eine Abfrage findet den letzten Bereich, der bei oder unterhalb der Adresse beginnt, und prüft dessen Endgrenze.",
+              text: "Beim Start dekodiert der Server beide Bundles parallel; jeder Ortsname wird nur einmal gespeichert. Eine Abfrage findet ihren Bereich per binärer Suche über die Bereichsanfänge, und IPv4-Adressen in IPv6-Schreibweise beantwortet die IPv4-Tabelle.",
             },
           ],
         },
