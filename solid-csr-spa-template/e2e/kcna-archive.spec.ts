@@ -362,6 +362,46 @@ test.describe("search", () => {
     expect(offsets).toEqual([0, 50]);
   });
 
+  test("a later page answered after the reader left the query and came back does not leave the list loading", async ({ page }) => {
+    const requests: string[] = [];
+    let release: () => void = () => {};
+    const late = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await installApiMocks(page, "superuser");
+    await page.route("**/api/kcna-archive/search**", async (route) => {
+      const url = new URL(route.request().url());
+      const request = `${url.searchParams.get("lang") ?? "all"}:${url.searchParams.get("offset") ?? "0"}`;
+      requests.push(request);
+      // The Korean results fit on one page, so that query never pages.
+      if (request.startsWith("kor:")) return route.fulfill({ json: archiveSearchPageBody(9, 9) });
+      // The first request for the second unfiltered page is answered late.
+      if (request === "all:50" && requests.filter((entry) => entry === request).length === 1) await late;
+      return route.fulfill({ json: archiveSearchPageBody(50) });
+    });
+    await setUiPreferences(page, "en-US", "light");
+    await page.goto(`${ROOT}?q=bridge`);
+    await expect(page.locator(".kcna-row")).toHaveCount(50);
+    await page.locator(".kcna-sentinel").scrollIntoViewIfNeeded();
+    await expect.poll(() => requests).toContain("all:50");
+    await expect(page.locator(".kcna-spinner")).toHaveCount(1);
+
+    // To the Korean results and back to the same query while that page is out.
+    await page.getByRole("button", { name: /^Korean/ }).click();
+    await expect(page).toHaveURL(/lang=kor/);
+    await expect(page.locator(".kcna-row")).toHaveCount(9);
+    await page.getByRole("button", { name: /^Korean/ }).click();
+    await expect(page).not.toHaveURL(/lang=/);
+    await expect(page.locator(".kcna-row")).toHaveCount(50);
+
+    // The late answer is dropped, and the load it started ends with it.
+    release();
+    await expect(page.locator(".kcna-spinner")).toHaveCount(0);
+    await page.locator(".kcna-sentinel").scrollIntoViewIfNeeded();
+    await expect.poll(() => requests.filter((entry) => entry === "all:50")).toHaveLength(2);
+  });
+
   test("opening a result beside the list keeps the page where it was", async ({ page }) => {
     // A short window, so the list is taller than the page and the page scrolls.
     await page.setViewportSize({ width: 1440, height: 420 });

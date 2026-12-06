@@ -7,6 +7,7 @@ import { t, tx } from "../state/i18n";
 import { motionEnabled, toggleMotion } from "../state/motion";
 import { theme, toggleThemeFrom } from "../state/theme";
 import { isolateAuto } from "../utils/bidi";
+import { isCompositionKey } from "../utils/composition";
 import { rankByQuery } from "../utils/fuzzyMatch";
 import { MobileDialog } from "./MobileDialog";
 import { ARCHIVE_NAV_LINK, NAV_LINKS } from "./PublicNavigation";
@@ -160,11 +161,9 @@ export default function CommandPalette(props: { onClose: () => void }): JSX.Elem
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
-    // While an input method is composing, Enter confirms a candidate and the
-    // arrows move among candidates; none of them is a command for the list.
-    // Safari clears isComposing on the keydown that commits, and reports key
-    // code 229 for it instead.
-    if (event.isComposing || event.keyCode === 229) return;
+    // Enter and the arrows belong to an input method while it is composing;
+    // none of them is a command for the list.
+    if (isCompositionKey(event)) return;
     switch (event.key) {
       case "ArrowDown":
         event.preventDefault();

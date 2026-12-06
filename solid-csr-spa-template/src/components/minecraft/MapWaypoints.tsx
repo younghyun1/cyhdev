@@ -3,8 +3,16 @@ import type { MinecraftWaypoint, MinecraftWaypointInput } from "../../generated"
 import { contractApi } from "../../services/account_api";
 import { isSuperuser } from "../../state/auth";
 import { isolateAuto } from "../../utils/bidi";
-import { mapFailure } from "./createMapExplorer";
+import { AUTOMATIC_RETRIES, automaticRetryDelay, mapFailure, transientMapFailure } from "./createMapExplorer";
 import { coordinate, WORLD_LIMIT, type MapPoint } from "./mapMath";
+
+/** A waypoint list that could not be read, for a notice on the map itself. */
+export type WaypointFailure = {
+  readonly world: string;
+  readonly message: string;
+  /** Asks again at once, with a fresh budget of automatic retries. */
+  readonly retry: () => void;
+};
 
 type Props = {
   readonly world: string;
@@ -13,6 +21,11 @@ type Props = {
   readonly maxY: number;
   readonly onChange: (waypoints: readonly MinecraftWaypoint[]) => void;
   readonly onNavigate: (point: MapPoint) => void;
+  /**
+   * The list failed to load, or loaded again (null). Waypoints draw on the map
+   * while this panel is closed, so their failure has to be shown there too.
+   */
+  readonly onFailure: (world: string, failure: WaypointFailure | null) => void;
 };
 
 export default function MapWaypoints(props: Props) {
@@ -26,17 +39,26 @@ export default function MapWaypoints(props: Props) {
   const [name, setName] = createSignal("");
   const [description, setDescription] = createSignal("");
   const [x, setX] = createSignal("0"), [y, setY] = createSignal("64"), [z, setZ] = createSignal("0");
-  let active = true, pending = false;
+  let active = true, pending = false, attempts = 0, retryTimer: number | undefined;
   const controller = new AbortController();
   const publish = (next: readonly MinecraftWaypoint[]) => { setItems(next); props.onChange(next); };
-  const load = async () => {
+  // The server bounds how many read the list at once and answers 429 beyond that; a busy or
+  // unavailable list, or a lost connection, is retried on the catalog's schedule.
+  const load = async (automatic = false) => {
     if (pending) return;
+    if (!automatic) { window.clearTimeout(retryTimer); attempts = 0; }
     pending = true; setLoading(true); setError("");
     try {
       const response = await contractApi.minecraftMapWaypoints({ query: { world } }, { signal: controller.signal });
-      if (active) publish(response.data);
-    } catch (cause: unknown) { if (active) setError(mapFailure(cause)); }
-    finally { pending = false; if (active) setLoading(false); }
+      if (!active) return;
+      attempts = 0; publish(response.data); props.onFailure(world, null);
+    } catch (cause: unknown) {
+      if (!active) return;
+      setError(mapFailure(cause));
+      const retrying = transientMapFailure(cause) && attempts < AUTOMATIC_RETRIES;
+      if (retrying) { attempts += 1; retryTimer = window.setTimeout(() => { void load(true); }, automaticRetryDelay(attempts)); }
+      props.onFailure(world, { world, message: retrying ? "Waypoints are busy; retrying shortly." : "Waypoints are unavailable.", retry: () => { void load(); } });
+    } finally { pending = false; if (active) setLoading(false); }
   };
   const edit = (waypoint?: MinecraftWaypoint) => {
     setEditing(waypoint?.id ?? null); setName(waypoint?.name ?? ""); setDescription(waypoint?.description ?? "");
@@ -66,7 +88,7 @@ export default function MapWaypoints(props: Props) {
     finally { pending = false; if (active) setBusy(false); }
   };
   onSettled(() => { void load(); });
-  onCleanup(() => { active = false; controller.abort(); });
+  onCleanup(() => { active = false; window.clearTimeout(retryTimer); controller.abort(); });
   return <section class="minecraft-tool-panel" aria-labelledby="minecraft-waypoint-title" aria-busy={busy() || loading() ? "true" : "false"}>
     <h2 id="minecraft-waypoint-title">Named waypoints</h2>
     <Show when={error()}><p role="alert">{error()}</p></Show>

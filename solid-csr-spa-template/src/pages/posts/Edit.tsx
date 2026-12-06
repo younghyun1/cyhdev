@@ -66,9 +66,11 @@ export default function EditPostPage() {
     const current = load();
     return current.kind === "ready" ? current : null;
   };
+  // The failed state itself, not its message, decides what is shown: an empty
+  // message must not hide the error and the retry along with the form.
   const failure = () => {
     const current = load();
-    return current.kind === "failed" ? current.message : null;
+    return current.kind === "failed" ? current : null;
   };
 
   const loadPost = async (): Promise<void> => {
@@ -105,7 +107,10 @@ export default function EditPostPage() {
     } catch (e: unknown) {
       setLoad({
         kind: "failed",
-        message: e instanceof Error ? e.message : t("blog.post.failed_load"),
+        message:
+          e instanceof Error && e.message !== ""
+            ? e.message
+            : t("blog.post.failed_load"),
       });
     }
   };
@@ -167,26 +172,28 @@ export default function EditPostPage() {
           </Show>
 
           <Show when={failure()}>
-            <div class="flex flex-col gap-4">
-              <div class={pageStyles.alertError} role="alert" dir="auto">
-                {failure()}
+            {(failed) => (
+              <div class="flex flex-col gap-4">
+                <div class={pageStyles.alertError} role="alert" dir="auto">
+                  {failed().message}
+                </div>
+                <div class="blog-form-actions flex gap-4">
+                  <button
+                    type="button"
+                    class={pageStyles.buttonPrimary}
+                    onClick={() => void loadPost()}
+                  >
+                    {t("app.error.try_again")}
+                  </button>
+                  <a
+                    class={pageStyles.buttonSecondary}
+                    href={`/blog/${encodeURIComponent(params.post_id ?? "")}`}
+                  >
+                    {t("common.go_back")}
+                  </a>
+                </div>
               </div>
-              <div class="blog-form-actions flex gap-4">
-                <button
-                  type="button"
-                  class={pageStyles.buttonPrimary}
-                  onClick={() => void loadPost()}
-                >
-                  {t("app.error.try_again")}
-                </button>
-                <a
-                  class={pageStyles.buttonSecondary}
-                  href={`/blog/${encodeURIComponent(params.post_id ?? "")}`}
-                >
-                  {t("common.go_back")}
-                </a>
-              </div>
-            </div>
+            )}
           </Show>
 
           <Show when={ready()}>

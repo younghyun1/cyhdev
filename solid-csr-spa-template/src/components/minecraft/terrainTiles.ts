@@ -26,6 +26,28 @@ type PassOptions = {
   readonly done: (failed: boolean) => void;
 };
 
+/**
+ * A bound on requests in flight, shared by every caller of `run`. A task that finds the bound
+ * reached waits in line and starts when an earlier one ends; the line is as long as the callers'
+ * own outstanding work, which each of them bounds.
+ */
+export function createRequestLimit(limit: number) {
+  let active = 0;
+  const waiting: Array<() => void> = [];
+  const release = () => {
+    const next = waiting.shift();
+    if (next === undefined) --active; else next();
+  };
+  return {
+    run<T>(task: () => Promise<T>): Promise<T> {
+      return new Promise<T>((resolve, reject) => {
+        const start = () => { void task().then(resolve, reject).finally(release); };
+        if (active < limit) { ++active; start(); } else waiting.push(start);
+      });
+    },
+  };
+}
+
 /** One refresh pass: check every live tile with bounded concurrency, then wait for the reloads it started. */
 export function createTerrainPass(options: PassOptions) {
   const controller = new AbortController(), reloading = new Set<string>();
@@ -67,15 +89,20 @@ export function createTerrainTiles(template: string, options: L.TileLayerOptions
   const validators = new Map<string, string>(), live = new Map<string, HTMLImageElement>(), urls = new WeakMap<HTMLElement, string>();
   const usable = new WeakSet<HTMLElement>(), learning = new Set<string>(), lifetime = new AbortController();
   let pass: ReturnType<typeof createTerrainPass> | undefined, learners = 0;
+  // Learning and refresh passes each keep at most four checks outstanding, and they share these
+  // four slots, so the tile server never sees more than four HEAD requests from one page.
+  const requests = createRequestLimit(CHECKS);
   const remember = (url: string, validator: string) => {
     validators.delete(url);
     if (validators.size >= VALIDATORS) { const oldest = validators.keys().next(); if (!oldest.done) validators.delete(oldest.value); }
     validators.set(url, validator);
   };
-  const check = async (url: string, signal: AbortSignal) => {
+  const check = (url: string, signal: AbortSignal) => requests.run(async () => {
+    // A check that waited for a slot may belong to a pass or a layer that has ended since.
+    if (signal.aborted) return null;
     const response = await fetch(url, { method: "HEAD", cache: "no-store", credentials: "omit", signal });
     return response.ok ? terrainValidator(response.headers) : null;
-  };
+  });
   class TerrainLayer extends L.TileLayer {
     override getTileUrl(coords: L.Coords): string {
       const url = super.getTileUrl(coords), validator = validators.get(url);
@@ -121,7 +148,10 @@ export function createTerrainTiles(template: string, options: L.TileLayerOptions
     if (url === undefined || live.get(url) !== event.tile) return;
     live.delete(url); learning.delete(url); pass?.settled(url, false);
   };
-  layer.on("tileload", onLoad).on("tileerror", onError).on("tileunload", onUnload);
+  // Leaflet abandons tiles still loading at the old zoom when the zoom changes: it detaches them and
+  // fires tileabort, not tileunload. Such a tile is gone just the same, and an abandoned image fires
+  // no tileload when reloaded, so a pass waiting for it would never end.
+  layer.on("tileload", onLoad).on("tileerror", onError).on("tileunload", onUnload).on("tileabort", onUnload);
   return {
     layer,
     /** Revalidate every live tile; `token` versions tiles whose server sends no validator. */
@@ -131,7 +161,8 @@ export function createTerrainTiles(template: string, options: L.TileLayerOptions
         tiles: [...live.keys()], concurrency: CHECKS, check,
         apply: (url, validator) => {
           const tile = live.get(url);
-          if (!tile) return false;
+          // Only a tile on the map can report its reload; anything else is not worth fetching.
+          if (!tile?.isConnected) return false;
           const shown = validators.get(url) ?? (usable.has(tile) ? null : undefined);
           if (validator !== null) remember(url, validator); else validators.delete(url);
           if (!terrainTileStale(shown, validator)) return false;
@@ -142,6 +173,6 @@ export function createTerrainTiles(template: string, options: L.TileLayerOptions
       });
       pass = current;
     },
-    dispose() { pass?.cancel(); pass = undefined; lifetime.abort(); layer.off("tileload", onLoad).off("tileerror", onError).off("tileunload", onUnload); live.clear(); learning.clear(); },
+    dispose() { pass?.cancel(); pass = undefined; lifetime.abort(); layer.off("tileload", onLoad).off("tileerror", onError).off("tileunload", onUnload).off("tileabort", onUnload); live.clear(); learning.clear(); },
   };
 }

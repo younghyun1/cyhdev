@@ -1,6 +1,7 @@
+import type L from "leaflet";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTerrainRefresh } from "../components/minecraft/terrainRefresh";
-import { createTerrainPass, terrainTileStale, terrainValidator, versionedTerrainUrl } from "../components/minecraft/terrainTiles";
+import { createRequestLimit, createTerrainPass, createTerrainTiles, terrainTileStale, terrainValidator, versionedTerrainUrl } from "../components/minecraft/terrainTiles";
 
 type Done = (failed: boolean) => void;
 /** The completion callback handed to the n-th pass. */
@@ -174,5 +175,86 @@ describe("Minecraft terrain refresh pass", () => {
     answer("a"); await flush();
     expect(check).toHaveBeenCalledTimes(1);
     expect(finished).not.toHaveBeenCalled();
+  });
+});
+
+describe("Minecraft terrain tiles", () => {
+  const flush = async () => { for (let i = 0; i < 16; ++i) await Promise.resolve(); };
+  /** A layer whose HEAD requests wait until `answer` is called; every tile reports validator "1". */
+  function setup() {
+    const pending: Array<() => void> = [], urls: string[] = [];
+    let active = 0, peak = 0;
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      urls.push(url); peak = Math.max(peak, ++active);
+      return new Promise(resolve => { pending.push(() => { --active; resolve({ ok: true, headers: new Headers({ etag: '"1"' }) }); }); });
+    }));
+    const terrain = createTerrainTiles("/tiles/{x}_{y}.png", { errorTileUrl: "/error.png" });
+    const map = document.createElement("div");
+    document.body.append(map);
+    /** A tile as Leaflet adds it: created, then attached to the map. */
+    const tile = (x: number) => {
+      const coords = { x, y: 0, z: 3 } as L.Coords;
+      const element = terrain.layer.createTile(coords, () => {});
+      map.append(element);
+      return { element, coords };
+    };
+    const answer = async () => { while (pending.length > 0) { pending.splice(0).forEach(done => { done(); }); await flush(); } };
+    return { terrain, map, tile, answer, urls, pending, peak: () => peak };
+  }
+  afterEach(() => { vi.unstubAllGlobals(); document.body.replaceChildren(); });
+
+  it("forgets a tile Leaflet abandoned during a zoom, so the next refresh neither fetches it nor waits for it", async () => {
+    const { terrain, tile, answer, urls } = setup();
+    const loaded = tile(0), abandoned = tile(1);
+    terrain.layer.fire("tileload", { tile: loaded.element, coords: loaded.coords });
+    await answer();
+    // What Leaflet does to a tile still loading at the old zoom.
+    abandoned.element.remove();
+    terrain.layer.fire("tileabort", { tile: abandoned.element, coords: abandoned.coords });
+    const done = vi.fn();
+    terrain.refresh("token", done);
+    await flush(); await answer();
+    expect(urls.filter(url => url.includes("1_0"))).toEqual([]);
+    expect(urls.filter(url => url.includes("0_0"))).toHaveLength(2);
+    expect(done).toHaveBeenCalledExactlyOnceWith(false);
+    terrain.dispose();
+  });
+
+  it("does not reload a tile that is no longer on the map", async () => {
+    const { terrain, tile, answer } = setup();
+    const detached = tile(0);
+    detached.element.remove();
+    const done = vi.fn();
+    terrain.refresh("token", done);
+    await flush(); await answer();
+    expect(detached.element.getAttribute("src")).toBe("/tiles/0_0.png");
+    expect(done).toHaveBeenCalledExactlyOnceWith(false);
+    terrain.dispose();
+  });
+
+  it("keeps learning and refresh checks within one shared limit of four", async () => {
+    const { terrain, tile, answer, pending, peak } = setup();
+    const tiles = Array.from({ length: 6 }, (_, x) => tile(x));
+    for (const { element, coords } of tiles) terrain.layer.fire("tileload", { tile: element, coords });
+    const done = vi.fn();
+    terrain.refresh("token", done);
+    await flush();
+    expect(pending).toHaveLength(4);
+    await answer();
+    expect(peak()).toBe(4);
+    expect(done).toHaveBeenCalledExactlyOnceWith(false);
+    terrain.dispose();
+  });
+
+  it("starts waiting work in order as slots free up", async () => {
+    const limit = createRequestLimit(1), order: string[] = [];
+    let release: () => void = () => {};
+    const first = limit.run(() => new Promise<void>(resolve => { order.push("first"); release = resolve; }));
+    const second = limit.run(async () => { order.push("second"); });
+    await flush();
+    expect(order).toEqual(["first"]);
+    release();
+    await Promise.all([first, second]);
+    expect(order).toEqual(["first", "second"]);
   });
 });

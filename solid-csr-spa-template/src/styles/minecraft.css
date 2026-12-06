@@ -120,8 +120,9 @@
 .minecraft-map-notice button { margin-inline-start: 8px; }
 .minecraft-map-warning, .minecraft-tool-panel [role="alert"] { margin-bottom: 12px; padding: 10px; border: 2px solid #9c642b; background: #f0dcb3; font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
 .minecraft-player-warning { position: absolute; bottom: 50px; inset-inline-end: 14px; z-index: 500; padding: 6px 10px; color: #f5f0df; background: #151b16e6; font-size: 10px; }
-/* World analysis failures stay visible with every menu closed; the chip sits below the refresh status. */
-.minecraft-analysis-notice { position: absolute; z-index: 500; top: 96px; inset-inline-start: 60px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; max-width: min(340px, calc(100% - 140px)); padding: 6px 8px; border: 1px solid #b8ac7955; color: #f5f0df; background: #151b16e6; font-size: 10px; line-height: 1.5; }
+/* Analysis and waypoint failures stay visible with every menu closed; their chips stack below the refresh status, and the space between them leaves map gestures alone. */
+.minecraft-map-notices { position: absolute; z-index: 500; top: 96px; inset-inline-start: 60px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; max-width: min(340px, calc(100% - 140px)); pointer-events: none; }
+.minecraft-analysis-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0; padding: 6px 8px; border: 1px solid #b8ac7955; color: #f5f0df; background: #151b16e6; font-size: 10px; line-height: 1.5; pointer-events: auto; }
 .minecraft-atlas .minecraft-analysis-notice button { min-height: 28px; padding: 3px 8px; font-size: 10px; }
 .minecraft-biome-legend { display: flex; flex-wrap: wrap; gap: 7px 12px; list-style: none; margin: 0; padding: 0; font-size: 10px; }
 .minecraft-biome-legend li { display: flex; align-items: center; gap: 5px; }
@@ -189,7 +190,8 @@
   .minecraft-inspection-id { display: none; }
   .minecraft-map-key { bottom: calc(var(--mc-readout-space) + 52px); inset-inline-end: 8px; gap: 8px; padding: 5px 7px; font-size: 8px; }
   .minecraft-player-warning { bottom: 35px; inset-inline-end: 8px; max-width: calc(100% - 16px); }
-  .minecraft-analysis-notice { top: 84px; inset-inline-start: 52px; max-width: calc(100% - 115px); font-size: 9px; }
+  .minecraft-map-notices { top: 84px; inset-inline-start: 52px; max-width: calc(100% - 115px); }
+  .minecraft-analysis-notice { font-size: 9px; }
   .minecraft-atlas .minecraft-analysis-notice button { min-height: 44px; }
 }
 

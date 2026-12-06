@@ -214,15 +214,16 @@ export const archiveReadersBody = (readers: ReadonlyArray<ArchiveReaderFixture>)
 
 /**
  * A search answer of `rows` results whose identifiers do not depend on the
- * offset, so every page of it repeats the same articles.
+ * offset, so every page of it repeats the same articles. `total` is the match
+ * count it reports, by default that of the other search answers.
  */
-export const archiveSearchPageBody = (rows: number): unknown => {
+export const archiveSearchPageBody = (rows: number, total?: number): unknown => {
   const base = searchResponse(new URL("http://fixture.invalid/api/kcna-archive/search"));
   const items = Array.from({ length: rows }, (_, index) => ({
     ...base.items[index % base.items.length],
     id: uuid(index + 1),
   }));
-  return envelope({ ...base, items });
+  return envelope({ ...base, items, total: total ?? base.total });
 };
 
 /**

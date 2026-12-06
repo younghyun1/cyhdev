@@ -30,8 +30,8 @@ async function settle(): Promise<void> {
   flush();
 }
 
-/** Fills both confirmations and submits; resolves once the receipt is shown. */
-async function deleteThroughThePanel(container: HTMLElement): Promise<void> {
+/** Fills both confirmations and submits the deletion form. */
+function submitDeletion(container: HTMLElement): void {
   const password = container.querySelector('input[type="password"]');
   if (!(password instanceof HTMLInputElement)) throw new Error("expected the password field");
   fireEvent.input(password, { target: { value: "Current-password-1" } });
@@ -42,6 +42,11 @@ async function deleteThroughThePanel(container: HTMLElement): Promise<void> {
   const form = container.querySelector("form");
   if (form === null) throw new Error("expected the deletion form");
   fireEvent.submit(form);
+}
+
+/** Submits the deletion; resolves once the receipt is shown. */
+async function deleteThroughThePanel(container: HTMLElement): Promise<void> {
+  submitDeletion(container);
   await screen.findByText(TEXT["profile.delete_account.success"]);
 }
 
@@ -109,6 +114,23 @@ describe("account deletion receipt", () => {
     flush();
     expect(isAuthenticated()).toBe(false);
     expect(navigate).toHaveBeenCalledWith("/", { replace: true });
+  });
+
+  it("ends the session without navigating when the panel is left before the deletion answers", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let answer: (value: unknown) => void = () => {};
+    deleteAccount.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    const { container, unmount } = render(() => <AccountDeletionPanel />);
+    submitDeletion(container);
+    expect(deleteAccount).toHaveBeenCalledTimes(1);
+    unmount();
+    answer(RECEIPT);
+    await settle();
+    expect(currentSession().kind).toBe("anonymous");
+    vi.advanceTimersByTime(10_000);
+    await settle();
+    expect(navigate).not.toHaveBeenCalled();
+    expect(currentSession().kind).toBe("anonymous");
   });
 
   it("leaves the session alone when the page is left without deleting", async () => {
