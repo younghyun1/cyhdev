@@ -65,15 +65,7 @@ impl State {
             &binary,
             &self.config.campaign,
         )?;
-        if stage.collects_pgo_profile()
-            && !artifacts::profiles(&self.directory, "pgo")?
-                .iter()
-                .any(|path| {
-                    path.rsplit('/')
-                        .next()
-                        .is_some_and(|name| name.starts_with("default_"))
-                })
-        {
+        if stage.collects_pgo_profile() && !artifacts::has_default_profile(&self.directory)? {
             return Err(TaskError(
                 "prediction worker did not flush its compiled-default PGO profile".into(),
             ));

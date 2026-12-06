@@ -40,6 +40,7 @@ fn environment_cleared_child_flushes_to_native_path_with_spaces()
             .args(["generate-lockfile", "--offline"])
             .current_dir(&project),
     )?;
+    let runtime = host_profiler_runtime()?;
     crate::run_command(
         Command::new("cargo")
             .args([
@@ -51,7 +52,12 @@ fn environment_cleared_child_flushes_to_native_path_with_spaces()
             ])
             .env(
                 "CARGO_ENCODED_RUSTFLAGS",
-                container::encoded_flags(&run, CompiledStage::Instrumented, "x86-64")?,
+                container::encoded_flags(
+                    &run,
+                    CompiledStage::Instrumented,
+                    "x86-64",
+                    Some(&runtime),
+                )?,
             )
             .current_dir(&project),
     )?;
@@ -65,15 +71,32 @@ fn environment_cleared_child_flushes_to_native_path_with_spaces()
     .output()?;
     assert!(output.status.success());
     assert_eq!(output.stdout, b"1\n");
-    let profiles = artifacts::profiles(&run, "pgo")?;
-    assert_eq!(profiles.len(), 1);
-    assert!(
-        profiles[0]
-            .rsplit('/')
-            .next()
-            .is_some_and(|name| name.starts_with("default_"))
-    );
+    assert_eq!(artifacts::profiles(&run, "pgo")?.len(), 1);
+    assert!(artifacts::has_default_profile(&run)?);
     Ok(())
+}
+
+/// The host toolchain's prebuilt profiler runtime, which the instrumented
+/// flags link in place of rustc's per-crate injection.
+fn host_profiler_runtime() -> Result<String, Box<dyn std::error::Error>> {
+    let sysroot = Command::new("rustc")
+        .args(["--print", "sysroot"])
+        .output()?;
+    let library = PathBuf::from(String::from_utf8(sysroot.stdout)?.trim())
+        .join("lib/rustlib")
+        .join(container::TARGET)
+        .join("lib");
+    let mut runtimes = Vec::new();
+    for entry in fs::read_dir(&library)? {
+        let name = entry?.file_name().to_string_lossy().into_owned();
+        if name.starts_with("libprofiler_builtins-") && name.ends_with(".rlib") {
+            runtimes.push(library.join(name).display().to_string());
+        }
+    }
+    match runtimes.as_slice() {
+        [runtime] => Ok(runtime.clone()),
+        _ => Err(format!("expected one profiler runtime in {}", library.display()).into()),
+    }
 }
 
 /// A unit separator would create another compiler flag rather than a path.
@@ -83,7 +106,8 @@ fn profile_path_cannot_inject_an_encoded_argument() {
         container::encoded_flags(
             std::path::Path::new("/tmp/a\u{1f}-Cpanic=abort"),
             CompiledStage::Instrumented,
-            "x86-64"
+            "x86-64",
+            Some("/sysroot/libprofiler_builtins.rlib")
         )
         .is_err()
     );

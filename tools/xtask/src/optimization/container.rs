@@ -31,6 +31,18 @@ pub(super) fn prepare(root: &Path, run: &Path, epoch: &str, name: &str) -> TaskR
     Ok(image)
 }
 
+/// Confirms that Docker still holds `image` under that exact identity.
+pub(super) fn existing(image: &str) -> TaskResult<()> {
+    let resolved = process::output(
+        Command::new("docker").args(["image", "inspect", "--format", "{{.Id}}", image]),
+    )?;
+    if resolved == image {
+        Ok(())
+    } else {
+        Err(TaskError(format!("Docker resolved {image} to {resolved}")))
+    }
+}
+
 /// Only the resolved compiler date varies; matching inputs retain Docker's cache.
 pub(super) fn builder_command(
     root: &Path,
@@ -137,7 +149,11 @@ pub(super) fn compile(
     cpu: &str,
     epoch: &str,
 ) -> TaskResult<()> {
-    let flags = encoded_flags(run, stage, cpu)?;
+    let runtime = match stage {
+        CompiledStage::Instrumented => Some(profiler_runtime(image, run)?),
+        CompiledStage::Baseline | CompiledStage::Pgo => None,
+    };
+    let flags = encoded_flags(run, stage, cpu, runtime.as_deref())?;
     let stage = stage.stage();
     // All variants share CPU, linker, standard-library, LTO and panic settings.
     run_command(base(image, run)?.args([
@@ -182,23 +198,74 @@ pub(super) fn compile(
     super::artifacts::verify_elf(image, run, stage.binary(), false)
 }
 
+/// Finds the toolchain's prebuilt profiler runtime archive inside the image.
+const PROFILER_RUNTIME: &str = r#"set -- "$(rustc --print sysroot)"/lib/rustlib/"$1"/lib/libprofiler_builtins-*.rlib
+test "$#" -eq 1
+test -f "$1"
+printf '%s\n' "$1""#;
+
+/// Path of the profiler runtime the instrumented binaries link.
+///
+/// `-Cprofile-generate` normally makes rustc inject the prebuilt
+/// `profiler_builtins` crate into every crate it compiles. That crate was
+/// built against the toolchain's own `core`, so under `-Z build-std` the copy
+/// injected while `core` itself compiles loads a second `core`, and the build
+/// stops on duplicate lang items. The instrumented build therefore turns the
+/// injection off and links the same archive into the final binaries, which
+/// need only its compiler-rt objects to write profiles.
+pub(super) fn profiler_runtime(image: &str, run: &Path) -> TaskResult<String> {
+    let path = process::output(base(image, run)?.args([
+        "sh",
+        "-eu",
+        "-c",
+        PROFILER_RUNTIME,
+        "profiler-runtime",
+        TARGET,
+    ]))?;
+    if !path.starts_with('/') || !path.ends_with(".rlib") || path.contains('\n') {
+        return Err(TaskError(format!(
+            "unexpected profiler runtime path: {path}"
+        )));
+    }
+    Ok(path)
+}
+
 /// The prediction subprocess clears its environment, so its embedded default
 /// must name the native run directory. Cargo's encoded argv preserves spaces.
-pub(super) fn encoded_flags(run: &Path, stage: CompiledStage, cpu: &str) -> TaskResult<String> {
+/// `profiler_runtime` is required by the instrumented stage and refused by
+/// the others.
+pub(super) fn encoded_flags(
+    run: &Path,
+    stage: CompiledStage,
+    cpu: &str,
+    profiler_runtime: Option<&str>,
+) -> TaskResult<String> {
     let mut flags = vec![
         format!("-Ctarget-cpu={cpu}"),
         "-Cforce-frame-pointers=yes".into(),
         "-Clink-arg=-Wl,--emit-relocs".into(),
     ];
-    match stage {
-        CompiledStage::Baseline => {}
-        CompiledStage::Instrumented => {
-            flags.push(format!("-Cprofile-generate={}/raw/pgo", run.display()));
-        }
-        CompiledStage::Pgo => flags.extend([
+    match (stage, profiler_runtime) {
+        (CompiledStage::Baseline, None) => {}
+        (CompiledStage::Instrumented, Some(runtime)) => flags.extend([
+            format!("-Cprofile-generate={}/raw/pgo", run.display()),
+            "-Zno-profiler-runtime".into(),
+            format!("-Clink-arg={runtime}"),
+        ]),
+        (CompiledStage::Pgo, None) => flags.extend([
             "-Cprofile-use=/optimize/pgo.profdata".into(),
             "-Cllvm-args=-pgo-warn-missing-function".into(),
         ]),
+        (CompiledStage::Instrumented, None) => {
+            return Err(TaskError(
+                "the instrumented build needs the toolchain's profiler runtime".into(),
+            ));
+        }
+        (CompiledStage::Baseline | CompiledStage::Pgo, Some(_)) => {
+            return Err(TaskError(
+                "only the instrumented build links the profiler runtime".into(),
+            ));
+        }
     }
     if flags.iter().any(|flag| flag.contains('\u{1f}')) {
         return Err(TaskError(

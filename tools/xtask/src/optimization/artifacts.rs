@@ -35,6 +35,17 @@ pub(super) fn verify_elf(image: &str, run: &Path, name: &str, bolt: bool) -> Tas
     )
 }
 
+/// Whether the raw PGO profiles include one written to a binary's
+/// compiled-in default path, which only the prediction worker produces: its
+/// subprocess clears the environment that names every other profile.
+pub(super) fn has_default_profile(run: &Path) -> TaskResult<bool> {
+    Ok(profiles(run, "pgo")?.iter().any(|path| {
+        path.rsplit('/')
+            .next()
+            .is_some_and(|name| name.starts_with("default_"))
+    }))
+}
+
 pub(super) fn profiles(run: &Path, kind: &str) -> TaskResult<Vec<String>> {
     let directory = run.join(format!("raw/{kind}"));
     let entries = match fs::read_dir(&directory) {

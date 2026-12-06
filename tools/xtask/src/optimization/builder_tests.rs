@@ -60,7 +60,7 @@ fn same_compiler_reuses_cache_and_new_nightly_changes_the_builder_input() -> cra
 #[test]
 fn pgo_stages_preserve_cpu_frame_pointer_and_relocation_flags() -> crate::TaskResult<()> {
     let run = Path::new("/native run");
-    let baseline = container::encoded_flags(run, CompiledStage::Baseline, "znver3")?;
+    let baseline = container::encoded_flags(run, CompiledStage::Baseline, "znver3", None)?;
     assert_eq!(
         baseline.split('\u{1f}').collect::<Vec<_>>(),
         [
@@ -69,12 +69,22 @@ fn pgo_stages_preserve_cpu_frame_pointer_and_relocation_flags() -> crate::TaskRe
             "-Clink-arg=-Wl,--emit-relocs"
         ]
     );
-    let instrumented = container::encoded_flags(run, CompiledStage::Instrumented, "znver3")?;
+    let runtime = "/sysroot/lib/libprofiler_builtins-0.rlib";
+    let instrumented =
+        container::encoded_flags(run, CompiledStage::Instrumented, "znver3", Some(runtime))?;
     assert_eq!(
         instrumented,
-        format!("{baseline}\u{1f}-Cprofile-generate=/native run/raw/pgo")
+        format!(
+            "{baseline}\u{1f}-Cprofile-generate=/native run/raw/pgo\u{1f}-Zno-profiler-runtime\u{1f}-Clink-arg={runtime}"
+        )
     );
-    let pgo = container::encoded_flags(run, CompiledStage::Pgo, "znver3")?;
+    // Only the instrumented build links the runtime, and it cannot omit it.
+    assert!(container::encoded_flags(run, CompiledStage::Instrumented, "znver3", None).is_err());
+    assert!(
+        container::encoded_flags(run, CompiledStage::Baseline, "znver3", Some(runtime)).is_err()
+    );
+    assert!(container::encoded_flags(run, CompiledStage::Pgo, "znver3", Some(runtime)).is_err());
+    let pgo = container::encoded_flags(run, CompiledStage::Pgo, "znver3", None)?;
     assert_eq!(
         pgo,
         format!(
