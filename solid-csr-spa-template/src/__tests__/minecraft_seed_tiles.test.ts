@@ -211,6 +211,23 @@ describe("continuous seed tile cache", () => {
     expect(read).toHaveBeenCalledTimes(2);
   });
 
+  it("stops asking while the deployment has no seed predictor, until the map context changes", async () => {
+    const { store, read, changed } = setup();
+    read.mockRejectedValue(Object.assign(new ApiContractError(503, "Unavailable"), { retryAfterMs: 1000, errorCode: 86 }));
+    for (let x = 0; x < 6; ++x) store.subscribe({ ...query, tile_x: x }, () => undefined, () => x);
+    // The four requests already in flight fail; nothing is sent after them, however long the map stays open.
+    await tick(); expect(read).toHaveBeenCalledTimes(4);
+    await tick(60_000); expect(read).toHaveBeenCalledTimes(4);
+    expect(changed.mock.lastCall?.[0]).toMatchObject({ loading: false, notice: "Seed map is unavailable on this server." });
+    store.refresh(); await tick(5000); expect(read).toHaveBeenCalledTimes(4);
+    // Another code on the same status is still a pause that passes.
+    read.mockRejectedValue(Object.assign(new ApiContractError(503, "Unavailable"), { retryAfterMs: 1000, errorCode: 89 }));
+    store.configure("minecraft:the_nether", 64, true);
+    store.subscribe({ ...query, world: "minecraft:the_nether" }, () => undefined, () => 0);
+    await tick(); expect(read).toHaveBeenCalledTimes(5);
+    await tick(1000); expect(read).toHaveBeenCalledTimes(6);
+  });
+
   it("bounds cache allocations across long pans", async () => {
     const { store, read } = setup();
     const palette = Array.from({ length: 256 }, (_, i) => `minecraft:${String(i).padStart(110, "a")}`);

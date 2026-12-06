@@ -1,5 +1,6 @@
 import type { MinecraftSeedTile, MinecraftSeedTileQuery } from "../../generated";
 import { ApiContractError } from "../../generated";
+import { MINECRAFT_DISABLED } from "../../services/api_error_code";
 import type { MapPoint } from "./mapMath";
 
 export const SEED_TILE_SIZE = 64, SEED_MAX_LEVEL = 12, SEED_MAX_TILES = 2048;
@@ -12,8 +13,10 @@ export type SeedTileResponse = MinecraftSeedTile & { readonly image?: ImageBitma
 export type SeedTile = Omit<SeedTileResponse, "indices"> & { readonly indices: Uint16Array; readonly cost: number };
 type Listener = { draw: (tile: SeedTile | null) => void; priority: () => number };
 type Target = { query: MinecraftSeedTileQuery; listeners: Map<symbol, Listener>; retryAt: number; attempts: number; drawn: SeedTile | null };
-/** A seed-tile transport failure; busy and unavailable replies may carry the server's retry hint. */
-export type SeedTileFailure = ApiContractError & { readonly retryAfterMs?: number };
+/** A seed-tile transport failure; busy and unavailable replies may carry the server's retry hint and error code. */
+export type SeedTileFailure = ApiContractError & { readonly retryAfterMs?: number; readonly errorCode?: number };
+/** A deployment without a seed predictor answers 503 with its own code and stays that way until it is reconfigured. */
+const predictorMissing = (cause: unknown) => cause instanceof ApiContractError && cause.status === 503 && (cause as SeedTileFailure).errorCode === MINECRAFT_DISABLED;
 const MIN_PAUSE_MS = 1000, MAX_PAUSE_MS = 5000;
 /** Bound an untrusted retry hint in milliseconds; a missing or malformed one becomes the minimum. */
 export const seedRetryHint = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? Math.min(MAX_PAUSE_MS, Math.max(MIN_PAUSE_MS, value)) : MIN_PAUSE_MS;
@@ -50,6 +53,8 @@ export function createSeedTiles(options: Options) {
   let expiryTimer: number | undefined;
   // A busy or unavailable reply describes the service, not one tile: no request is sent before this instant.
   let pausedUntil = 0, pauses = 0, pauseTimer: number | undefined;
+  // Every tile gets the same answer from a deployment without a predictor: ask again only for a new map context.
+  let unavailable = false;
   let preset: MinecraftSeedTile["preset"] | null = null;
   const report = () => options.changed({ loading: running.size > 0, notice, preset });
   const drop = (key: string) => { const old = cache.get(key); if (old) { bytes -= old.cost; old.image?.close(); cache.delete(key); } };
@@ -60,7 +65,7 @@ export function createSeedTiles(options: Options) {
   const clear = () => {
     ++generation;
     window.clearTimeout(expiryTimer); expiryTimer = undefined;
-    window.clearTimeout(pauseTimer); pauseTimer = undefined; pausedUntil = 0; pauses = 0;
+    window.clearTimeout(pauseTimer); pauseTimer = undefined; pausedUntil = 0; pauses = 0; unavailable = false;
     for (const request of running.values()) request.abort();
     // Aborted native decodes retain their slots until settlement; rapid switches cannot exceed four.
     for (const tile of cache.values()) tile.image?.close(); cache.clear(); bytes = 0; profile = ""; profileTime = 0; preset = null; notice = "";
@@ -87,6 +92,7 @@ export function createSeedTiles(options: Options) {
     for (const [key, tile] of cache) if (tile.expires_at_ms <= now) { drop(key); notify(key, null); options.updated(); }
     scheduleExpiry();
     window.clearTimeout(pauseTimer); pauseTimer = undefined;
+    if (unavailable) return;
     // One timer resumes every waiting target together at the end of the pause.
     if (now < pausedUntil) { pauseTimer = window.setTimeout(pump, pausedUntil - now); return; }
     if (running.size >= MAX_REQUESTS) return;
@@ -108,10 +114,15 @@ export function createSeedTiles(options: Options) {
           clear();
         }
         profile = tile.profile_epoch; profileTime = Math.max(profileTime, tile.sampled_at_ms); preset = tile.preset;
-        remember(key, tile); target.attempts = 0; target.retryAt = 0; notice = ""; pauses = 0;
+        remember(key, tile); target.attempts = 0; target.retryAt = 0; notice = ""; pauses = 0; unavailable = false;
         notify(key, tile); options.updated();
       }).catch((cause: unknown) => {
         if (disposed || revision !== generation || !targets.has(key)) return;
+        if (predictorMissing(cause)) {
+          // Not a pause: no retry hint applies, and the answer holds for every tile.
+          unavailable = true; notice = "Seed map is unavailable on this server."; target.retryAt = Infinity;
+          return;
+        }
         notice = "Seed map is temporarily unavailable.";
         if (cause instanceof ApiContractError && (cause.status === 429 || cause.status === 503)) {
           // Failing through the queue would spend one request per visible tile and push each into
