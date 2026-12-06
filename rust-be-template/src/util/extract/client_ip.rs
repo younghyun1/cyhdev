@@ -49,9 +49,9 @@ impl TrustedProxyConfig {
 /// `::ffff:192.0.2.1`, which dual-stack listeners and some proxies report, becomes
 /// the plain IPv4 address, so bans, rate limits, and visitor rows use one key per
 /// client.
-pub fn extract_client_ip(headers: &HeaderMap, fallback: SocketAddr) -> Option<IpAddr> {
+pub fn extract_client_ip(headers: &HeaderMap, fallback: SocketAddr) -> IpAddr {
     let config = TRUSTED_PROXIES.get_or_init(TrustedProxyConfig::from_environment);
-    Some(resolve_client_ip(headers, fallback, config))
+    resolve_client_ip(headers, fallback, config)
 }
 
 fn resolve_client_ip(

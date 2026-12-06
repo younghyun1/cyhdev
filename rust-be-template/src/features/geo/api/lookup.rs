@@ -70,7 +70,7 @@ pub async fn lookup_my_ip_info(
     headers: HeaderMap,
 ) -> HandlerResponse<impl IntoResponse> {
     let start = tokio_now();
-    let client_ip = extract_client_ip(&headers, socket).unwrap_or_else(|| socket.ip());
+    let client_ip = extract_client_ip(&headers, socket);
     let info = state
         .geo_service()
         .lookup(client_ip)

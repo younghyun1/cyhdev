@@ -53,7 +53,7 @@ pub async fn ws_host_stats_handler(
     headers: HeaderMap,
     websocket: WebSocketUpgrade,
 ) -> Response {
-    let client_ip = extract_client_ip(&headers, peer).unwrap_or_else(|| peer.ip());
+    let client_ip = extract_client_ip(&headers, peer);
     let service = state.server_status_service();
     let permit = match service.admit_host_stats_socket(client_ip) {
         Ok(permit) => permit,
