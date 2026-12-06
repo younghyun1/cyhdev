@@ -16,7 +16,7 @@ const DEFAULT_TARGET_TRIPLE: &str = "x86_64-unknown-linux-gnu";
 const DEFAULT_TARGET_CPU: &str = "znver3";
 const DEFAULT_DOCKER_PLATFORM: &str = "linux/amd64";
 const DEFAULT_RUST_DOCKER_TAG: &str =
-    "nightly@sha256:dfd905886275b22be070dad4e8f2c2264bae8341ba7a4b2ceea370249190b044";
+    "nightly@sha256:be5e3a4cb632b896f1852c9e8519bb36ce6a813b418c66a4267b3f48cbff8e3f";
 
 struct ReleaseOptions {
     app_name: String,

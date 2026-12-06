@@ -3,10 +3,10 @@
 ARG APP_NAME=rust-be-template
 # Keep local cache keys stable until these reviewed builder revisions are
 # intentionally advanced. The tags retain their human-readable provenance.
-ARG RUST_DOCKER_TAG=nightly@sha256:dfd905886275b22be070dad4e8f2c2264bae8341ba7a4b2ceea370249190b044
-ARG RUST_ALPINE_DOCKER_TAG=nightly-alpine@sha256:ad0a86a1629fcf9e77b8b6d92a7803e16ce011a1c80a9602786abd5cb225d615
-ARG NODE_DOCKER_TAG=26-alpine@sha256:c6ad9e9c1d80f6eb607c26b4b0a132ff7a2344fad1c78ea3baa2a7d4c8de6d94
-ARG ALPINE_DOCKER_TAG=3.23@sha256:85fe1e81d6758c208f3e1eed4338a1997e19d4be002d4dd32d3100c9a8c010a0
+ARG RUST_DOCKER_TAG=nightly@sha256:be5e3a4cb632b896f1852c9e8519bb36ce6a813b418c66a4267b3f48cbff8e3f
+ARG RUST_ALPINE_DOCKER_TAG=nightly-alpine@sha256:1f6f8e8abf269628f8ea8a3820606a7c9e0ec78d6d56840a31cd796463394dcd
+ARG NODE_DOCKER_TAG=26-alpine@sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb
+ARG ALPINE_DOCKER_TAG=3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 
 # Build the pinned EU5 source revision as a browser-native ES module package.
 # wasm-pack would otherwise download wasm-bindgen and binaryen release archives
@@ -21,7 +21,7 @@ RUN apk add --no-cache binaryen clang lld musl-dev git ca-certificates make perl
 # toolchain argument: what they emit does not depend on the compiler that built
 # them, so a newly published nightly reuses these layers instead of recompiling
 # two tool crates from source.
-ARG WASM_PACK_VERSION=0.15.0
+ARG WASM_PACK_VERSION=0.15.1
 RUN cargo install wasm-pack --version "$WASM_PACK_VERSION" --locked
 # Must equal the wasm-bindgen version in vendor/eu5-location-filter/Cargo.lock;
 # the build step rejects a mismatch after the submodule moves.
