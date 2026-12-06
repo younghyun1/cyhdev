@@ -28,19 +28,21 @@ const Bars = <T extends ArchiveLanguage | ArchiveSource>(props: {
   const most = (): number => props.values.reduce((peak, entry) => Math.max(peak, entry.count), 0);
   return (
     <ul class="kcna-bars">
-      <For each={props.values}>
+      {/* A reload answers with new objects for the same languages and sources;
+          keyed by value, each row keeps its element and only its count moves. */}
+      <For each={props.values} keyed={(entry) => entry.value}>
         {(entry) => (
           <li class="kcna-bar-row">
-            <span class="kcna-bar-label" title={props.label(entry.value)}>
-              {props.label(entry.value)}
+            <span class="kcna-bar-label" title={props.label(entry().value)}>
+              {props.label(entry().value)}
             </span>
             <span class="kcna-bar-track" aria-hidden="true">
               <span
                 class="kcna-bar-fill"
-                style={{ transform: `scaleX(${most() === 0 ? 0 : entry.count / most()})` }}
+                style={{ transform: `scaleX(${most() === 0 ? 0 : entry().count / most()})` }}
               />
             </span>
-            <span class="kcna-bar-value">{formatCount(entry.count, locale())}</span>
+            <span class="kcna-bar-value">{formatCount(entry().count, locale())}</span>
           </li>
         )}
       </For>

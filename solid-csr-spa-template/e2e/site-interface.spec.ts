@@ -207,8 +207,13 @@ test.describe("appearance controls", () => {
     await installApiMocks(page, "logged-out");
     await page.goto("/");
     await expect(page.locator("#mobile-navigation-trigger")).toBeVisible();
-    // With no preset the phone keeps the darker amber it uses for small text.
-    expect((await accentReport(page, false, "amber")).accent).toBe("#92400e");
+    // With no preset the phone keeps the darker amber it uses for small text,
+    // and the amber swatch previews that value rather than the desktop amber.
+    await page.locator("#mobile-navigation-trigger").click();
+    await expect(page.locator('.accent-swatch[data-swatch="amber"]')).toBeVisible();
+    const amber = await accentReport(page, false, "amber");
+    expect(amber.accent).toBe("#92400e");
+    expect(amber.swatch, "amber swatch").toBe(amber.accent);
 
     for (const name of ["lagoon", "cobalt", "orchid", "graphite"]) {
       await page.evaluate((value) => localStorage.setItem("accent", value), name);

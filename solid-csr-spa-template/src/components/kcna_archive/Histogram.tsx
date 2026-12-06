@@ -115,21 +115,23 @@ const Histogram: Component<HistogramProps> = (props) => {
             role="img"
             aria-label={t("kcna.histogram.label")}
           >
-            <For each={bars()}>
+            {/* Every search answers with new bucket objects; keyed by month, a
+                bar that comes back keeps its element and only its height moves. */}
+            <For each={bars()} keyed={(bar) => bar.month}>
               {(bar, index) => (
                 <rect
                   class={[
                     "kcna-bar",
                     {
                       "is-outside":
-                        span() !== undefined && !inRange(bar, span()?.from ?? null, span()?.to ?? null),
+                        span() !== undefined && !inRange(bar(), span()?.from ?? null, span()?.to ?? null),
                     },
                   ]}
                   x={index() + 0.1}
                   y="0"
                   width="0.8"
                   height="100"
-                  style={{ transform: `scaleY(${barHeight(bar.count, maximum())})` }}
+                  style={{ transform: `scaleY(${barHeight(bar().count, maximum())})` }}
                 />
               )}
             </For>
@@ -154,9 +156,9 @@ const Histogram: Component<HistogramProps> = (props) => {
           </Show>
         </div>
         <div class="kcna-histogram-axis" dir="ltr" aria-hidden="true">
-          <For each={ticks()}>
+          <For each={ticks()} keyed={(bar) => bar.month}>
             {(bar) => (
-              <span style={{ left: `${position(bar) * 100}%` }}>{formatYear(bar.start, locale())}</span>
+              <span style={{ left: `${position(bar()) * 100}%` }}>{formatYear(bar().start, locale())}</span>
             )}
           </For>
         </div>

@@ -2,6 +2,7 @@ import { createSignal, For, onCleanup, onSettled, Show, untrack } from "solid-js
 import type { MinecraftWaypoint, MinecraftWaypointInput } from "../../generated";
 import { contractApi } from "../../services/account_api";
 import { isSuperuser } from "../../state/auth";
+import { isolateAuto } from "../../utils/bidi";
 import { mapFailure } from "./createMapExplorer";
 import { coordinate, WORLD_LIMIT, type MapPoint } from "./mapMath";
 
@@ -56,7 +57,7 @@ export default function MapWaypoints(props: Props) {
     finally { pending = false; if (active) setBusy(false); }
   };
   const remove = async (waypoint: MinecraftWaypoint) => {
-    if (pending || isSuperuser() !== true || !window.confirm(`Delete the public waypoint “\u2068${waypoint.name}\u2069”?`)) return;
+    if (pending || isSuperuser() !== true || !window.confirm(`Delete the public waypoint “${isolateAuto(waypoint.name)}”?`)) return;
     pending = true; setBusy(true); setError("");
     try {
       await contractApi.deleteMinecraftMapWaypoint({ path: { waypoint_id: waypoint.id } });

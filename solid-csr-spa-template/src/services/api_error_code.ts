@@ -4,6 +4,8 @@ import { ApiContractError } from "../generated";
 export const LOGIN_EMAIL_NOT_VERIFIED = 68;
 /** Backend error code for a current-password confirmation that did not match. */
 export const PASSWORD_CONFIRMATION_FAILED = 55;
+/** Backend error code (503) for a deployment without Minecraft controls or world observations. */
+export const MINECRAFT_DISABLED = 86;
 
 /** Reads the stable numeric `error_code` from a failed contract call, if it has one. */
 export function apiErrorCode(error: unknown): number | null {

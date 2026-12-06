@@ -27,7 +27,15 @@ function isolateColorExamples(text: string): Array<string | JSX.Element> {
  * typing `255, 1` on the way to `255, 120, 40` is not an error.
  */
 export default function CustomAccentFields(): JSX.Element {
-  const [draft, setDraft] = createSignal(formatRgb(customColor() ?? "#000000"));
+  // The typed text follows the applied color: a change made elsewhere (the
+  // native picker, the other appearance menu) rewrites it, while text that
+  // already names the applied color stays as typed.
+  const [draft, setDraft] = createSignal<string>((previous) => {
+    const color = customColor() ?? "#000000";
+    return previous !== undefined && parseRgbInput(previous) === color
+      ? previous
+      : formatRgb(color);
+  });
   const [invalid, setInvalid] = createSignal(false);
   const adjusted = createMemo(() => {
     const color = customColor();
@@ -44,7 +52,6 @@ export default function CustomAccentFields(): JSX.Element {
           aria-label={t("accent.custom")}
           onInput={(event) => {
             setCustomAccent(event.currentTarget.value);
-            setDraft(formatRgb(event.currentTarget.value));
             setInvalid(false);
           }}
         />

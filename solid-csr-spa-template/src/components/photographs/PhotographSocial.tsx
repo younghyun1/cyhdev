@@ -552,6 +552,9 @@ function PhotographSocialSession(props: PhotographSocialSessionProps) {
               class={pageStyles.textarea}
               value={commentValue()}
               maxlength={MAX_COMMENT_UNITS}
+              // Read-only while posting, as the row forms are: the draft is
+              // cleared when the post lands, which would take text typed meanwhile.
+              readonly={commentBusy()}
               onInput={(e) => setCommentValue(e.currentTarget.value)}
               placeholder={t("blog.comments.placeholder")}
             />

@@ -2,9 +2,7 @@ import { createSignal, For, onSettled, Show } from "solid-js";
 import type { MinecraftAction, MinecraftStatus } from "../../generated";
 import { contractApi } from "../../services/account_api";
 import { t } from "../../state/i18n";
-
-/** Wraps a name in first-strong isolates so it keeps its own direction inside a translated sentence. */
-const isolate = (name: string) => `\u2068${name}\u2069`;
+import { isolateAuto } from "../../utils/bidi";
 
 /** Requests are explicit and never retried because a lost response may follow a successful action. */
 export default function MinecraftControls() {
@@ -69,7 +67,7 @@ export default function MinecraftControls() {
         <ul><For each={current().whitelist}>{(player) => <li>
           <span dir="auto">{player.name}</span>
           <button type="button" disabled={busy()} onClick={() => {
-            if (window.confirm(`${t("minecraft.remove_confirm")} ${isolate(player.name)}`)) void execute({ action: "whitelist_remove", name: player.name });
+            if (window.confirm(`${t("minecraft.remove_confirm")} ${isolateAuto(player.name)}`)) void execute({ action: "whitelist_remove", name: player.name });
           }}>{t("minecraft.remove")}</button>
         </li>}</For></ul>
       </>}</Show>
@@ -86,11 +84,11 @@ export default function MinecraftControls() {
           aria-label={`${player.map_hidden ? t("minecraft.map_show") : t("minecraft.map_hide")}: ${player.name}`}
           onClick={() => {
             if (player.map_hidden == null) return;
-            if (player.map_hidden && !window.confirm(`${t("minecraft.map_show_confirm")} ${isolate(player.name)}`)) return;
+            if (player.map_hidden && !window.confirm(`${t("minecraft.map_show_confirm")} ${isolateAuto(player.name)}`)) return;
             void execute({ action: "map_visibility", id: player.id, hidden: !player.map_hidden });
           }}>{player.map_hidden ? t("minecraft.map_show") : t("minecraft.map_hide")}</button>
         <button type="button" disabled={busy()} onClick={() => {
-          if (window.confirm(`${t("minecraft.kick_confirm")} ${isolate(player.name)}`)) void execute({ action: "kick", name: player.name });
+          if (window.confirm(`${t("minecraft.kick_confirm")} ${isolateAuto(player.name)}`)) void execute({ action: "kick", name: player.name });
         }}>{t("minecraft.kick")}</button>
       </li>}</For></ul>}</Show>
       <div class="minecraft-server-actions">

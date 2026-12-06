@@ -1,6 +1,28 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { installApiMocks, setUiPreferences } from "./fixtures";
 import { installMinecraftMapMocks } from "./minecraft-fixtures";
+
+/**
+ * The longest wait for one more tile to become ready. A browser-zoom viewport
+ * holds about a thousand tiles, each a mocked request through Playwright's
+ * routing four at a time, so the total time follows machine load (about 31
+ * tiles a second at a load average of 11 on 8 cores) while a healthy pipeline
+ * finishes a tile every few hundredths of a second. Twenty seconds without one
+ * means the pipeline stopped.
+ */
+const TILE_STALL_MS = 20_000;
+
+/** Waits until every tile is ready, failing only when the count of ready tiles stops rising. */
+async function expectEveryTileReady(page: Page, tiles: Locator, label: string): Promise<void> {
+  let best = -1, progressed = Date.now();
+  for (;;) {
+    const { ready, total } = await tiles.evaluateAll(nodes => ({ total: nodes.length, ready: nodes.filter(node => (node as HTMLElement).dataset.ready === "true").length }));
+    if (total > 0 && ready === total) return;
+    if (ready > best) { best = ready; progressed = Date.now(); }
+    else if (Date.now() - progressed > TILE_STALL_MS) throw new Error(`${label}: ${ready} of ${total} tiles ready, none for ${TILE_STALL_MS} ms`);
+    await page.waitForTimeout(250);
+  }
+}
 
 for (const width of [1440, 390]) {
   test(`continuous seed tiles pan and zoom without clearing loaded neighbors at ${width}px`, async ({ page }) => {
@@ -48,7 +70,10 @@ for (const width of [1440, 390]) {
 
 for (const viewport of [{ width: 7200, height: 4050 }, { width: 10800, height: 6085 }]) {
   test(`browser zoom viewport preserves original detail and coverage at ${viewport.width}px`, async ({ page }) => {
-    test.setTimeout(90_000);
+    // A backstop only: the tile waits below fail on a stall, not on a deadline.
+    // About 1,500 tile requests at a third of the rate measured under load
+    // (10 a second) take 150 seconds, plus the page and zoom steps.
+    test.setTimeout(240_000);
     // Freeze permission timestamps while thousands of mocked requests cross Playwright IPC.
     // Real permission expiry is exercised separately below. Browser timers still run.
     const frozen = Date.now();
@@ -59,27 +84,32 @@ for (const viewport of [{ width: 7200, height: 4050 }, { width: 10800, height: 6
     await page.goto("/minecraft");
     await expect(page.locator('.minecraft-seed-tile[data-ready="true"]').first()).toBeVisible();
     await page.setViewportSize(viewport);
+    // Each step ends with Leaflet's zoom animation, which waits for frames of a
+    // viewport this size behind the previous zoom's tiles: about 3 seconds a
+    // step at a load average of 11, and more than the default 7.5 under heavier
+    // load. The step itself is what is checked, so it gets its own bound.
     for (let zoom = 3; zoom >= 0; --zoom) {
       await page.getByRole("button", { name: "Zoom out" }).click();
-      await expect(page.locator(".minecraft-atlas-canvas")).toHaveAttribute("data-zoom", String(zoom));
+      await expect(page.locator(".minecraft-atlas-canvas")).toHaveAttribute("data-zoom", String(zoom), { timeout: 30_000 });
     }
     const tiles = page.locator(".minecraft-seed-tile");
     await expect.poll(async () => tiles.first().evaluate(node => (node as HTMLElement).style.width)).toBe("256px");
     await expect.poll(async () => tiles.count()).toBeGreaterThan(400);
     expect(await tiles.count()).toBeLessThan(2048);
-    await expect.poll(() => tiles.evaluateAll(nodes => nodes.length > 0 && nodes.every(node => (node as HTMLElement).dataset.ready === "true")), { timeout: 45_000 }).toBe(true);
+    await expectEveryTileReady(page, tiles, "seed tiles");
     expect(fixture.predictions.every(query => query.level <= 3)).toBe(true);
     await page.getByRole("button", { name: "Layers", exact: true }).click();
     await page.locator(".minecraft-biome-picker summary").click();
     await page.getByRole("checkbox", { name: "forest", exact: true }).check();
     await page.getByRole("button", { name: "Close map menu" }).click();
     const highlights = page.locator(".minecraft-biome-highlight-tile");
-    await expect.poll(() => highlights.evaluateAll(nodes => nodes.length > 400 && nodes.every(node => (node as HTMLElement).dataset.ready === "true")), { timeout: 45_000 }).toBe(true);
+    await expect.poll(async () => highlights.count()).toBeGreaterThan(400);
+    await expectEveryTileReady(page, highlights, "biome highlights");
     await expect(highlights.first()).toHaveCSS("width", "256px");
     await page.mouse.move(viewport.width / 2, viewport.height / 2);
     await page.mouse.down(); await page.mouse.move(viewport.width / 2 - 140, viewport.height / 2, { steps: 8 }); await page.mouse.up();
-    await expect.poll(() => tiles.evaluateAll(nodes => nodes.length > 0 && nodes.every(node => (node as HTMLElement).dataset.ready === "true")), { timeout: 45_000 }).toBe(true);
-    await expect.poll(() => highlights.evaluateAll(nodes => nodes.length > 0 && nodes.every(node => (node as HTMLElement).dataset.ready === "true")), { timeout: 45_000 }).toBe(true);
+    await expectEveryTileReady(page, tiles, "seed tiles after panning");
+    await expectEveryTileReady(page, highlights, "biome highlights after panning");
     await page.setViewportSize({ width: 1440, height: 900 });
     await expect.poll(async () => tiles.first().evaluate(node => (node as HTMLElement).style.width)).toBe("256px");
   });

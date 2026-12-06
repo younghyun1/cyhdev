@@ -1,6 +1,7 @@
 import { createEffect, createSignal, onCleanup, onSettled, untrack } from "solid-js";
 import { ApiContractError, type MinecraftMapData, type MinecraftMapQuery, type MinecraftSeedTile } from "../../generated";
 import { contractApi } from "../../services/account_api";
+import { apiErrorCode, MINECRAFT_DISABLED } from "../../services/api_error_code";
 import { readSeedTile, readSeedTilePng } from "../../services/minecraft_seed_tile";
 import { squaremap, type SquaremapPlayer, type SquaremapSettings, type SquaremapWorld } from "../../services/squaremap";
 import { coordinate, scanOrigin, supportsSeedWorld, type MapPoint } from "./mapMath";
@@ -17,8 +18,13 @@ export type CatalogState =
 export const CATALOG_RETRIES = 5;
 /** Wait before automatic retry number `attempt`: one second, doubling to eight. */
 export const catalogRetryDelay = (attempt: number) => Math.min(8000, 1000 * 2 ** (attempt - 1));
-/** A busy slot (429), an unavailable server (503) and a network failure pass on their own; other errors need a person. */
-const transientCatalogFailure = (cause: unknown) => cause instanceof ApiContractError ? cause.status === 429 || cause.status === 503 : cause instanceof TypeError;
+/**
+ * A busy slot (429), an unavailable server (503) and a network failure pass on their own; other errors need a person.
+ * A deployment without world observations also answers 503, with its own code, and stays that way until it is reconfigured.
+ */
+const transientCatalogFailure = (cause: unknown) => cause instanceof ApiContractError
+  ? cause.status === 429 || (cause.status === 503 && apiErrorCode(cause) !== MINECRAFT_DISABLED)
+  : cause instanceof TypeError;
 type PredictionFormat = "binary" | "png";
 const predictionFormatKey = "minecraft-prediction-format";
 const storedPredictionFormat = (): PredictionFormat => {

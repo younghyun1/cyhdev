@@ -24,6 +24,7 @@ import type { UiTextKey } from "../i18n/keys";
 import { locale, t, tx } from "../state/i18n";
 import { localeDirection } from "../i18n/locales";
 import { messageDirection } from "./chat/messageDirection";
+import { isolateAuto } from "../utils/bidi";
 import {
   type LiveChatConnectionState,
   useLiveChatSocket,
@@ -333,7 +334,7 @@ export default function LiveChatPanel(props: { mode: LiveChatPanelMode }) {
       .filter((typingActor) => actorKey(typingActor) !== currentKey)
       // Names are user text of unknown direction; isolating each keeps its
       // trailing punctuation and Latin letters from reordering the sentence.
-      .map((typingActor) => `\u2068${actorLabel(typingActor)}\u2069`);
+      .map((typingActor) => isolateAuto(actorLabel(typingActor)));
     if (names.length === 0) return "";
     if (names.length === 1) return tx("live_chat.typing_one", { name: names[0]! });
     // The list separator is language data: Arabic, Persian, and Urdu join with

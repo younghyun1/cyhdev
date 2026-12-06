@@ -10,6 +10,11 @@
     --accent: #92400e;
   }
 
+  /* The amber swatch previews the amber that applies here, not the desktop one. */
+  html:root:not(.dark):not([data-accent]) .accent-swatch[data-swatch="amber"] {
+    --swatch: #92400e;
+  }
+
   html.dark {
     --ink-faint: #aaa196;
   }
