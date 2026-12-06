@@ -11,25 +11,18 @@ use std::{
     time::{Duration, Instant},
 };
 
-use openidconnect::{
-    ClientId, ClientSecret, EndpointMaybeSet, EndpointNotSet, EndpointSet, JsonWebKeySet,
-    RedirectUrl,
-    core::{CoreClient, CoreProviderMetadata},
-};
+use reqwest::Url;
 
-use super::http_client::OidcHttpClient;
+use super::{
+    error::OidcClientError,
+    http_client::{JSON_MEDIA_TYPE, OidcHttpClient},
+    jwks::KeySet,
+};
 use crate::features::accounts::error::AccountError;
 
 pub(super) const MIN_REFRESH_INTERVAL: Duration = Duration::from_secs(5 * 60);
-
-pub(super) type DiscoveredCoreClient = CoreClient<
-    EndpointSet,
-    EndpointNotSet,
-    EndpointNotSet,
-    EndpointNotSet,
-    EndpointMaybeSet,
-    EndpointMaybeSet,
->;
+/// RFC 7517 section 8.5 registers this type; JSON is what most providers send.
+const JWKS_MEDIA_TYPES: [&str; 2] = [JSON_MEDIA_TYPE, "application/jwk-set+json"];
 
 /// Outcome of a refresh request.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -41,43 +34,45 @@ pub(super) enum KeyRefresh {
     RateLimited,
 }
 
-/// Rebuildable client whose JWKS can be replaced without restarting the process.
+/// Key set that can be replaced without restarting the process.
 pub(super) struct SigningKeys {
-    metadata: CoreProviderMetadata,
-    client_id: ClientId,
-    client_secret: Option<ClientSecret>,
-    redirect_url: RedirectUrl,
-    client: tokio::sync::RwLock<Arc<DiscoveredCoreClient>>,
+    jwks_uri: Url,
+    keys: tokio::sync::RwLock<Arc<KeySet>>,
     /// Serializes refreshes and records the last attempt, successful or not.
     last_attempt: tokio::sync::Mutex<Option<Instant>>,
 }
 
+/// Fetches and parses the provider's key set.
+pub(super) async fn fetch_key_set(
+    http_client: &OidcHttpClient,
+    jwks_uri: &Url,
+) -> Result<KeySet, OidcClientError> {
+    let body = http_client
+        .get_json(jwks_uri, "jwks_uri", &JWKS_MEDIA_TYPES)
+        .await?;
+    KeySet::parse(&body)
+}
+
 impl SigningKeys {
-    pub(super) fn new(
-        metadata: CoreProviderMetadata,
-        client_id: ClientId,
-        client_secret: Option<ClientSecret>,
-        redirect_url: RedirectUrl,
-    ) -> Self {
-        let client = build_client(&metadata, &client_id, &client_secret, &redirect_url);
+    /// Starts from the set fetched at startup, which counts as the latest attempt even when
+    /// it holds no usable key, so the first refresh comes [`MIN_REFRESH_INTERVAL`] later.
+    pub(super) fn new(jwks_uri: Url, keys: KeySet) -> Self {
         Self {
-            metadata,
-            client_id,
-            client_secret,
-            redirect_url,
-            client: tokio::sync::RwLock::new(Arc::new(client)),
+            jwks_uri,
+            keys: tokio::sync::RwLock::new(Arc::new(keys)),
             last_attempt: tokio::sync::Mutex::new(Some(Instant::now())),
         }
     }
 
-    /// The client carrying the newest installed key set.
-    pub(super) async fn client(&self) -> Arc<DiscoveredCoreClient> {
-        Arc::clone(&*self.client.read().await)
+    /// The newest installed key set.
+    pub(super) async fn current(&self) -> Arc<KeySet> {
+        Arc::clone(&*self.keys.read().await)
     }
 
     /// Refetches the JWKS unless a refresh ran within [`MIN_REFRESH_INTERVAL`].
     ///
-    /// An empty or unreadable key set leaves the current keys installed.
+    /// A set without usable keys, or one that cannot be fetched, leaves the current keys
+    /// installed.
     pub(super) async fn refresh(
         &self,
         http_client: &OidcHttpClient,
@@ -88,23 +83,17 @@ impl SigningKeys {
             return Ok(KeyRefresh::RateLimited);
         }
         *last_attempt = Some(now);
-        let jwks = JsonWebKeySet::fetch_async(self.metadata.jwks_uri(), http_client)
-            .await
-            .map_err(|error| AccountError::OidcTokenExchange(anyhow::Error::new(error)))?;
-        let keys = jwks.keys().len();
-        if keys == 0 {
+        let fetched = match fetch_key_set(http_client, &self.jwks_uri).await {
+            Ok(fetched) => fetched,
+            Err(error) => return Err(error.into_account_error()),
+        };
+        if fetched.is_empty() {
             return Err(AccountError::OidcTokenExchange(anyhow::anyhow!(
-                "provider returned an empty signing key set"
+                "provider returned no usable signing key"
             )));
         }
-        let metadata = self.metadata.clone().set_jwks(jwks);
-        let client = build_client(
-            &metadata,
-            &self.client_id,
-            &self.client_secret,
-            &self.redirect_url,
-        );
-        *self.client.write().await = Arc::new(client);
+        let keys = fetched.len();
+        *self.keys.write().await = Arc::new(fetched);
         drop(last_attempt);
         tracing::info!(
             event = "oidc_signing_keys_refreshed",
@@ -113,6 +102,12 @@ impl SigningKeys {
         );
         Ok(KeyRefresh::Installed { keys })
     }
+
+    /// Lets the next refresh run at once, so tests need not wait out the interval.
+    #[cfg(test)]
+    pub(super) async fn allow_immediate_refresh(&self) {
+        *self.last_attempt.lock().await = None;
+    }
 }
 
 fn refresh_is_due(last_attempt: Option<Instant>, now: Instant) -> bool {
@@ -120,16 +115,6 @@ fn refresh_is_due(last_attempt: Option<Instant>, now: Instant) -> bool {
         Some(last_attempt) => now.saturating_duration_since(last_attempt) >= MIN_REFRESH_INTERVAL,
         None => true,
     }
-}
-
-fn build_client(
-    metadata: &CoreProviderMetadata,
-    client_id: &ClientId,
-    client_secret: &Option<ClientSecret>,
-    redirect_url: &RedirectUrl,
-) -> DiscoveredCoreClient {
-    CoreClient::from_provider_metadata(metadata.clone(), client_id.clone(), client_secret.clone())
-        .set_redirect_uri(redirect_url.clone())
 }
 
 #[cfg(test)]

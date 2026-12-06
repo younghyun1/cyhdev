@@ -1,0 +1,19 @@
+# Stands in for `paste` 1.0, which RUSTSEC-2024-0436 marks unmaintained, by re-exporting
+# its macros from the maintained fork `pastey`. rav1e 0.8.1, the AV1 encoder behind AVIF
+# photographs, is the only user and its main branch already depends on `pastey`. Delete
+# this crate and the root `[patch.crates-io]` entry once a rav1e release without `paste`
+# is in Cargo.lock.
+[package]
+name = "paste"
+version = "1.0.15"
+edition = "2024"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[lib]
+path = "lib.rs"
+
+# The release av-scenechange, another rav1e dependency, already brings, so the tree gains no
+# crate.
+[dependencies]
+pastey = "0.1.1"

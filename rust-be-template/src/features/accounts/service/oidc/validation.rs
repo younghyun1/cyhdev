@@ -1,11 +1,12 @@
-//! ID-token signature, claim, and access-token-hash validation with bounded extraction.
+//! ID-token validation from compact JWS to bounded identity claims.
 
-use openidconnect::{
-    AccessTokenHash, ClaimsVerificationError, Nonce, OAuth2TokenResponse,
-    SignatureVerificationError, TokenResponse,
+use super::{
+    claims::{ClaimExpectations, IdTokenClaims},
+    error::OidcClientError,
+    jwks::KeySet,
+    jws::{AllowedAlgorithms, verify_compact},
+    token::TokenResponse,
 };
-
-use super::signing_keys::DiscoveredCoreClient;
 use crate::features::accounts::{
     domain::oidc::{
         MAX_OIDC_ISSUER_BYTES, MAX_OIDC_PROVIDER_EMAIL_BYTES, MAX_OIDC_SUBJECT_BYTES,
@@ -28,52 +29,54 @@ impl From<AccountError> for IdentityRejection {
     }
 }
 
-/// Validates the ID token against one key set and returns the owned identity claims.
-pub(super) fn validated_identity(
-    client: &DiscoveredCoreClient,
-    token_response: &openidconnect::core::CoreTokenResponse,
-    nonce: &str,
-    expected_issuer: &str,
-) -> Result<OidcIdentityClaims, IdentityRejection> {
-    let id_token = token_response
-        .id_token()
-        .ok_or_else(|| AccountError::OidcTokenValidation(anyhow::anyhow!("missing ID token")))?;
-    let verifier = client
-        .id_token_verifier()
-        .require_issuer_match(true)
-        .require_audience_match(true);
-    let claims = match id_token.claims(&verifier, &Nonce::new(nonce.to_owned())) {
-        Ok(claims) => claims,
-        Err(ClaimsVerificationError::SignatureVerification(
-            SignatureVerificationError::NoMatchingKey,
-        )) => return Err(IdentityRejection::UnknownSigningKey),
-        Err(error) => {
-            return Err(AccountError::OidcTokenValidation(anyhow::Error::new(error)).into());
+impl From<OidcClientError> for IdentityRejection {
+    fn from(error: OidcClientError) -> Self {
+        match error {
+            OidcClientError::UnknownSigningKey => Self::UnknownSigningKey,
+            error => Self::Invalid(error.into_account_error()),
         }
-    };
-    if claims.issuer().as_str() != expected_issuer
-        || !claims
-            .audiences()
-            .iter()
-            .any(|audience| audience.as_str() == client.client_id().as_str())
-    {
-        return Err(AccountError::OidcTokenValidation(anyhow::anyhow!(
-            "issuer or audience mismatch"
-        ))
-        .into());
     }
-    verify_access_token_hash(id_token, claims, token_response, &verifier)?;
-    Ok(identity_from_claims(claims)?)
 }
 
-fn identity_from_claims(
-    claims: &openidconnect::core::CoreIdTokenClaims,
-) -> Result<OidcIdentityClaims, AccountError> {
-    let issuer = claims.issuer().as_str();
-    let subject = claims.subject().as_str();
+/// What a token must match besides its signature.
+pub(super) struct TokenPolicy<'a> {
+    pub(super) issuer: &'a str,
+    pub(super) client_id: &'a str,
+    pub(super) algorithms: AllowedAlgorithms,
+}
+
+/// Validates the ID token against one key set and returns the owned identity claims.
+///
+/// `now` is seconds since the epoch, passed in so tests can fix the clock.
+pub(super) fn validated_identity(
+    keys: &KeySet,
+    policy: &TokenPolicy<'_>,
+    token_response: &TokenResponse,
+    nonce: &str,
+    now: f64,
+) -> Result<OidcIdentityClaims, IdentityRejection> {
+    let id_token = match token_response.id_token.as_deref() {
+        Some(id_token) => id_token,
+        None => return Err(OidcClientError::MissingIdToken.into()),
+    };
+    let verified = verify_compact(id_token, policy.algorithms, keys)?;
+    let claims = IdTokenClaims::parse(&verified.payload)?;
+    claims.validate(&ClaimExpectations {
+        issuer: policy.issuer,
+        client_id: policy.client_id,
+        nonce,
+        now,
+    })?;
+    claims.verify_access_token_hash(verified.algorithm, &token_response.access_token)?;
+    Ok(identity_from_claims(&claims)?)
+}
+
+fn identity_from_claims(claims: &IdTokenClaims) -> Result<OidcIdentityClaims, AccountError> {
+    let issuer = claims.issuer();
+    let subject = claims.subject();
     let provider_email = claims
         .email()
-        .map(|email| email.as_str().trim())
+        .map(str::trim)
         .filter(|email| !email.is_empty());
     let provider_email = match (provider_email, claims.email_verified()) {
         // The same bare-mailbox rule local accounts use, so a provider cannot supply a
@@ -99,34 +102,4 @@ fn identity_from_claims(
         subject: subject.to_owned(),
         provider_email: provider_email.to_owned(),
     })
-}
-
-fn verify_access_token_hash(
-    id_token: &openidconnect::core::CoreIdToken,
-    claims: &openidconnect::core::CoreIdTokenClaims,
-    token_response: &openidconnect::core::CoreTokenResponse,
-    verifier: &openidconnect::core::CoreIdTokenVerifier<'_>,
-) -> Result<(), AccountError> {
-    let Some(expected_hash) = claims.access_token_hash() else {
-        return Ok(());
-    };
-    let signing_algorithm = id_token
-        .signing_alg()
-        .map_err(|error| AccountError::OidcTokenValidation(anyhow::Error::new(error)))?;
-    let signing_key = id_token
-        .signing_key(verifier)
-        .map_err(|error| AccountError::OidcTokenValidation(anyhow::Error::new(error)))?;
-    let actual_hash = AccessTokenHash::from_token(
-        token_response.access_token(),
-        signing_algorithm,
-        signing_key,
-    )
-    .map_err(|error| AccountError::OidcTokenValidation(anyhow::Error::new(error)))?;
-    if actual_hash == *expected_hash {
-        Ok(())
-    } else {
-        Err(AccountError::OidcTokenValidation(anyhow::anyhow!(
-            "access-token hash mismatch"
-        )))
-    }
 }

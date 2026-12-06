@@ -261,7 +261,7 @@ const content: AboutBlogContent = {
                 {
                   label: "Integracje",
                   items: [
-                    "openidconnect",
+                    "OpenID Connect",
                     "lettre",
                     "Amazon S3",
                     "webrtc-rs",

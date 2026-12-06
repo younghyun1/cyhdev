@@ -24,13 +24,7 @@ struct Web {
 }
 
 pub async fn serve(runtime: PathBuf) -> anyhow::Result<()> {
-    let key = openidconnect::core::CoreRsaPrivateSigningKey::from_pem(
-        &std::fs::read_to_string(runtime.join("oidc-key.pem"))?,
-        Some(openidconnect::JsonWebKeyId::new(
-            "optimization-fixture-key".into(),
-        )),
-    )
-    .map_err(anyhow::Error::msg)?;
+    let key = Provider::from_pem(&std::fs::read_to_string(runtime.join("oidc-key.pem"))?)?;
     let provider = Arc::new(Provider {
         key,
         codes: Mutex::new(BTreeMap::new()),

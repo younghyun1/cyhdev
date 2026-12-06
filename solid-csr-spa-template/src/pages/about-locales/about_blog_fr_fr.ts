@@ -238,7 +238,7 @@ const content: AboutBlogContent = {
               groups: [
                 { label: "Exécution", items: ["Axum", "Tokio", "hyper", "axum-server", "rustls", "mimalloc"] },
                 { label: "Données", items: ["PostgreSQL 18", "Diesel", "diesel-async", "tantivy", "bitcode", "zstd"] },
-                { label: "Intégrations", items: ["openidconnect", "lettre", "Amazon S3", "webrtc-rs", "image + AVIF"] },
+                { label: "Intégrations", items: ["OpenID Connect", "lettre", "Amazon S3", "webrtc-rs", "image + AVIF"] },
                 { label: "Contrats", items: ["utoipa", "OpenAPI", "Swagger UI", "Generated TypeScript"] },
               ],
             },

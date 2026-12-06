@@ -10,12 +10,17 @@ members = [
     "wasm_demos/block_breaker",
     "wasm_demos/ray_tracer",
 ]
-exclude = ["vendor/eu5-location-filter"]
+exclude = ["vendor/eu5-location-filter", "vendor/paste"]
 default-members = [
     "rust-be-template",
     "tools/xtask",
 ]
 resolver = "3"
+
+# rav1e 0.8.1 still names the unmaintained `paste`; vendor/paste/Cargo.toml says why this
+# stand-in re-exports `pastey` and when to delete it.
+[patch.crates-io]
+paste = { path = "vendor/paste" }
 
 [workspace.package]
 edition = "2024"

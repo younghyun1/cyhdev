@@ -141,6 +141,9 @@ email_address = "0.2.10"
 argon2 = "0.6.0"
 base64 = "0.23.1"
 getrandom = "0.4.3"
+# Verifies OpenID Connect ID-token signatures (RS256, ES256); already in the tree
+# through rustls, rcgen and the WebRTC crates, so it adds no second crypto stack.
+ring = "0.17.14"
 rustls = { version = "0.23.48", features = [] }
 sha2 = "0.11.3"
 time = "0.3.55"
@@ -190,7 +193,8 @@ tantivy = "0.27"
 
 # request to external
 reqwest = { version = "0.13.5", features = ["gzip", "query"] }
-openidconnect = { version = "4.1.0", default-features = false }
+# Encodes the OIDC token request and its Basic credentials; reqwest already depends on it.
+form_urlencoded = "1.2.3"
 
 # embed assets into binary
 rust-embed = "8.14.0"

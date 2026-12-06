@@ -2,8 +2,7 @@
 
 use std::{env, net::IpAddr, sync::Arc};
 
-use openidconnect::{ClientId, ClientSecret, IssuerUrl, RedirectUrl};
-
+use super::{discovery::ConfiguredIssuer, token::ClientSecret};
 use crate::{
     features::accounts::domain::oidc::MAX_OIDC_ISSUER_BYTES,
     init::state::{DeploymentEnvironment, PublicAppOrigin},
@@ -15,10 +14,10 @@ const CLIENT_SECRET_MAX_BYTES: usize = 4_096;
 
 pub(super) struct OidcConfig {
     pub(super) provider_name: Arc<str>,
-    pub(super) issuer: IssuerUrl,
-    pub(super) client_id: ClientId,
+    pub(super) issuer: ConfiguredIssuer,
+    pub(super) client_id: String,
     pub(super) client_secret: Option<ClientSecret>,
-    pub(super) redirect_url: RedirectUrl,
+    pub(super) redirect_url: String,
     pub(super) allow_loopback_http: bool,
 }
 
@@ -65,17 +64,15 @@ impl OidcConfig {
                 "OIDC_ISSUER_URL must not include a query or fragment"
             ));
         }
-        let issuer = IssuerUrl::new(issuer_url.to_string())
-            .map_err(|error| anyhow::anyhow!("OIDC_ISSUER_URL is invalid: {error}"))?;
-
-        let redirect_url =
-            RedirectUrl::new(format!("{}/api/auth/oidc/callback", public_origin.as_str()))
-                .map_err(|error| anyhow::anyhow!("OIDC callback URL is invalid: {error}"))?;
+        let redirect_url = format!("{}/api/auth/oidc/callback", public_origin.as_str());
+        if let Err(error) = reqwest::Url::parse(&redirect_url) {
+            return Err(anyhow::anyhow!("OIDC callback URL is invalid: {error}"));
+        }
 
         Ok(Some(Self {
             provider_name: Arc::from(provider_name),
-            issuer,
-            client_id: ClientId::new(client_id),
+            issuer: ConfiguredIssuer::new(issuer, issuer_url),
+            client_id,
             client_secret: values.client_secret.map(ClientSecret::new),
             redirect_url,
             allow_loopback_http,
@@ -246,10 +243,7 @@ mod tests {
         values.client_secret = Some(" leading-and-trailing ".to_owned());
         let config = OidcConfig::parse(values, DeploymentEnvironment::Prod, &origin)?
             .ok_or_else(|| anyhow::anyhow!("configuration unexpectedly disabled"))?;
-        let secret = config
-            .client_secret
-            .as_ref()
-            .map(|secret| secret.secret().as_str());
+        let secret = config.client_secret.as_ref().map(ClientSecret::expose);
         assert_eq!(secret, Some(" leading-and-trailing "));
         Ok(())
     }

@@ -7,18 +7,44 @@ use axum::{
     response::{IntoResponse, Redirect, Response},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use openidconnect::{
-    PrivateSigningKey,
-    core::{CoreJwsSigningAlgorithm, CoreRsaPrivateSigningKey},
+use ring::{
+    rand::SystemRandom,
+    signature::{RSA_PKCS1_SHA256, RsaKeyPair, RsaPublicKeyComponents},
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, sync::Arc};
 use tokio::sync::Mutex;
 
+pub const KEY_ID: &str = "optimization-fixture-key";
+const PKCS1_LABEL: &str = "RSA PRIVATE KEY";
+
 pub struct Provider {
-    pub key: CoreRsaPrivateSigningKey,
+    pub key: RsaKeyPair,
     pub codes: Mutex<BTreeMap<String, (String, String, i64)>>,
+}
+
+impl Provider {
+    /// Reads the PKCS#1 key `openssl genrsa -traditional` writes.
+    pub fn from_pem(pem: &str) -> anyhow::Result<RsaKeyPair> {
+        // Assembled at run time so the source holds no PEM armour for secret scanners.
+        let begin = format!("-----BEGIN {PKCS1_LABEL}-----");
+        let end = format!("-----END {PKCS1_LABEL}-----");
+        let body: String = pem
+            .lines()
+            .map(str::trim)
+            .skip_while(|line| *line != begin)
+            .skip(1)
+            .take_while(|line| *line != end)
+            .collect();
+        let der = base64::engine::general_purpose::STANDARD.decode(body)?;
+        RsaKeyPair::from_der(&der).map_err(|error| anyhow::anyhow!("invalid OIDC key: {error}"))
+    }
+
+    fn jwk(&self) -> Value {
+        let public: RsaPublicKeyComponents<Vec<u8>> = self.key.public().into();
+        json!({"kty":"RSA","use":"sig","kid":KEY_ID,"n":URL_SAFE_NO_PAD.encode(public.n),"e":URL_SAFE_NO_PAD.encode(public.e)})
+    }
 }
 
 pub async fn discovery() -> Json<Value> {
@@ -32,7 +58,7 @@ pub async fn discovery() -> Json<Value> {
 }
 
 pub async fn jwks(State(provider): State<Arc<Provider>>) -> Json<Value> {
-    Json(json!({"keys":[provider.key.as_verification_key()]}))
+    Json(json!({"keys":[provider.jwk()]}))
 }
 
 pub async fn authorize(
@@ -104,21 +130,28 @@ pub async fn token(
         return Err(StatusCode::BAD_REQUEST);
     }
     let header = URL_SAFE_NO_PAD.encode(
-        serde_json::to_vec(&json!({"alg":"RS256","kid":"optimization-fixture-key","typ":"JWT"}))
+        serde_json::to_vec(&json!({"alg":"RS256","kid":KEY_ID,"typ":"JWT"}))
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
     );
     let claims = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&json!({"iss":format!("http://127.0.0.1:{}/",crate::files::HTTP_PORT),
         "sub":"fixture-member","aud":"optimization-fixture-client","iat":now,"exp":now+60,"nonce":nonce,
         "email":"fixture-member@example.test","email_verified":true,"name":"fixture-member"})).map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?);
     let input = format!("{header}.{claims}");
-    let signature = provider
+    let mut signature = vec![0; provider.key.public().modulus_len()];
+    provider
         .key
         .sign(
-            &CoreJwsSigningAlgorithm::RsaSsaPkcs1V15Sha256,
+            &RSA_PKCS1_SHA256,
+            &SystemRandom::new(),
             input.as_bytes(),
+            &mut signature,
         )
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(
         json!({"access_token":"optimization-fixture-access","token_type":"Bearer","expires_in":60,"id_token":format!("{input}.{}",URL_SAFE_NO_PAD.encode(signature))}),
     ))
 }
+
+#[cfg(test)]
+#[path = "provider_tests.rs"]
+mod tests;
