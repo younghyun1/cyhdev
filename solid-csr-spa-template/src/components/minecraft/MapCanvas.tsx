@@ -7,6 +7,7 @@ import { biomeColor, displayName, elevationColor, selectionRegion, WORLD_LIMIT, 
 import { createBiomeHighlightLayer, createSeedTileLayer, createTerrainBoundary, minimumMapZoom } from "./seedTileLayer";
 import { type SeedTiles } from "./seedTiles";
 import { createTerrainRefresh, type TerrainRefreshState } from "./terrainRefresh";
+import { createTerrainTiles } from "./terrainTiles";
 import { createMapControls } from "./mapControls";
 
 export type { TerrainRefreshState } from "./terrainRefresh";
@@ -69,6 +70,7 @@ export default function MapCanvas(props: Props) {
   let element: HTMLDivElement | undefined;
   let map: L.Map | undefined;
   let tiles: L.TileLayer | undefined;
+  let terrain: ReturnType<typeof createTerrainTiles> | undefined;
   let observer: ResizeObserver | undefined;
   let refreshTimer: number | undefined;
   let seedLayer: ReturnType<typeof createSeedTileLayer> | undefined;
@@ -79,7 +81,8 @@ export default function MapCanvas(props: Props) {
   let removeControls: (() => void) | undefined;
   let dragStart: MapPoint | null = null, dragEnd: MapPoint | null = null, dragPointer: number | null = null, suppressClickUntil = 0;
   const [ready, setReady] = createSignal(false);
-  const sampled = L.layerGroup(), observedHighlights = L.layerGroup(), markers = L.layerGroup(), playersLayer = L.layerGroup(), selection = L.layerGroup();
+  const sampled = L.layerGroup(), observedHighlights = L.layerGroup(), markers = L.layerGroup(), waypointsLayer = L.layerGroup(), playersLayer = L.layerGroup(), selection = L.layerGroup();
+  const playerMarkers = new Map<string, { readonly marker: L.Marker; readonly signature: string }>();
   const waypointRenderer = L.svg({ pane: "minecraft-waypoints" });
   const dragged = L.layerGroup();
   // The parent keys this component by its loaded world, so projection settings are immutable here.
@@ -138,9 +141,11 @@ export default function MapCanvas(props: Props) {
     map.on("zoomend", reportZoom); reportZoom();
     // Leaflet's own empty-image URL means canceled, so it never completes missing tiles.
     const missingTile = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>')}`;
-    tiles = L.tileLayer(`/minecraft/map/tiles/${worldMapId}/{z}/{x}_{y}.png`, { tileSize: 512, minZoom: -2, minNativeZoom: 0, maxNativeZoom: settings.maxZoom, noWrap: true, keepBuffer: 1, errorTileUrl: missingTile });
-    terrainRefresh = createTerrainRefresh({ loading: () => tiles?.isLoading() ?? false, reload: nonce => { tiles?.setUrl(`/minecraft/map/tiles/${worldMapId}/{z}/{x}_{y}.png?refresh=${nonce}`); }, report: state => untrack(() => props.onRefreshState(state)) });
-    tiles.on("load", terrainRefresh.loaded).on("tileerror", terrainRefresh.failed).addTo(map);
+    const terrainTiles = terrain = createTerrainTiles(`/minecraft/map/tiles/${worldMapId}/{z}/{x}_{y}.png`, { tileSize: 512, minZoom: -2, minNativeZoom: 0, maxNativeZoom: settings.maxZoom, noWrap: true, keepBuffer: 1, errorTileUrl: missingTile });
+    tiles = terrainTiles.layer;
+    // A refresh keeps the tile URLs and layer in place: only tiles whose file changed are fetched again.
+    terrainRefresh = createTerrainRefresh({ loading: () => tiles?.isLoading() ?? false, reload: (nonce, done) => terrainTiles.refresh(String(nonce), done), report: state => untrack(() => props.onRefreshState(state)) });
+    tiles.on("load", terrainRefresh.loaded).addTo(map);
     map.createPane("minecraft-seeds");
     map.createPane("minecraft-biome-highlights");
     map.createPane("minecraft-frontier");
@@ -148,7 +153,7 @@ export default function MapCanvas(props: Props) {
     map.createPane("minecraft-waypoints");
     boundary = createTerrainBoundary(map, tiles, settings.maxZoom, point => untrack(() => props.seedWorld ? props.seedTiles.sample(props.seedWorld, point, props.predictionY) !== null : false), () => untrack(props.onInspectionRefresh));
     untrack(() => props.onRenderedLookup(point => boundary?.rendered(point) ?? false));
-    sampled.addTo(map); observedHighlights.addTo(map); markers.addTo(map); playersLayer.addTo(map); selection.addTo(map); dragged.addTo(map);
+    sampled.addTo(map); observedHighlights.addTo(map); markers.addTo(map); waypointsLayer.addTo(map); playersLayer.addTo(map); selection.addTo(map); dragged.addTo(map);
     map.on("click", (event: L.LeafletMouseEvent) => untrack(() => {
       if (props.selecting || Date.now() < suppressClickUntil) return;
       const point = eventPoint(event.originalEvent);
@@ -172,7 +177,7 @@ export default function MapCanvas(props: Props) {
     }, 30_000);
     setReady(true);
   });
-  onCleanup(() => { removeControls?.(); window.clearInterval(refreshTimer); terrainRefresh?.dispose(); seedLayer?.dispose(); biomeHighlightLayer?.dispose(); boundary?.dispose(); element?.removeEventListener("mousemove", inspectCursor); element?.removeEventListener("mouseleave", clearInspection); element?.removeEventListener("pointerdown", beginSelection); element?.removeEventListener("pointermove", moveSelection); element?.removeEventListener("pointerup", endSelection); element?.removeEventListener("pointercancel", cancelSelection); observer?.disconnect(); map?.remove(); map = undefined; });
+  onCleanup(() => { removeControls?.(); window.clearInterval(refreshTimer); terrainRefresh?.dispose(); terrain?.dispose(); playerMarkers.clear(); seedLayer?.dispose(); biomeHighlightLayer?.dispose(); boundary?.dispose(); element?.removeEventListener("mousemove", inspectCursor); element?.removeEventListener("mouseleave", clearInspection); element?.removeEventListener("pointerdown", beginSelection); element?.removeEventListener("pointermove", moveSelection); element?.removeEventListener("pointerup", endSelection); element?.removeEventListener("pointercancel", cancelSelection); observer?.disconnect(); map?.remove(); map = undefined; });
 
   createEffect(() => [ready(), props.selecting, props.region] as const, ([mounted, selecting, region]) => {
     if (!mounted || !map) return;
@@ -206,23 +211,29 @@ export default function MapCanvas(props: Props) {
       biomeHighlightLayer.layer.addTo(map);
     } else biomeHighlightLayer.setBiomes(selected);
   });
-  createEffect(() => [ready(), props.area, props.highlightedBiomes, props.biomeLayer, props.elevation] as const, ([mounted, area, selected, showBiomes, elevation]) => {
+  // Each overlay has its own layer group and effect, so one input rebuilds only what it draws.
+  createEffect(() => [ready(), props.area, props.biomeLayer, props.elevation] as const, ([mounted, area, showBiomes, elevation]) => {
     if (!mounted) return;
-    sampled.clearLayers(); observedHighlights.clearLayers();
-    if (!area || (!showBiomes && !elevation && selected.length === 0)) return;
-    const highlighted = new Set(selected);
+    sampled.clearLayers();
+    if (!area || (!showBiomes && !elevation)) return;
     const heights = area.cells.map(cell => cell.y);
     const min = Math.min(...heights), max = Math.max(...heights);
     for (const cell of area.cells) {
-      if (showBiomes || elevation) {
-        const color = elevation ? elevationColor(cell.y, min, max) : biomeColor(cell.biome);
-        L.rectangle(bounds(cell.x, cell.z, cell.x + 4, cell.z + 4), { stroke: false, fillColor: color, fillOpacity: 0.65 })
-          .bindTooltip(label(`${displayName(cell.biome)} · surface Y ${cell.y} · ${cell.x}, ${cell.z}`)).addTo(sampled);
-      }
+      const color = elevation ? elevationColor(cell.y, min, max) : biomeColor(cell.biome);
+      L.rectangle(bounds(cell.x, cell.z, cell.x + 4, cell.z + 4), { stroke: false, fillColor: color, fillOpacity: 0.65 })
+        .bindTooltip(label(`${displayName(cell.biome)} · surface Y ${cell.y} · ${cell.x}, ${cell.z}`)).addTo(sampled);
+    }
+  });
+  createEffect(() => [ready(), props.area, props.highlightedBiomes] as const, ([mounted, area, selected]) => {
+    if (!mounted) return;
+    observedHighlights.clearLayers();
+    if (!area || selected.length === 0) return;
+    const highlighted = new Set(selected);
+    for (const cell of area.cells) {
       if (highlighted.has(cell.biome)) L.rectangle(bounds(cell.x, cell.z, cell.x + 4, cell.z + 4), { pane: "minecraft-biome-highlights", stroke: false, fillColor: "#ffe860", fillOpacity: 0.42, interactive: false }).addTo(observedHighlights);
     }
   });
-  createEffect(() => [ready(), props.area, props.matches, props.waypoints, props.structures] as const, ([mounted, area, matches, waypoints, structures]) => {
+  createEffect(() => [ready(), props.area, props.matches, props.structures] as const, ([mounted, area, matches, structures]) => {
     if (!mounted) return;
     markers.clearLayers();
     if (structures) for (const structure of area?.structures ?? []) {
@@ -231,34 +242,53 @@ export default function MapCanvas(props: Props) {
     }
     for (const match of matches?.matches ?? []) L.circleMarker(position(match), { radius: 4, color: "#111111", weight: 1, fillColor: "#68e4ef", fillOpacity: 1 })
       .bindTooltip(label(`Block · ${match.x}, ${match.y}, ${match.z}`)).addTo(markers);
+  });
+  // Waypoints change only when the list does; a survey must not close an open waypoint popup.
+  createEffect(() => [ready(), props.waypoints] as const, ([mounted, waypoints]) => {
+    if (!mounted) return;
+    waypointsLayer.clearLayers();
     for (const waypoint of waypoints) L.circleMarker(position(waypoint), { pane: "minecraft-waypoints", renderer: waypointRenderer, className: "minecraft-waypoint-marker", radius: 7, color: "#20130d", weight: 2, fillColor: "#ffcd6e", fillOpacity: 1 })
       .bindTooltip(label(waypoint.name), { permanent: true, direction: "right", offset: [9, 0], pane: "minecraft-waypoints", className: "minecraft-waypoint-nameplate", opacity: 1 })
-      .bindPopup(waypointPopup(waypoint), { className: "minecraft-waypoint-popup" }).addTo(markers);
+      .bindPopup(waypointPopup(waypoint), { className: "minecraft-waypoint-popup" }).addTo(waypointsLayer);
   });
+  const playerMarker = (player: SquaremapPlayer) => {
+    const head = document.createElement("img");
+    head.className = "minecraft-player-head"; head.alt = ""; head.width = 20; head.height = 20;
+    head.referrerPolicy = "no-referrer";
+    const fallback = "/minecraft/map/images/icon/player.png";
+    head.src = settings.playerTracker.heads && player.uuid ? `https://mc-heads.net/avatar/${player.uuid}/16` : fallback;
+    head.addEventListener("error", () => { head.src = fallback; }, { once: true });
+    const marker = L.marker(position(player), { icon: L.divIcon({ html: head, className: "minecraft-player-marker", iconSize: [20, 20], iconAnchor: [10, 10] }), keyboard: false, title: player.name });
+    if (settings.playerTracker.nameplates) {
+      const details = document.createElement("div"); details.className = "minecraft-player-details";
+      const name = label(player.name); name.className = "minecraft-player-name"; details.append(name);
+      for (const [kind, value, enabled] of [["health", player.health, settings.playerTracker.health], ["armor", player.armor, settings.playerTracker.armor]] as const) {
+        if (!enabled || value === null) continue;
+        const stat = document.createElement("img"); stat.className = "minecraft-player-vital"; stat.src = `/minecraft/map/images/${kind}/${value}.png`; stat.alt = `${kind === "health" ? "Health" : "Armor"}: ${value} of 20`; stat.width = 80; stat.height = 8;
+        details.append(stat);
+      }
+      marker.bindTooltip(details, { permanent: true, direction: "right", offset: [12, 0], pane: "minecraft-player-nameplates", className: "minecraft-player-nameplate", opacity: 1 });
+    }
+    return marker;
+  };
+  // Players are polled every five seconds and usually only move. A marker is rebuilt when what it
+  // shows changes; otherwise it is moved, which keeps its head and vitals images and its nameplate.
   createEffect(() => [ready(), props.players] as const, ([mounted, players]) => {
     if (!mounted) return;
-    playersLayer.clearLayers();
-    if (!settings.playerTracker.enabled) return;
-    for (const player of players) {
-      const head = document.createElement("img");
-      head.className = "minecraft-player-head"; head.alt = ""; head.width = 20; head.height = 20;
-      head.referrerPolicy = "no-referrer";
-      const fallback = "/minecraft/map/images/icon/player.png";
-      head.src = settings.playerTracker.heads && player.uuid ? `https://mc-heads.net/avatar/${player.uuid}/16` : fallback;
-      head.addEventListener("error", () => { head.src = fallback; }, { once: true });
-      const marker = L.marker(position(player), { icon: L.divIcon({ html: head, className: "minecraft-player-marker", iconSize: [20, 20], iconAnchor: [10, 10] }), keyboard: false, title: player.name });
-      if (settings.playerTracker.nameplates) {
-        const details = document.createElement("div"); details.className = "minecraft-player-details";
-        const name = label(player.name); name.className = "minecraft-player-name"; details.append(name);
-        for (const [kind, value, enabled] of [["health", player.health, settings.playerTracker.health], ["armor", player.armor, settings.playerTracker.armor]] as const) {
-          if (!enabled || value === null) continue;
-          const stat = document.createElement("img"); stat.className = "minecraft-player-vital"; stat.src = `/minecraft/map/images/${kind}/${value}.png`; stat.alt = `${kind === "health" ? "Health" : "Armor"}: ${value} of 20`; stat.width = 80; stat.height = 8;
-          details.append(stat);
-        }
-        marker.bindTooltip(details, { permanent: true, direction: "right", offset: [12, 0], pane: "minecraft-player-nameplates", className: "minecraft-player-nameplate", opacity: 1 });
+    const present = new Set<string>();
+    if (settings.playerTracker.enabled) for (const player of players) {
+      const key = player.uuid ?? `name:${player.name}`, signature = JSON.stringify([player.name, player.health, player.armor]);
+      if (present.has(key)) continue;
+      present.add(key);
+      const current = playerMarkers.get(key), next = L.latLng(position(player));
+      if (current?.signature === signature) {
+        if (!current.marker.getLatLng().equals(next)) current.marker.setLatLng(next);
+        continue;
       }
-      marker.addTo(playersLayer);
+      if (current) playersLayer.removeLayer(current.marker);
+      playerMarkers.set(key, { marker: playerMarker(player).addTo(playersLayer), signature });
     }
+    for (const [key, entry] of playerMarkers) if (!present.has(key)) { playersLayer.removeLayer(entry.marker); playerMarkers.delete(key); }
   });
   createEffect(() => [ready(), props.point, props.measuring, props.measureStart, props.areaRegion, props.matchRegion] as const, ([mounted, point, measuring, start, areaRegion, matchRegion]) => {
     if (!mounted) return;
