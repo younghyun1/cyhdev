@@ -8,26 +8,20 @@ use crate::{
 
 type ReviewStep = (&'static str, fn(&Path) -> TaskResult<()>);
 
+/// Checks the formatting of every workspace package. With no hosted checks
+/// this is the only format gate, so it takes the member list from Cargo
+/// instead of naming packages: a new member is covered without an edit here.
+/// The vendored EU5 checkout is excluded from the workspace and stays out.
 pub(crate) fn run_format_check(root: &Path) -> TaskResult<()> {
-    run_command(
-        Command::new("cargo")
-            .args([
-                "fmt",
-                "--package",
-                "rust-be-template",
-                "--package",
-                "xtask",
-                "--package",
-                "minecraft-seed",
-                "--package",
-                "kcna-archive",
-                "--package",
-                "kcna-archive-core",
-                "--",
-                "--check",
-            ])
-            .current_dir(root),
-    )
+    run_command(&mut format_check_command(root))
+}
+
+pub(crate) fn format_check_command(root: &Path) -> Command {
+    let mut command = Command::new("cargo");
+    command
+        .args(["fmt", "--all", "--", "--check"])
+        .current_dir(root);
+    command
 }
 
 /// Package and feature selection for every native `cargo test` build.

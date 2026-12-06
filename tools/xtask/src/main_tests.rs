@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use super::{eu5_web, throughput_harness_command};
+use super::{eu5_web, review, throughput_harness_command};
 
 #[test]
 fn optimized_build_reports_an_uninitialized_eu5_submodule() {
@@ -46,6 +46,22 @@ fn eu5_browser_build_uses_development_profile_and_web_features() {
         ]
     );
     assert_eq!(command.get_current_dir(), Some(Path::new("/workspace")));
+}
+
+/// Naming packages left four workspace members unformatted; `--all` takes
+/// the member list from Cargo.
+#[test]
+fn format_gate_checks_every_workspace_member_from_the_root() {
+    let command = review::format_check_command(Path::new("/workspace"));
+    let arguments = command
+        .get_args()
+        .map(|argument| argument.to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+
+    assert_eq!(arguments, ["fmt", "--all", "--", "--check"]);
+    assert_eq!(command.get_current_dir(), Some(Path::new("/workspace")));
+    let manifest = include_str!("../../../Cargo.toml");
+    assert!(manifest.contains("exclude = [\"vendor/eu5-location-filter\"]"));
 }
 
 #[test]
