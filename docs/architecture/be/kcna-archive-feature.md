@@ -20,10 +20,10 @@ Reader routes are under `/api/kcna-archive` and administrator routes under `/api
 
 | Method and path | For | Purpose |
 | --- | --- | --- |
-| `GET /api/kcna-archive/search` | Readers | One page of results with highlighted snippets and facet counts. |
+| `GET /api/kcna-archive/search` | Readers | One page of results with highlighted snippets. The first page (`offset` 0) also carries the facet counts; they are the same for every page, so later pages leave them empty. |
 | `GET /api/kcna-archive/histogram` | Readers | Matches per year, month, or day bucket. |
 | `GET /api/kcna-archive/trends` | Readers | Counts for one to four repeated `term` values per bucket. |
-| `GET /api/kcna-archive/documents/{document_id}` | Readers | One document with optional `q` highlighting. |
+| `GET /api/kcna-archive/documents/{document_id}` | Readers | One document with optional `q` highlighting; `q` has the length bound of a search. |
 | `GET /api/kcna-archive/export` | Readers | Up to 10,000 results as `csv` (default) or `jsonl`, sent as an attachment. |
 | `GET /api/kcna-archive/access` | Any verified account | Whether the caller may read (`canRead`). |
 | `GET /api/admin/kcna-archive/status` | Superusers | Service state and, when a snapshot is loaded, its corpus summary. |
@@ -46,7 +46,7 @@ The service holds one of four states. `not_installed` means `snapshot.json` is a
 
 ## Bounds
 
-Queries run on the blocking pool under a 64-permit semaphore. That is well above what the listed readers produce, so they do not queue behind one another, and it still stops a runaway burst from taking every thread of the pool shared with image and password work. It is more than the server has cores, so it bounds threads, not processor time. The permit moves into the blocking task and is held until the work ends. The core crate bounds the rest: query text of 200 characters, pages of 100 results, a result window of 10,000, at most four trend terms, and 10,000 export rows. The `term` list is read one past the limit so an oversized request is rejected rather than truncated. Request bodies are capped at 1 KiB: reads take their parameters in the query string and the one body is a single account identifier. Listed accounts share the semaphore with superusers; there is no per-account limit, because the list holds only people the owner chose.
+Queries run on the blocking pool under a 64-permit semaphore. That is well above what the listed readers produce, so they do not queue behind one another, and it still stops a runaway burst from taking every thread of the pool shared with image and password work. It is more than the server has cores, so it bounds threads, not processor time. The permit moves into the blocking task and is held until the work ends. The core crate bounds the rest: query text of 200 characters, for a search and for the highlight query of a document alike, pages of 100 results, a result window of 10,000, at most four trend terms, and 10,000 export rows. The `term` list is read one past the limit so an oversized request is rejected rather than truncated. Request bodies are capped at 1 KiB: reads take their parameters in the query string and the one body is a single account identifier. Listed accounts share the semaphore with superusers; there is no per-account limit, because the list holds only people the owner chose.
 
 ## Errors
 

@@ -21,10 +21,9 @@ pub struct Filters {
     pub to: Option<Date>,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Sort {
     /// Best match first; newest first when there is no query text.
-    #[default]
     Relevance,
     Newest,
     Oldest,

@@ -107,6 +107,8 @@ pub struct ArchiveSearchResponse {
     pub offset: usize,
     pub limit: usize,
     pub items: Vec<ArchiveSearchItem>,
+    /// Counts over the whole result set. Filled on the first page (`offset` 0)
+    /// only: they are the same for every page, so later pages carry empty lists.
     pub facets: ArchiveFacets,
 }
 

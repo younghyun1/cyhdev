@@ -1,22 +1,20 @@
-//! Query execution over the index, whether mapped from disk or held in memory.
-
-use std::path::Path;
+//! Query execution over an index: the loaded snapshot, or the one a snapshot
+//! writer is updating.
 
 use tantivy::{
     DocAddress, Index, IndexReader, Order, ReloadPolicy, Searcher, TantivyDocument,
-    collector::{Count, TopDocs},
+    collector::{Collector, Count, TopDocs},
+    query::Query,
 };
 
 use crate::{
     error::{Result, search_error},
     search::{
-        collectors::{FacetCollector, FacetSelection, HistogramCollector},
-        fields::{
-            self, DATE, Fields, language_code, language_from_code, source_code, source_from_code,
-        },
+        collectors::{HistogramCollector, Nothing},
+        fields::{DATE, Fields},
         query::{self, Scope},
-        request::{Bucket, Facets, Filters, Histogram, Hit, Page, Sort},
-        stored,
+        request::{Bucket, Filters, Histogram, Hit, Page, Sort},
+        stored::{self, HitRef},
     },
 };
 
@@ -26,13 +24,6 @@ pub struct SearchEngine {
 }
 
 impl SearchEngine {
-    /// Opens the index on disk for reading. Commits made by an importer in
-    /// another process become visible without reopening.
-    pub fn open(directory: &Path) -> Result<Self> {
-        let (index, fields) = fields::open_or_create(directory)?;
-        Self::from_index(&index, fields, ReloadPolicy::OnCommitWithDelay)
-    }
-
     pub fn from_index(index: &Index, fields: Fields, policy: ReloadPolicy) -> Result<Self> {
         let reader = index
             .reader_builder()
@@ -64,6 +55,45 @@ impl SearchEngine {
         limit: usize,
     ) -> Result<Page> {
         let searcher = self.reader.searcher();
+        let (total, addresses, ()) =
+            self.addresses(&searcher, filters, sort, offset, limit, Nothing)?;
+        self.page(&searcher, total, addresses)
+    }
+
+    /// Calls `visit` with each of the first `limit` matches in `sort` order.
+    ///
+    /// One stored entry is decoded at a time and lent to the visitor, so a
+    /// caller that writes rows out holds neither the result set nor a copy of
+    /// any text. Stops at the first failure of the index or of the visitor.
+    pub fn for_each_hit(
+        &self,
+        filters: &Filters,
+        sort: Sort,
+        limit: usize,
+        mut visit: impl FnMut(&HitRef<'_>) -> Result<()>,
+    ) -> Result<()> {
+        let searcher = self.reader.searcher();
+        let (_, addresses, ()) = self.addresses(&searcher, filters, sort, 0, limit, Nothing)?;
+        for address in addresses {
+            let document = searcher
+                .doc::<TantivyDocument>(address)
+                .map_err(search_error)?;
+            visit(&stored::hit_ref(&document, &self.fields)?)?;
+        }
+        Ok(())
+    }
+
+    /// The total match count and the addresses of one page in `sort` order,
+    /// plus whatever `extra` collected over every match in the same pass.
+    pub(super) fn addresses<E: Collector>(
+        &self,
+        searcher: &Searcher,
+        filters: &Filters,
+        sort: Sort,
+        offset: usize,
+        limit: usize,
+        extra: E,
+    ) -> Result<(usize, Vec<DocAddress>, E::Fruit)> {
         let query = query::build(
             &self.fields,
             filters,
@@ -78,50 +108,21 @@ impl SearchEngine {
         let offset = offset.min(documents);
         let limit = limit.min(documents - offset);
         if limit == 0 {
-            let total = searcher.search(&query, &Count).map_err(search_error)?;
-            return Ok(Page {
-                total,
-                hits: Vec::new(),
-            });
+            let (total, extra) = searcher
+                .search(&query, &(Count, extra))
+                .map_err(search_error)?;
+            return Ok((total, Vec::new(), extra));
         }
         let top = || TopDocs::with_limit(limit).and_offset(offset);
-        // Without query text every score is equal, so relevance means newest.
         let by_date = |order| top().order_by_fast_field::<i64>(DATE, order);
-        let (total, addresses): (usize, Vec<DocAddress>) = match (sort, filters.clauses.is_empty())
-        {
-            (Sort::Relevance, false) => {
-                let (total, hits) = searcher
-                    .search(&query, &(Count, top().order_by_score()))
-                    .map_err(search_error)?;
-                (
-                    total,
-                    hits.into_iter().map(|(_, address)| address).collect(),
-                )
-            }
-            (Sort::Oldest, _) => {
-                let (total, hits) = searcher
-                    .search(&query, &(Count, by_date(Order::Asc)))
-                    .map_err(search_error)?;
-                (
-                    total,
-                    hits.into_iter().map(|(_, address)| address).collect(),
-                )
-            }
+        match (sort, filters.clauses.is_empty()) {
+            (Sort::Relevance, false) => ranked(searcher, &*query, top().order_by_score(), extra),
+            (Sort::Oldest, _) => ranked(searcher, &*query, by_date(Order::Asc), extra),
+            // Without query text every score is equal, so relevance means newest.
             (Sort::Newest, _) | (Sort::Relevance, true) => {
-                let (total, hits) = searcher
-                    .search(&query, &(Count, by_date(Order::Desc)))
-                    .map_err(search_error)?;
-                (
-                    total,
-                    hits.into_iter().map(|(_, address)| address).collect(),
-                )
+                ranked(searcher, &*query, by_date(Order::Desc), extra)
             }
-        };
-        let hits = addresses
-            .into_iter()
-            .map(|address| self.hit(&searcher, address))
-            .collect::<Result<Vec<_>>>()?;
-        Ok(Page { total, hits })
+        }
     }
 
     /// Counts matches per time bucket. Year and month buckets cover the whole
@@ -155,62 +156,18 @@ impl SearchEngine {
             .map(|(oldest, newest)| (oldest.date, newest.date)))
     }
 
-    /// Counts matches per language, source, and category.
-    pub fn facets(&self, filters: &Filters) -> Result<Facets> {
-        let searcher = self.reader.searcher();
-        let query = query::build(
-            &self.fields,
-            filters,
-            Scope {
-                dates: true,
-                facets: false,
-            },
-        )?;
-        let mask = |codes: Vec<u64>| {
-            (!codes.is_empty())
-                .then(|| codes.into_iter().fold(0_u64, |mask, code| mask | 1 << code))
-        };
-        let selection = FacetSelection {
-            languages: mask(
-                filters
-                    .languages
-                    .iter()
-                    .map(|value| language_code(*value))
-                    .collect(),
-            ),
-            sources: mask(
-                filters
-                    .sources
-                    .iter()
-                    .map(|value| source_code(*value))
-                    .collect(),
-            ),
-            category: filters.category.clone(),
-        };
-        let counts = searcher
-            .search(&query, &FacetCollector { selection })
-            .map_err(search_error)?;
-        let mut languages = counts
-            .languages
+    /// Decodes the stored entries of one page.
+    pub(super) fn page(
+        &self,
+        searcher: &Searcher,
+        total: usize,
+        addresses: Vec<DocAddress>,
+    ) -> Result<Page> {
+        let hits = addresses
             .into_iter()
-            .filter_map(|(code, count)| language_from_code(code).map(|value| (value, count)))
-            .collect::<Vec<_>>();
-        languages.sort_unstable_by_key(|(value, _)| language_code(*value));
-        let mut sources = counts
-            .sources
-            .into_iter()
-            .filter_map(|(code, count)| source_from_code(code).map(|value| (value, count)))
-            .collect::<Vec<_>>();
-        sources.sort_unstable_by_key(|(value, _)| source_code(*value));
-        let mut categories = counts.categories.into_iter().collect::<Vec<_>>();
-        categories.sort_unstable_by(|left, right| {
-            right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0))
-        });
-        Ok(Facets {
-            languages,
-            sources,
-            categories,
-        })
+            .map(|address| self.hit(searcher, address))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Page { total, hits })
     }
 
     fn hit(&self, searcher: &Searcher, address: DocAddress) -> Result<Hit> {
@@ -219,4 +176,22 @@ impl SearchEngine {
             .map_err(search_error)?;
         stored::hit(&document, &self.fields)
     }
+}
+
+/// Runs `query` under a ranking collector and keeps the match count and the
+/// page's addresses; the sort keys only served to order it.
+fn ranked<K, E: Collector>(
+    searcher: &Searcher,
+    query: &dyn Query,
+    top: impl Collector<Fruit = Vec<(K, DocAddress)>>,
+    extra: E,
+) -> Result<(usize, Vec<DocAddress>, E::Fruit)> {
+    let (total, hits, extra) = searcher
+        .search(query, &(Count, top, extra))
+        .map_err(search_error)?;
+    Ok((
+        total,
+        hits.into_iter().map(|(_, address)| address).collect(),
+        extra,
+    ))
 }

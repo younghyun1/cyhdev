@@ -41,8 +41,8 @@ pub enum ServiceError {
 pub struct Archive {
     engine: SearchEngine,
     manifest: Manifest,
-    /// Bytes of index held in memory, when it was loaded there.
-    memory_bytes: Option<u64>,
+    /// Bytes of index held in memory.
+    memory_bytes: u64,
 }
 
 impl Archive {
@@ -57,19 +57,7 @@ impl Archive {
         Ok(Self {
             engine,
             manifest,
-            memory_bytes: Some(loaded.bytes),
-        })
-    }
-
-    /// Opens the snapshot in `directory` through the page cache. Commits by a
-    /// collector running beside it become visible without reopening.
-    pub fn open_on_disk(directory: &Path) -> Result<Self, Error> {
-        let manifest = Manifest::read(directory)?;
-        let engine = SearchEngine::open(&index_directory(directory))?;
-        Ok(Self {
-            engine,
-            manifest,
-            memory_bytes: None,
+            memory_bytes: loaded.bytes,
         })
     }
 
@@ -77,16 +65,13 @@ impl Archive {
         &self.engine
     }
 
-    pub const fn manifest(&self) -> &Manifest {
-        &self.manifest
-    }
-
-    /// Bytes of index held in memory, when it was loaded there.
-    pub const fn memory_bytes(&self) -> Option<u64> {
+    /// Bytes of index held in memory.
+    pub const fn memory_bytes(&self) -> u64 {
         self.memory_bytes
     }
 
-    /// One page of results with snippets and facet counts.
+    /// One page of results with snippets. The first page also carries the
+    /// facet counts; later pages leave them empty.
     pub fn search(&self, params: &QueryParams) -> Result<SearchResponse, ServiceError> {
         let filters = params.filters()?;
         let sort = params.sort()?;
@@ -100,8 +85,18 @@ impl Archive {
                 facets: FacetGroups::default(),
             });
         }
-        let Page { total, hits } = self.engine.search(&filters, sort, offset, limit)?;
-        let facets = self.engine.facets(&filters)?;
+        // The counts describe the whole result set, so every page would carry
+        // the same ones. Counting visits every match; only the first page pays
+        // for it, and that is where a client reads them.
+        let (Page { total, hits }, facets) = if offset == 0 {
+            let (page, facets) = self
+                .engine
+                .search_with_facets(&filters, sort, offset, limit)?;
+            (page, facet_groups(facets))
+        } else {
+            let page = self.engine.search(&filters, sort, offset, limit)?;
+            (page, FacetGroups::default())
+        };
         Ok(SearchResponse {
             total,
             offset,
@@ -110,7 +105,7 @@ impl Archive {
                 .into_iter()
                 .map(|hit| item(hit, &filters.clauses))
                 .collect(),
-            facets: facet_groups(facets),
+            facets,
         })
     }
 
@@ -120,12 +115,12 @@ impl Archive {
         let bucket = params.bucket(&filters)?;
         if params.is_unsearchable(&filters) {
             return Ok(HistogramResponse {
-                bucket: bucket.name(),
+                bucket,
                 buckets: Vec::new(),
             });
         }
         Ok(HistogramResponse {
-            bucket: bucket.name(),
+            bucket,
             buckets: self
                 .engine
                 .histogram(&filters, bucket)?

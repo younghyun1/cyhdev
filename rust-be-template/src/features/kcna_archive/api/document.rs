@@ -29,7 +29,7 @@ use crate::{
     ),
     responses(
         (status = 200, description = "The document", body = ArchiveDocumentResponse),
-        (status = 400, description = "The id is not a UUID", body = CodeErrorResp),
+        (status = 400, description = "The id is not a UUID, or `q` is longer than 200 characters", body = CodeErrorResp),
         (status = 401, body = CodeErrorResp),
         (status = 403, body = CodeErrorResp),
         (status = 404, description = "No such document", body = CodeErrorResp),

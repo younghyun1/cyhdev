@@ -1,9 +1,8 @@
 //! Results of the read-only archive service.
 //!
-//! These are the service's own values. A host that exposes them over HTTP
-//! maps them to its transport types at its boundary.
+//! These are the service's own values and carry no wire format. A host that
+//! exposes them over HTTP maps them to its transport types at its boundary.
 
-use serde::Serialize;
 use serde_json::Value;
 
 use crate::{
@@ -12,10 +11,9 @@ use crate::{
 };
 
 /// A run of text, flagged when it matched the query.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 pub struct TextSegment {
     pub text: String,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub hit: bool,
 }
 
@@ -28,8 +26,7 @@ impl From<Segment> for TextSegment {
     }
 }
 
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug)]
 pub struct SearchItem {
     pub id: String,
     pub title: Vec<TextSegment>,
@@ -42,20 +39,20 @@ pub struct SearchItem {
     pub has_full_text: bool,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 pub struct FacetValue<T> {
     pub value: T,
     pub count: u64,
 }
 
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default)]
 pub struct FacetGroups {
     pub languages: Vec<FacetValue<Language>>,
     pub sources: Vec<FacetValue<Source>>,
     pub categories: Vec<FacetValue<String>>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 pub struct SearchResponse {
     pub total: usize,
     pub offset: usize,
@@ -64,32 +61,21 @@ pub struct SearchResponse {
     pub facets: FacetGroups,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 pub struct HistogramBucket {
     /// First day of the bucket, `YYYY-MM-DD`.
     pub start: String,
     pub count: u64,
 }
 
-impl Bucket {
-    /// Name of the bucket size in requests and responses.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Year => "year",
-            Self::Month => "month",
-            Self::Day => "day",
-        }
-    }
-}
-
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 pub struct HistogramResponse {
-    pub bucket: &'static str,
+    /// The bucket size the counts were taken in.
+    pub bucket: Bucket,
     pub buckets: Vec<HistogramBucket>,
 }
 
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug)]
 pub struct DocumentResponse {
     pub id: String,
     pub title: Vec<TextSegment>,
@@ -112,15 +98,14 @@ pub struct DocumentResponse {
     pub copies: Vec<CopyLink>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 pub struct TranslationLink {
     pub id: String,
     pub language: Language,
     pub title: String,
 }
 
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug)]
 pub struct CopyLink {
     pub id: String,
     pub source: Source,
@@ -128,9 +113,9 @@ pub struct CopyLink {
 }
 
 /// Term frequencies over time, as parallel arrays over `starts`.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 pub struct TrendsResponse {
-    pub bucket: &'static str,
+    pub bucket: Bucket,
     /// First day of each bucket, oldest first, with no gaps.
     pub starts: Vec<String>,
     /// Documents per bucket under the filters, regardless of text.
@@ -138,15 +123,14 @@ pub struct TrendsResponse {
     pub series: Vec<TrendSeries>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 pub struct TrendSeries {
     pub term: String,
     /// Documents per bucket that match the term.
     pub counts: Vec<u64>,
 }
 
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug)]
 pub struct StatusResponse {
     /// Documents stored in the collector's database when the snapshot was written.
     pub documents: u64,
@@ -161,8 +145,8 @@ pub struct StatusResponse {
     pub last_retrieved_at: Option<String>,
     /// RFC 3339 time the snapshot was written.
     pub snapshot_built_at: String,
-    /// Bytes of index held in memory; absent when the index is read from disk.
-    pub memory_bytes: Option<u64>,
+    /// Bytes of index held in memory.
+    pub memory_bytes: u64,
     pub languages: Vec<FacetValue<Language>>,
     pub sources: Vec<FacetValue<Source>>,
 }

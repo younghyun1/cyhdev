@@ -5,19 +5,19 @@ use time::{Date, macros::format_description};
 
 use crate::{
     search::request::{Bucket, Filters, Sort},
-    search_text,
+    search_text::{self, Clause},
     service::archive::ServiceError,
     types::{Language, Source},
 };
 
 /// Longest accepted query text, in characters.
-const MAX_QUERY_CHARS: usize = 200;
+pub(super) const MAX_QUERY_CHARS: usize = 200;
 const MAX_CATEGORY_CHARS: usize = 200;
-const MAX_PAGE_SIZE: usize = 100;
-const DEFAULT_PAGE_SIZE: usize = 50;
+pub(super) const MAX_PAGE_SIZE: usize = 100;
+pub(super) const DEFAULT_PAGE_SIZE: usize = 50;
 /// Deepest result position a page request may reach. Offset paging costs grow
 /// with depth, and narrowing the query is the way to see further results.
-const MAX_RESULT_WINDOW: usize = 10_000;
+pub(super) const MAX_RESULT_WINDOW: usize = 10_000;
 /// A day histogram over more days than this would be thousands of bars.
 const MAX_DAY_BUCKET_SPAN: i64 = 366;
 /// Ranges up to this many days default to day buckets.
@@ -44,9 +44,7 @@ pub struct QueryParams {
 impl QueryParams {
     /// Validates the filter parameters into a typed request.
     pub fn filters(&self) -> Result<Filters, ServiceError> {
-        if self.q.chars().count() > MAX_QUERY_CHARS {
-            return Err(ServiceError::BadRequest);
-        }
+        let clauses = clauses(&self.q)?;
         let category = match self.category.as_deref().map(str::trim) {
             None | Some("") => None,
             Some(name) if name.chars().count() <= MAX_CATEGORY_CHARS => Some(name.to_owned()),
@@ -60,7 +58,7 @@ impl QueryParams {
             return Err(ServiceError::BadRequest);
         }
         Ok(Filters {
-            clauses: search_text::query_clauses(&self.q),
+            clauses,
             languages: parse_list(self.lang.as_deref(), Language::from_code)?,
             sources: parse_list(self.source.as_deref(), Source::from_code)?,
             category,
@@ -124,6 +122,18 @@ impl QueryParams {
     }
 }
 
+/// Analyzes query text into clauses, refusing text over the length bound.
+///
+/// Matching costs clauses times lexemes, for a search and for marking a
+/// document alike, so every path that analyzes text a client sent goes
+/// through here and none can be handed an unbounded number of clauses.
+pub(crate) fn clauses(text: &str) -> Result<Vec<Clause>, ServiceError> {
+    if text.chars().count() > MAX_QUERY_CHARS {
+        return Err(ServiceError::BadRequest);
+    }
+    Ok(search_text::query_clauses(text))
+}
+
 fn parse_date(value: Option<&str>) -> Result<Option<Date>, ServiceError> {
     match value.map(str::trim) {
         None | Some("") => Ok(None),
@@ -148,148 +158,4 @@ fn parse_list<T>(
         .filter(|part| !part.is_empty())
         .map(|part| parse(part).ok_or(ServiceError::BadRequest))
         .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use time::macros::date;
-
-    use super::*;
-
-    fn params(pairs: &[(&str, &str)]) -> QueryParams {
-        let mut params = QueryParams::default();
-        for (key, value) in pairs {
-            let text = (*value).to_owned();
-            match *key {
-                "q" => params.q = text,
-                "lang" => params.lang = Some(text),
-                "source" => params.source = Some(text),
-                "category" => params.category = Some(text),
-                "from" => params.from = Some(text),
-                "to" => params.to = Some(text),
-                "sort" => params.sort = Some(text),
-                "bucket" => params.bucket = Some(text),
-                _ => {}
-            }
-        }
-        params
-    }
-
-    #[test]
-    fn parses_filters_into_typed_values() {
-        let filters = params(&[
-            ("q", "김정은 peace"),
-            ("lang", "kor, eng"),
-            ("source", "kcna_kp"),
-            ("category", " 국내소식 "),
-            ("from", "2026-09-01"),
-            ("to", "2026-11-21"),
-        ])
-        .filters();
-        assert!(filters.is_ok_and(|filters| {
-            filters.clauses.len() == 2
-                && filters.languages == [Language::Korean, Language::English]
-                && filters.sources == [Source::KcnaKp]
-                && filters.category.as_deref() == Some("국내소식")
-                && filters.from == Some(date!(2026 - 09 - 01))
-                && filters.to == Some(date!(2026 - 11 - 21))
-        }));
-    }
-
-    #[test]
-    fn sorts_newest_first_unless_asked_otherwise() {
-        assert!(matches!(params(&[]).sort(), Ok(Sort::Newest)));
-        assert!(matches!(params(&[("q", "평화")]).sort(), Ok(Sort::Newest)));
-        assert!(matches!(
-            params(&[("sort", "relevance")]).sort(),
-            Ok(Sort::Relevance)
-        ));
-        assert!(matches!(
-            params(&[("sort", "oldest")]).sort(),
-            Ok(Sort::Oldest)
-        ));
-    }
-
-    #[test]
-    fn rejects_malformed_filters() {
-        for bad in [
-            ("lang", "kor,xx"),
-            ("source", "elsewhere"),
-            ("from", "2026-9-1"),
-            ("from", "1800-01-01"),
-            ("sort", "random"),
-        ] {
-            let request = params(&[bad]);
-            assert!(
-                request.filters().is_err() || request.sort().is_err(),
-                "{bad:?}"
-            );
-        }
-        assert!(
-            params(&[("from", "2026-11-02"), ("to", "2026-11-01")])
-                .filters()
-                .is_err()
-        );
-        assert!(
-            params(&[("q", &"가".repeat(MAX_QUERY_CHARS + 1))])
-                .filters()
-                .is_err()
-        );
-    }
-
-    #[test]
-    fn detects_text_with_nothing_searchable() {
-        let punctuation = params(&[("q", " !?, ")]);
-        assert!(
-            punctuation
-                .filters()
-                .is_ok_and(|filters| punctuation.is_unsearchable(&filters))
-        );
-        let empty = params(&[]);
-        assert!(
-            empty
-                .filters()
-                .is_ok_and(|filters| !empty.is_unsearchable(&filters))
-        );
-    }
-
-    #[test]
-    fn bounds_the_result_window() {
-        let mut request = QueryParams::default();
-        assert_eq!(request.window().ok(), Some((0, DEFAULT_PAGE_SIZE)));
-        request.limit = Some(MAX_PAGE_SIZE + 1);
-        assert!(request.window().is_err());
-        request.limit = Some(0);
-        assert!(request.window().is_err());
-        request.limit = Some(50);
-        request.offset = Some(MAX_RESULT_WINDOW);
-        assert!(request.window().is_err());
-        request.offset = Some(MAX_RESULT_WINDOW - 50);
-        assert!(request.window().is_ok());
-    }
-
-    #[test]
-    fn chooses_a_bucket_that_fits_the_range() {
-        let range = |from: &str, to: &str| params(&[("from", from), ("to", to)]);
-        let bucket = |request: &QueryParams| {
-            request
-                .filters()
-                .and_then(|filters| request.bucket(&filters))
-                .ok()
-        };
-        assert_eq!(bucket(&params(&[])), Some(Bucket::Month));
-        assert_eq!(
-            bucket(&range("2026-09-01", "2026-11-21")),
-            Some(Bucket::Day)
-        );
-        assert_eq!(
-            bucket(&range("2020-01-01", "2026-11-21")),
-            Some(Bucket::Month)
-        );
-        let mut wide = range("2020-01-01", "2026-11-21");
-        wide.bucket = Some("day".to_owned());
-        assert_eq!(bucket(&wide), None);
-        wide.bucket = Some("year".to_owned());
-        assert_eq!(bucket(&wide), Some(Bucket::Year));
-    }
 }

@@ -17,7 +17,8 @@ use crate::{
     util::time::now::tokio_now,
 };
 
-/// Searches the snapshot and returns one page with snippets and facet counts.
+/// Searches the snapshot and returns one page with snippets. The first page
+/// (`offset` 0) also carries the facet counts.
 ///
 /// Answers 503 while the snapshot is not installed, loading, or failed; the
 /// error code says which, and the status endpoint reports the same state as a
@@ -70,8 +71,7 @@ pub async fn kcna_archive_histogram(
         .histogram(query.into())
         .await
         .map_err(map_archive_error)?;
-    let response = ArchiveHistogramResponse::try_from(result).map_err(map_archive_error)?;
-    Ok(http_resp(response, (), start))
+    Ok(http_resp(ArchiveHistogramResponse::from(result), (), start))
 }
 
 /// Compares how many documents mention each of up to four terms per bucket.
@@ -102,6 +102,5 @@ pub async fn kcna_archive_trends(
         .trends(query.into(), terms)
         .await
         .map_err(map_archive_error)?;
-    let response = ArchiveTrendsResponse::try_from(result).map_err(map_archive_error)?;
-    Ok(http_resp(response, (), start))
+    Ok(http_resp(ArchiveTrendsResponse::from(result), (), start))
 }

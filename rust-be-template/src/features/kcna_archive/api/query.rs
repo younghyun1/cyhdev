@@ -68,7 +68,8 @@ pub struct TrendTermsQuery {
 #[derive(Clone, Debug, Default, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct DocumentQuery {
-    /// Search text whose matches are marked in the title and body.
+    /// Search text whose matches are marked in the title and body, at most
+    /// 200 characters.
     pub q: Option<String>,
 }
 

@@ -4,8 +4,8 @@ use tantivy::tokenizer::{Token, TokenStream, Tokenizer};
 
 use crate::search_text;
 
-/// Feeds Tantivy the lexemes of the shared analyzer, so memory mode matches
-/// the same text as the PostgreSQL search vector.
+/// Feeds Tantivy the lexemes of the shared analyzer, so the index holds
+/// exactly the units that queries and highlighting are built from.
 #[derive(Clone, Default)]
 pub struct ArchiveTokenizer;
 

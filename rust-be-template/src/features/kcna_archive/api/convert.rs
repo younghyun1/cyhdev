@@ -1,13 +1,13 @@
 //! Explicit conversion from the core result models to the API contracts.
 
 use kcna_archive_core::{
+    search::request::Bucket,
     service::models::{
         DocumentResponse, FacetGroups, FacetValue, HistogramResponse, SearchItem, SearchResponse,
         StatusResponse, TextSegment, TrendsResponse,
     },
     types::{Language, PublicationPrecision, Source},
 };
-use tracing::error;
 
 use super::{
     document_dto::{ArchiveCopyLink, ArchiveDocumentResponse, ArchiveTranslationLink},
@@ -19,10 +19,7 @@ use super::{
     },
     status_dto::{ArchiveServiceState, ArchiveSnapshotStatus, ArchiveStatusResponse},
 };
-use crate::features::kcna_archive::{
-    error::ArchiveError,
-    service::state::{ArchiveStatus, ServiceState},
-};
+use crate::features::kcna_archive::service::state::{ArchiveStatus, ServiceState};
 
 impl From<Language> for ArchiveLanguage {
     fn from(language: Language) -> Self {
@@ -58,19 +55,12 @@ impl From<PublicationPrecision> for ArchivePrecision {
     }
 }
 
-/// The core reports bucket sizes by name; an unknown name is a contract break
-/// between the crates, so it is logged and reported as an internal failure.
-fn bucket(name: &str) -> Result<ArchiveBucket, ArchiveError> {
-    match name {
-        "year" => Ok(ArchiveBucket::Year),
-        "month" => Ok(ArchiveBucket::Month),
-        "day" => Ok(ArchiveBucket::Day),
-        other => {
-            error!(
-                bucket = other,
-                "KCNA archive returned an unknown bucket size"
-            );
-            Err(ArchiveError::Internal)
+impl From<Bucket> for ArchiveBucket {
+    fn from(bucket: Bucket) -> Self {
+        match bucket {
+            Bucket::Year => Self::Year,
+            Bucket::Month => Self::Month,
+            Bucket::Day => Self::Day,
         }
     }
 }
@@ -152,12 +142,10 @@ impl From<SearchResponse> for ArchiveSearchResponse {
     }
 }
 
-impl TryFrom<HistogramResponse> for ArchiveHistogramResponse {
-    type Error = ArchiveError;
-
-    fn try_from(response: HistogramResponse) -> Result<Self, ArchiveError> {
-        Ok(Self {
-            bucket: bucket(response.bucket)?,
+impl From<HistogramResponse> for ArchiveHistogramResponse {
+    fn from(response: HistogramResponse) -> Self {
+        Self {
+            bucket: response.bucket.into(),
             buckets: response
                 .buckets
                 .into_iter()
@@ -166,16 +154,14 @@ impl TryFrom<HistogramResponse> for ArchiveHistogramResponse {
                     count: bucket.count,
                 })
                 .collect(),
-        })
+        }
     }
 }
 
-impl TryFrom<TrendsResponse> for ArchiveTrendsResponse {
-    type Error = ArchiveError;
-
-    fn try_from(response: TrendsResponse) -> Result<Self, ArchiveError> {
-        Ok(Self {
-            bucket: bucket(response.bucket)?,
+impl From<TrendsResponse> for ArchiveTrendsResponse {
+    fn from(response: TrendsResponse) -> Self {
+        Self {
+            bucket: response.bucket.into(),
             starts: response.starts,
             totals: response.totals,
             series: response
@@ -186,7 +172,7 @@ impl TryFrom<TrendsResponse> for ArchiveTrendsResponse {
                     counts: series.counts,
                 })
                 .collect(),
-        })
+        }
     }
 }
 
@@ -249,7 +235,9 @@ impl From<StatusResponse> for ArchiveSnapshotStatus {
             newest_date: status.newest_date,
             last_retrieved_at: status.last_retrieved_at,
             snapshot_built_at: status.snapshot_built_at,
-            memory_bytes: status.memory_bytes,
+            // The contract keeps the field optional; a loaded snapshot always
+            // has a size.
+            memory_bytes: Some(status.memory_bytes),
             languages: language_facets(status.languages),
             sources: source_facets(status.sources),
         }

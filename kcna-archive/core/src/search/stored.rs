@@ -4,6 +4,7 @@ use tantivy::{
     TantivyDocument,
     schema::{Field, Value as _},
 };
+use time::Date;
 use uuid::Uuid;
 
 use crate::{
@@ -14,18 +15,32 @@ use crate::{
         },
         request::{CopyRef, Hit, StoredDocument},
     },
-    types::Source,
+    types::{Language, Source},
 };
+
+/// The fields of a result row, borrowed from one stored entry.
+///
+/// An export writes each row out and moves on, so it reads the title and the
+/// body in place; [`hit`] copies them for a result page that outlives the
+/// entry.
+#[derive(Clone, Debug)]
+pub struct HitRef<'a> {
+    pub id: Uuid,
+    pub title: &'a str,
+    pub body: Option<&'a str>,
+    pub date: Date,
+    pub language: Language,
+    /// Every source that published the article, the preferred copy's first.
+    pub sources: Vec<Source>,
+    pub category: Option<&'a str>,
+}
 
 fn missing(field: &str) -> Error {
     Error::Search(format!("indexed document lacks {field}"))
 }
 
-fn text(document: &TantivyDocument, field: Field) -> Option<String> {
-    document
-        .get_first(field)
-        .and_then(|value| value.as_str())
-        .map(str::to_owned)
+fn text(document: &TantivyDocument, field: Field) -> Option<&str> {
+    document.get_first(field).and_then(|value| value.as_str())
 }
 
 fn uuid(document: &TantivyDocument, field: Field) -> Option<Uuid> {
@@ -47,9 +62,9 @@ fn sources(document: &TantivyDocument, fields: &Fields) -> Result<Vec<Source>> {
     Ok(sources)
 }
 
-/// The fields a result row shows.
-pub fn hit(document: &TantivyDocument, fields: &Fields) -> Result<Hit> {
-    Ok(Hit {
+/// The fields a result row shows, read in place.
+pub fn hit_ref<'a>(document: &'a TantivyDocument, fields: &Fields) -> Result<HitRef<'a>> {
+    Ok(HitRef {
         id: uuid(document, fields.id).ok_or_else(|| missing("id"))?,
         title: text(document, fields.title).ok_or_else(|| missing("title"))?,
         body: text(document, fields.body),
@@ -68,16 +83,30 @@ pub fn hit(document: &TantivyDocument, fields: &Fields) -> Result<Hit> {
     })
 }
 
+/// The fields a result row shows.
+pub fn hit(document: &TantivyDocument, fields: &Fields) -> Result<Hit> {
+    let row = hit_ref(document, fields)?;
+    Ok(Hit {
+        id: row.id,
+        title: row.title.to_owned(),
+        body: row.body.map(str::to_owned),
+        date: row.date,
+        language: row.language,
+        sources: row.sources,
+        category: row.category.map(str::to_owned),
+    })
+}
+
 /// Everything the reader shows for one document.
 pub fn stored_document(document: &TantivyDocument, fields: &Fields) -> Result<StoredDocument> {
     let hit = hit(document, fields)?;
     let metadata = match text(document, fields.metadata) {
-        Some(json) => serde_json::from_str(&json)
+        Some(json) => serde_json::from_str(json)
             .map_err(|error| Error::Search(format!("stored metadata is not JSON: {error}")))?,
         None => serde_json::Value::Null,
     };
     let copies: Vec<CopyRef> = match text(document, fields.copies) {
-        Some(json) => serde_json::from_str(&json)
+        Some(json) => serde_json::from_str(json)
             .map_err(|error| Error::Search(format!("stored copies are not JSON: {error}")))?,
         None => Vec::new(),
     };
@@ -93,9 +122,11 @@ pub fn stored_document(document: &TantivyDocument, fields: &Fields) -> Result<St
             .ok_or_else(|| missing("precision"))?,
         language: hit.language,
         sources: hit.sources,
-        canonical_url: text(document, fields.url).ok_or_else(|| missing("url"))?,
+        canonical_url: text(document, fields.url)
+            .ok_or_else(|| missing("url"))?
+            .to_owned(),
         category: hit.category,
-        source_record_id: text(document, fields.record),
+        source_record_id: text(document, fields.record).map(str::to_owned),
         metadata,
         translation_group: uuid(document, fields.group),
         copies,

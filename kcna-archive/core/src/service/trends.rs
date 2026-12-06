@@ -80,7 +80,7 @@ pub fn trends(
         });
     }
     Ok(TrendsResponse {
-        bucket: bucket.name(),
+        bucket,
         totals: starts
             .iter()
             .map(|start| totals.get(start).copied().unwrap_or(0))

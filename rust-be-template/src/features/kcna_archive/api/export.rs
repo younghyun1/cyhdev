@@ -24,8 +24,8 @@ use crate::{
 /// This is a deliberate exception to the JSON envelope, like the other file
 /// and binary responses: the body is the file, sent with
 /// `Content-Disposition: attachment`. Errors keep the normal JSON envelope.
-/// The admin response policy adds `Cache-Control: no-store` because the text
-/// is not redistributable.
+/// The response layer of the reader routes adds `Cache-Control: no-store`,
+/// because the text is not redistributable.
 #[utoipa::path(
     get,
     path = "/api/kcna-archive/export",

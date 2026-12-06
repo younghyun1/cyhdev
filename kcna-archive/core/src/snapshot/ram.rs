@@ -32,7 +32,6 @@ const LOCK_PREFIX: &str = ".tantivy-";
 pub struct LoadedIndex {
     pub index: Index,
     pub bytes: u64,
-    pub files: usize,
 }
 
 /// Copies one file into the in-memory directory.
@@ -93,9 +92,5 @@ pub fn load(directory: &Path) -> Result<LoadedIndex> {
         )));
     }
     let index = Index::open(memory).map_err(search_error)?;
-    Ok(LoadedIndex {
-        index,
-        bytes,
-        files,
-    })
+    Ok(LoadedIndex { index, bytes })
 }
