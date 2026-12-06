@@ -5,7 +5,6 @@ use crate::{
         responses::response_data::http_resp,
     },
     errors::code_error::{CodeErrorResp, HandlerResponse},
-    features::accounts::domain::role::RoleType,
     features::photography::domain::social::PhotographCommentResponse,
     init::state::ServerState,
     util::time::now::tokio_now,
@@ -25,7 +24,6 @@ use uuid::Uuid;
 responses((status = 200, body = PhotographCommentResponse), (status = 401, body = CodeErrorResp), (status = 413, description = "Request body too large", body = CodeErrorResp), (status = 404, body = CodeErrorResp)))]
 pub async fn update_photograph_comment(
     Extension(requester_id): Extension<Uuid>,
-    Extension(_role_type): Extension<RoleType>,
     State(state): State<Arc<ServerState>>,
     Path((_photograph_id, comment_id)): Path<(Uuid, Uuid)>,
     BoundedJson(request): SocialJson<UpdatePhotographCommentRequest>,

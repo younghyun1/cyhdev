@@ -23,10 +23,6 @@ impl PhotographContext {
             _ => None,
         }
     }
-    #[allow(clippy::should_implement_trait)]
-    pub fn from_str(value: &str) -> Option<Self> {
-        Self::parse(value)
-    }
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]

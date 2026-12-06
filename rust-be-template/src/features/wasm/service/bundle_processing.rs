@@ -28,11 +28,9 @@ pub fn looks_like_html(data: &[u8]) -> bool {
     while index < data.len() && data[index].is_ascii_whitespace() {
         index += 1;
     }
-    let head = &data[index..];
-    head.starts_with(b"<!DOCTYPE")
-        || head.starts_with(b"<html")
-        || head.starts_with(b"<HTML")
-        || head.starts_with(b"<")
+    // Any markup start is accepted: a doctype, an `<html>` tag in either
+    // case, a comment, or a fragment.
+    data[index..].starts_with(b"<")
 }
 
 pub fn is_wasm_magic(data: &[u8]) -> bool {

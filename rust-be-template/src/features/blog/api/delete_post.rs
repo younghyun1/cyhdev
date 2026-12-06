@@ -10,7 +10,6 @@ use uuid::Uuid;
 use crate::{
     dto::responses::{blog::delete_post_response::DeletePostResponse, response_data::http_resp},
     errors::code_error::{CodeErrorResp, HandlerResponse},
-    features::accounts::domain::role::RoleType,
     init::state::ServerState,
     util::time::now::tokio_now,
 };
@@ -32,7 +31,6 @@ use super::error::{BlogOperation, map_blog_error};
 )]
 pub async fn delete_post(
     Extension(requester_id): Extension<Uuid>,
-    Extension(_role): Extension<RoleType>,
     State(state): State<Arc<ServerState>>,
     Path(post_id): Path<Uuid>,
 ) -> HandlerResponse<impl IntoResponse> {

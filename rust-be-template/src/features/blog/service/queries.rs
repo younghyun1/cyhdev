@@ -21,12 +21,6 @@ pub const BLOG_SEARCH_MAX_TAG_CHARS: usize = 64;
 const BLOG_LIST_MAX_PAGE: usize = 10_000;
 
 impl BlogService {
-    pub async fn recent_posts_for_compatibility(&self) -> Result<Vec<CachedPostInfo>, BlogError> {
-        self.repository
-            .recent_posts(super::cache_policy::BLOG_POST_CACHE_MAX_ENTRIES as i64)
-            .await
-    }
-
     pub async fn list_posts(
         &self,
         page: usize,
@@ -228,24 +222,6 @@ impl BlogService {
         .await;
         drop(search_query);
         self.hydrate_search(result, "tags").await
-    }
-
-    pub async fn search_tag(
-        &self,
-        tag: &str,
-        offset: usize,
-        limit: usize,
-    ) -> Result<(Vec<CachedPostInfo>, usize), BlogError> {
-        let (offset, limit) = validate_search_input(Some(tag), &[], offset, limit)?;
-        let search_query = self.search_index.lock_query().await;
-        let index = self.search_index.clone();
-        let tag = tag.to_owned();
-        let result = super::search::tasks::run_search_task(move || {
-            index.search_by_tag_paged(&tag, offset, limit)
-        })
-        .await;
-        drop(search_query);
-        self.hydrate_search(result, "tag").await
     }
 }
 

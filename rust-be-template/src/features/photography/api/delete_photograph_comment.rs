@@ -5,7 +5,6 @@ use crate::{
         response_data::http_resp,
     },
     errors::code_error::{CodeErrorResp, HandlerResponse},
-    features::accounts::domain::role::RoleType,
     init::state::ServerState,
     util::time::now::tokio_now,
 };
@@ -21,7 +20,6 @@ use uuid::Uuid;
 responses((status = 200, body = DeletePhotographCommentResponse), (status = 401, body = CodeErrorResp), (status = 404, body = CodeErrorResp)))]
 pub async fn delete_photograph_comment(
     Extension(requester_id): Extension<Uuid>,
-    Extension(_role_type): Extension<RoleType>,
     State(state): State<Arc<ServerState>>,
     Path((_photograph_id, comment_id)): Path<(Uuid, Uuid)>,
 ) -> HandlerResponse<impl IntoResponse> {

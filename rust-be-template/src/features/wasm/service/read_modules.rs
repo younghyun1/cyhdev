@@ -112,12 +112,14 @@ impl WasmService {
             None => return Ok(None),
         };
         let content_type = bundle.kind.content_type();
-        let serve_gzip = bundle.is_gzipped && accepts_gzip;
+        // Every stored bundle is gzip-compressed, so the client's answer alone
+        // selects the representation.
+        let serve_gzip = accepts_gzip;
         let etag = representation_tag(&bundle.digest, serve_gzip);
         if if_none_match.matches(&etag) {
             return Ok(Some(ServedWasm::NotModified { etag }));
         }
-        if bundle.is_gzipped && !accepts_gzip {
+        if !serve_gzip {
             let decompression = self.coordination.try_identity_decompression()?;
             let compressed = bundle.bytes;
             let bytes = tokio::task::spawn_blocking(move || {
@@ -140,7 +142,7 @@ impl WasmService {
         Ok(Some(ServedWasm::Body(ServedWasmBundle {
             bytes: bundle.bytes,
             content_type,
-            content_encoding_gzip: bundle.is_gzipped,
+            content_encoding_gzip: true,
             etag,
         })))
     }
@@ -157,7 +159,6 @@ impl WasmService {
             let digest = Arc::from(bundle_digest(&gz_bytes));
             CachedWasmBundle {
                 bytes: gz_bytes,
-                is_gzipped: true,
                 kind,
                 digest,
             }
@@ -205,7 +206,6 @@ async fn cached_bundle(gz_bytes: Vec<u8>) -> Result<CachedWasmBundle, WasmError>
     .map_err(WasmError::Bundle)?;
     Ok(CachedWasmBundle {
         bytes: Arc::from(gz_bytes.into_boxed_slice()),
-        is_gzipped: true,
         kind,
         digest: Arc::from(digest),
     })

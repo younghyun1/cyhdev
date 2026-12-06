@@ -176,9 +176,6 @@ impl From<&Post> for PostInfo {
     }
 }
 
-#[derive(Deserialize, Serialize, ToSchema)]
-pub struct PostMetadata {}
-
 pub enum PostLookup {
     Id(Uuid),
     Slug(String),

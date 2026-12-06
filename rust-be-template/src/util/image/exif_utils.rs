@@ -3,18 +3,12 @@ use exif::{In, Tag};
 use jiff::{Timestamp, civil};
 use std::{
     fs::File,
-    io::{BufRead, BufReader, Cursor, Seek},
+    io::{BufRead, BufReader, Seek},
     path::Path,
 };
 use tracing::{debug, warn};
 
 use crate::util::time::utc::from_utc_datetime;
-
-pub fn extract_exif_shot_at(image_bytes: &[u8]) -> Result<Option<Timestamp>> {
-    let mut cursor = Cursor::new(image_bytes);
-
-    extract_exif_shot_at_from_reader(&mut cursor)
-}
 
 /// Reads EXIF directly from a staged upload without cloning its encoded bytes.
 pub fn extract_exif_shot_at_from_path(path: &Path) -> Result<Option<Timestamp>> {
@@ -52,7 +46,8 @@ where
         .replace('T', " ")
         .replace(['-', '/'], ":");
 
-    // Now the string should look like "2024:11:27 23:39:00" regardless of input
+    // Whatever separators the file used, the value now reads
+    // "2024:11:27 23:39:00".
     let parts: Vec<&str> = clean_raw.split_whitespace().collect();
 
     if parts.len() != 2 {
@@ -69,8 +64,6 @@ where
     let time_parts: Vec<&str> = parts[1].split(':').collect();
 
     if date_parts.len() != 3 || time_parts.len() != 3 {
-        // This is where your error was happening.
-        // Now that we replaced '-' with ':', date_parts.len() should be 3.
         warn!(
             date_part_count = date_parts.len(),
             time_part_count = time_parts.len(),
@@ -80,7 +73,6 @@ where
         return Ok(None);
     }
 
-    // Attempt to parse numbers
     let year: i32 = date_parts[0].parse().map_err(|_| anyhow!("Invalid year"))?;
     let month: u32 = date_parts[1]
         .parse()
@@ -111,7 +103,10 @@ where
         _ => return Err(anyhow!("Time out of range")),
     };
 
-    // EXIF capture times carry no offset; they are interpreted as UTC.
+    // The capture time is the camera's wall clock. The separate offset tag
+    // (OffsetTimeOriginal) is not read, so the value is stored as if it were
+    // UTC: a floating local time, not an instant. Stored rows follow the same
+    // rule, so honouring the offset would need them rewritten first.
     let dt_utc: Timestamp =
         from_utc_datetime(date.to_datetime(time)).map_err(|_| anyhow!("Date out of range"))?;
 

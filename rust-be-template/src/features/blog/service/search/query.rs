@@ -13,12 +13,6 @@ use crate::features::blog::service::queries::{
 };
 
 impl PostSearchIndex {
-    /// Search posts by title using full-text search.
-    /// Returns up to `limit` matching post IDs.
-    pub fn search_by_title(&self, query_str: &str, limit: usize) -> anyhow::Result<Vec<Uuid>> {
-        Ok(self.search_by_title_paged(query_str, 0, limit)?.0)
-    }
-
     /// Search posts by title with pagination support.
     /// Returns (post_ids, total_matches).
     pub fn search_by_title_paged(
@@ -29,18 +23,6 @@ impl PostSearchIndex {
     ) -> anyhow::Result<(Vec<Uuid>, usize)> {
         let query = self.build_title_query(query_str)?;
         self.collect_post_ids(&*query, offset, limit)
-    }
-
-    /// Search posts by title and tags (all tags must match).
-    pub fn search_by_title_and_tags(
-        &self,
-        query_str: &str,
-        tags: &[String],
-        limit: usize,
-    ) -> anyhow::Result<Vec<Uuid>> {
-        Ok(self
-            .search_by_title_and_tags_paged(query_str, tags, 0, limit)?
-            .0)
     }
 
     /// Search posts by title and tags with pagination support (all tags must match).
@@ -175,36 +157,6 @@ impl PostSearchIndex {
         }
 
         Ok((results, total_matches))
-    }
-
-    /// Search posts by exact tag match.
-    /// Returns up to `limit` matching post IDs.
-    pub fn search_by_tag(&self, tag: &str, limit: usize) -> anyhow::Result<Vec<Uuid>> {
-        Ok(self.search_by_tag_paged(tag, 0, limit)?.0)
-    }
-
-    /// Search posts by exact tag match with pagination support.
-    /// Returns (post_ids, total_matches).
-    pub fn search_by_tag_paged(
-        &self,
-        tag: &str,
-        offset: usize,
-        limit: usize,
-    ) -> anyhow::Result<(Vec<Uuid>, usize)> {
-        if tag.chars().count() > BLOG_SEARCH_MAX_TAG_CHARS {
-            return Err(anyhow::anyhow!(
-                "tag query exceeds the bounded character limit"
-            ));
-        }
-        // Use exact term query for tags (lowercased)
-        let term = tantivy::Term::from_field_text(self.inner.tags_field, &tag.to_lowercase());
-        let query = TermQuery::new(term, IndexRecordOption::Basic);
-        self.collect_post_ids(&query, offset, limit)
-    }
-
-    /// Search posts by multiple tags (all tags must match).
-    pub fn search_by_tags(&self, tags: &[String], limit: usize) -> anyhow::Result<Vec<Uuid>> {
-        Ok(self.search_by_tags_paged(tags, 0, limit)?.0)
     }
 
     /// Search posts by multiple tags with pagination support (all tags must match).

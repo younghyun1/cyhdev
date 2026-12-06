@@ -12,7 +12,6 @@ use crate::{
         blog::delete_comment_response::DeleteCommentResponse, response_data::http_resp,
     },
     errors::code_error::{CodeErrorResp, HandlerResponse},
-    features::accounts::domain::role::RoleType,
     init::state::ServerState,
     util::time::now::tokio_now,
 };
@@ -37,7 +36,6 @@ use super::error::{BlogOperation, map_blog_error};
 )]
 pub async fn delete_comment(
     Extension(requester_id): Extension<Uuid>,
-    Extension(_role): Extension<RoleType>,
     State(state): State<Arc<ServerState>>,
     Path((_post_id, comment_id)): Path<(Uuid, Uuid)>,
 ) -> HandlerResponse<impl IntoResponse> {

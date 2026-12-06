@@ -29,8 +29,8 @@ pub struct NormalizedWasmBundle {
 
 #[derive(Clone)]
 pub struct CachedWasmBundle {
+    /// The gzip-compressed bundle, exactly as stored.
     pub bytes: Arc<[u8]>,
-    pub is_gzipped: bool,
     pub kind: WasmBundleKind,
     /// Digest of `bytes`, computed once when the bundle enters the cache.
     pub digest: Arc<str>,

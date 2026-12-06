@@ -184,7 +184,6 @@ mod tests {
     fn bundle(bytes: usize) -> CachedWasmBundle {
         CachedWasmBundle {
             bytes: Arc::from(vec![0_u8; bytes].into_boxed_slice()),
-            is_gzipped: true,
             kind: WasmBundleKind::WebAssembly,
             digest: Arc::from("digest"),
         }

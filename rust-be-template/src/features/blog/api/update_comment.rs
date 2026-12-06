@@ -13,7 +13,6 @@ use crate::{
         responses::response_data::http_resp,
     },
     errors::code_error::{CodeErrorResp, HandlerResponse},
-    features::accounts::domain::role::RoleType,
     features::blog::domain::comment::CommentResponse,
     init::state::ServerState,
     util::time::now::tokio_now,
@@ -43,7 +42,6 @@ use crate::util::extract::bounded_json::BoundedJson;
 )]
 pub async fn update_comment(
     Extension(requester_id): Extension<Uuid>,
-    Extension(_role): Extension<RoleType>,
     State(state): State<Arc<ServerState>>,
     Path((_post_id, comment_id)): Path<(Uuid, Uuid)>,
     BoundedJson(request): BlogSocialJson<UpdateCommentRequest>,

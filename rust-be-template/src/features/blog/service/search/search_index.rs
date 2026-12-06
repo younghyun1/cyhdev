@@ -1,13 +1,10 @@
-use std::collections::HashSet;
 use std::path::Path;
 use std::sync::{Arc, RwLock};
 
 use tantivy::{
     Index, IndexReader, IndexSettings, IndexWriter, TantivyDocument,
     directory::MmapDirectory,
-    schema::{
-        Field, IndexRecordOption, STORED, STRING, Schema, TextFieldIndexing, TextOptions, Value,
-    },
+    schema::{Field, IndexRecordOption, STORED, STRING, Schema, TextFieldIndexing, TextOptions},
 };
 use tracing::{info, warn};
 use uuid::Uuid;
@@ -24,7 +21,6 @@ pub(super) struct PostSearchIndexInner {
     pub(super) index: Index,
     pub(super) reader: IndexReader,
     pub(super) writer: RwLock<IndexWriter>,
-    pub(super) index_path: Option<std::path::PathBuf>,
     mutation: tokio::sync::RwLock<()>,
     // Schema fields
     pub(super) post_id_field: Field,
@@ -69,7 +65,6 @@ impl PostSearchIndex {
                 index,
                 reader,
                 writer: RwLock::new(writer),
-                index_path: None,
                 mutation: tokio::sync::RwLock::new(()),
                 post_id_field,
                 title_field,
@@ -124,7 +119,6 @@ impl PostSearchIndex {
                 index,
                 reader,
                 writer: RwLock::new(writer),
-                index_path: Some(path.to_path_buf()),
                 mutation: tokio::sync::RwLock::new(()),
                 post_id_field,
                 title_field,
@@ -153,45 +147,6 @@ impl PostSearchIndex {
             }
         }
         Ok(())
-    }
-
-    /// Get all post IDs currently in the index.
-    pub fn get_indexed_post_ids(&self) -> anyhow::Result<HashSet<Uuid>> {
-        let searcher = self.inner.reader.searcher();
-        let mut post_ids = HashSet::new();
-
-        for segment_reader in searcher.segment_readers() {
-            let store_reader = segment_reader.get_store_reader(1)?;
-            for doc_id in segment_reader.doc_ids_alive() {
-                if let Ok(doc) = store_reader.get::<TantivyDocument>(doc_id)
-                    && let Some(post_id_value) = doc.get_first(self.inner.post_id_field)
-                    && let Some(post_id_str) = post_id_value.as_str()
-                    && let Ok(uuid) = Uuid::parse_str(post_id_str)
-                {
-                    post_ids.insert(uuid);
-                }
-            }
-        }
-
-        Ok(post_ids)
-    }
-
-    /// Check if the index is coherent with a set of expected post IDs.
-    /// Returns (missing_from_index, extra_in_index).
-    pub fn check_coherence(
-        &self,
-        expected_post_ids: &HashSet<Uuid>,
-    ) -> anyhow::Result<(Vec<Uuid>, Vec<Uuid>)> {
-        let indexed_ids = self.get_indexed_post_ids()?;
-
-        let missing: Vec<Uuid> = expected_post_ids
-            .difference(&indexed_ids)
-            .copied()
-            .collect();
-
-        let extra: Vec<Uuid> = indexed_ids.difference(expected_post_ids).copied().collect();
-
-        Ok((missing, extra))
     }
 
     /// Index a single post. Call commit() after batch operations.
