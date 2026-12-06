@@ -15,7 +15,8 @@ import { markdownEditorExtensions, imageFiles } from "./markdown/editorExtension
 import { imageMarkdown, type UploadedImage } from "./markdown/formatting";
 import { TOOLS, type Tool } from "./markdown/tools";
 import { uploadPostImage, type ImageUploader } from "./markdown/uploadPostImage";
-import { t } from "../state/i18n";
+import { localeDirection } from "../i18n/locales";
+import { locale, t } from "../state/i18n";
 import { pageStyles } from "../styles/pageStyles";
 import { applyBlockDirections } from "../utils/blockDirections";
 import { renderMarkdownPreview } from "../utils/markdownPreview";
@@ -31,6 +32,12 @@ export interface MarkdownEditorOptions {
   readonly minHeight?: string;
   /** Stores a pasted, dropped, or chosen image; defaults to a post photograph upload. */
   readonly uploadImage?: ImageUploader;
+  /**
+   * Called with true when an image upload starts while none is running and
+   * with false when the last one ends, so a form can wait for its images. It
+   * is not called after the editor unmounts.
+   */
+  readonly onUploadingChange?: (uploading: boolean) => void;
 }
 
 interface MarkdownEditorProps {
@@ -56,6 +63,31 @@ const fromValueProp = Annotation.define<boolean>();
 
 const appleKeyboard =
   typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.userAgent);
+
+/**
+ * The letter of a Ctrl shortcut, or Command on Apple keyboards, read the way
+ * CodeMirror reads its Mod- bindings. A layout for another script reports its
+ * own character as the key, so the physical key names the letter then.
+ */
+function shortcutLetter(event: KeyboardEvent): string | undefined {
+  const modifier = appleKeyboard
+    ? event.metaKey && !event.ctrlKey
+    : event.ctrlKey && !event.metaKey;
+  if (!modifier || event.altKey || event.shiftKey) return undefined;
+  if (/^[a-z]$/i.test(event.key)) return event.key.toLowerCase();
+  return /^Key[A-Z]$/.test(event.code) ? event.code.slice(3).toLowerCase() : undefined;
+}
+
+/**
+ * Following a link in the preview would leave the page and lose the unsaved
+ * post, so preview links open in a new tab, which the router leaves alone.
+ */
+function openLinksInNewTab(container: HTMLElement): void {
+  for (const link of container.querySelectorAll("a[href]")) {
+    link.setAttribute("target", "_blank");
+    link.setAttribute("rel", "noopener noreferrer");
+  }
+}
 
 /** Visible and announced forms of a tool's shortcut, such as Ctrl+B and Control+B. */
 function shortcutText(letter: string): { readonly label: string; readonly aria: string } {
@@ -99,6 +131,19 @@ export default function MarkdownEditor(props: MarkdownEditorProps): JSX.Element 
   // made while the upload is in flight.
   const insertionPoints = new Map<number, number>();
   let nextInsertion = 0;
+  // Running uploads as a plain count, which is current within one event
+  // handler, where signal writes are not applied yet.
+  let running = 0;
+
+  const changeRunning = (delta: 1 | -1) => {
+    running += delta;
+    setUploads(running);
+    // Only the edges are reported: the first upload starting and the last ending.
+    const edge = delta > 0 ? running === 1 : running === 0;
+    if (edge) props.options?.onUploadingChange?.(running > 0);
+  };
+
+  const rightToLeft = () => localeDirection(locale()) === "rtl";
 
   const showsPreview = () => !narrow() || pane() === "preview";
   const previewHtml = createMemo(() =>
@@ -128,12 +173,14 @@ export default function MarkdownEditor(props: MarkdownEditorProps): JSX.Element 
     nextInsertion += 1;
     insertionPoints.set(id, position);
     setUploadFailed(false);
-    setUploads((count) => count + 1);
+    changeRunning(1);
     const upload = props.options?.uploadImage ?? uploadPostImage;
     let separator = "";
     try {
       // One at a time, so several files arrive in the order they were given.
       for (const image of images) {
+        // Once the editor is gone nothing can take the rest of the batch.
+        if (disposed) return;
         let uploaded: UploadedImage;
         try {
           uploaded = await upload(image);
@@ -147,12 +194,18 @@ export default function MarkdownEditor(props: MarkdownEditorProps): JSX.Element 
         if (!current || at === undefined) return;
         const text = separator + imageMarkdown(uploaded);
         current.dispatch({ changes: { from: at, insert: text }, userEvent: "input.paste" });
-        insertionPoints.set(id, at + text.length);
+        const end = at + text.length;
+        insertionPoints.set(id, end);
+        // Edits keep other uploads' points in front of text inserted at them,
+        // but a later paste at this same spot belongs after this image.
+        for (const [other, point] of insertionPoints) {
+          if (other > id && point === at) insertionPoints.set(other, end);
+        }
         separator = "\n";
       }
     } finally {
       insertionPoints.delete(id);
-      if (!disposed) setUploads((count) => count - 1);
+      if (!disposed) changeRunning(-1);
     }
   };
 
@@ -173,7 +226,9 @@ export default function MarkdownEditor(props: MarkdownEditorProps): JSX.Element 
   createEffect(
     () => previewHtml(),
     () => {
-      if (previewElement) applyBlockDirections(previewElement);
+      if (!previewElement) return;
+      applyBlockDirections(previewElement);
+      openLinksInNewTab(previewElement);
     },
   );
 
@@ -228,8 +283,20 @@ export default function MarkdownEditor(props: MarkdownEditorProps): JSX.Element 
     current.focus();
   };
 
-  /** Arrow keys move between toolbar buttons, mirrored when the page reads right to left. */
+  /**
+   * Arrow keys move between toolbar buttons, mirrored when the page reads right
+   * to left. The formatting shortcuts the buttons advertise work here as they
+   * do in the text, and are kept from the page, such as Ctrl+K from the
+   * command palette.
+   */
   const onToolbarKeyDown = (event: KeyboardEvent & { currentTarget: HTMLDivElement }) => {
+    const letter = shortcutLetter(event);
+    const shortcutTool = letter ? TOOLS.find((tool) => tool.shortcut === letter) : undefined;
+    if (shortcutTool) {
+      event.preventDefault();
+      runTool(shortcutTool);
+      return;
+    }
     const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button"));
     const index = buttons.findIndex((button) => button === document.activeElement);
     if (index < 0 || buttons.length === 0) return;
@@ -275,7 +342,12 @@ export default function MarkdownEditor(props: MarkdownEditorProps): JSX.Element 
       }}
     >
       <Show when={narrow()}>
-        <div class="markdown-editor-tabs" role="tablist" onKeyDown={onTabKeyDown}>
+        <div
+          class="markdown-editor-tabs"
+          role="tablist"
+          aria-labelledby={props.labelledBy}
+          onKeyDown={onTabKeyDown}
+        >
           <For each={PANES}>
             {(name) => (
               <button
@@ -328,7 +400,9 @@ export default function MarkdownEditor(props: MarkdownEditorProps): JSX.Element 
                   stroke-linejoin="round"
                   aria-hidden="true"
                 >
-                  <For each={tool.icon}>{(path) => <path d={path} />}</For>
+                  <For each={rightToLeft() && tool.rtlIcon ? tool.rtlIcon : tool.icon}>
+                    {(path) => <path d={path} />}
+                  </For>
                 </svg>
               </button>
             );

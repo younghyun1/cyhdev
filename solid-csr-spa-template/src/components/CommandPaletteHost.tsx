@@ -26,7 +26,8 @@ function modalDialogOpen(): boolean {
 /**
  * Owns the Ctrl/Command+K shortcut and mounts the lazily loaded palette. The
  * shortcut is ignored inside other text fields, where editors may bind it,
- * but still closes the palette from its own input. It also does not open the
+ * and when a control has already handled it, such as the post editor's
+ * toolbar making a link, but still closes the palette from its own input. It also does not open the
  * palette while another modal dialog owns the page: the palette would appear
  * beneath or beside that dialog and take the keyboard from an unfinished
  * confirmation.
@@ -34,7 +35,7 @@ function modalDialogOpen(): boolean {
 export default function CommandPaletteHost(): JSX.Element {
   onSettled(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!isPaletteShortcut(event)) return;
+      if (!isPaletteShortcut(event) || event.defaultPrevented) return;
       if (
         !commandPaletteOpen() &&
         (isEditable(event.target) || modalDialogOpen())

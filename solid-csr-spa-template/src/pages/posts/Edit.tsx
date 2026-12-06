@@ -61,6 +61,8 @@ export default function EditPostPage() {
   const [body, setBody] = createSignal("");
   const [isPublished, setIsPublished] = createSignal(true);
   const [isSubmitting, setIsSubmitting] = createSignal(false);
+  // A post saved while an image uploads would lose that image, so saving waits.
+  const [uploadingImages, setUploadingImages] = createSignal(false);
   const [load, setLoad] = createSignal<EditorLoad>({ kind: "loading" });
   const [submitError, setSubmitError] = createSignal<string | null>(null);
   const ready = () => {
@@ -122,6 +124,7 @@ export default function EditPostPage() {
 
   const handleSubmit = async (e: Event) => {
     e.preventDefault();
+    if (uploadingImages()) return;
     // Only a loaded post can be saved: an empty form must never replace it.
     const loaded = ready();
     if (!loaded) return;
@@ -238,7 +241,7 @@ export default function EditPostPage() {
                   value={body()}
                   onChange={setBody}
                   labelledBy={contentLabelId}
-                  options={{ height: "28rem" }}
+                  options={{ height: "28rem", onUploadingChange: setUploadingImages }}
                 />
               </div>
               {submitError() && (
@@ -247,7 +250,7 @@ export default function EditPostPage() {
               <div class="blog-form-actions flex gap-4 relative z-10">
                 <button
                   type="submit"
-                  disabled={isSubmitting()}
+                  disabled={isSubmitting() || uploadingImages()}
                   class={pageStyles.buttonPrimary}
                 >
                   {isSubmitting()

@@ -87,6 +87,27 @@ describe("command palette shortcut", () => {
     expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
   });
 
+  it("leaves a shortcut that a control on the page has already handled", async () => {
+    render(() => (
+      <>
+        <button type="button">Plain</button>
+        <button type="button" onKeyDown={(event) => event.preventDefault()}>
+          Link
+        </button>
+        <CommandPaletteHost />
+      </>
+    ));
+    // The palette opens from an ordinary control, so the listener is in place.
+    await waitFor(() => {
+      pressShortcut(screen.getByRole("button", { name: "Plain" }));
+      expect(commandPaletteOpen()).toBe(true);
+    });
+    closeCommandPalette();
+    flush();
+    pressShortcut(screen.getByRole("button", { name: "Link" }));
+    expect(commandPaletteOpen()).toBe(false);
+  });
+
   it("still opens beside a popover that is not modal", async () => {
     render(() => (
       <>

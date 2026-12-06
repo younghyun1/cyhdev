@@ -30,6 +30,11 @@ export interface Tool {
   readonly directional?: boolean;
   /** Stroked paths on a 24 by 24 grid; a zero-length path draws a dot. */
   readonly icon: readonly string[];
+  /**
+   * The icon drawn for right-to-left pages, for one that holds characters,
+   * which would read backwards if the left-to-right icon were mirrored.
+   */
+  readonly rtlIcon?: readonly string[];
 }
 
 const command = (run: StateCommand): ToolAction => ({ kind: "command", run });
@@ -96,8 +101,8 @@ export const TOOLS: readonly Tool[] = [
     id: "ordered_list",
     label: "markdown.ordered_list",
     action: command(toggleLinePrefix(ORDERED_LIST_PREFIX)),
-    directional: true,
     icon: ["M4 5l1.5-1v5", "M4 14.5a1.5 1.5 0 0 1 3 0c0 1.5-3 2-3 3.5h3", "M10 7h10", "M10 12h10", "M10 17h10"],
+    rtlIcon: ["M17 5l1.5-1v5", "M17 14.5a1.5 1.5 0 0 1 3 0c0 1.5-3 2-3 3.5h3", "M4 7h10", "M4 12h10", "M4 17h10"],
   },
   {
     id: "table",

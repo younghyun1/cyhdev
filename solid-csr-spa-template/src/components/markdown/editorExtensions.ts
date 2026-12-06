@@ -165,6 +165,10 @@ export function markdownEditorExtensions(hooks: MarkdownEditorHooks): Extension[
     }),
     EditorView.domEventHandlers({
       paste(event, view) {
+        // Word, Excel and LibreOffice put a picture of the copied text or cells
+        // beside the text, with an RTF copy that browsers expose as text/rtf.
+        // The writer meant the text, so CodeMirror pastes that instead.
+        if (Array.from(event.clipboardData?.types ?? []).includes("text/rtf")) return false;
         const images = imageFiles(event.clipboardData?.files, event.clipboardData?.items);
         if (images.length === 0) return false;
         event.preventDefault();
