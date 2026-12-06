@@ -27,12 +27,19 @@ export async function browser(name:string,scene:Scene):Promise<void> {
     const frame=scene.page.locator("iframe.eu5-locations-db-frame");
     await expect(frame).toBeVisible();
     expect(await frame.getAttribute("sandbox")).toContain("allow-scripts");
-    const canvas=scene.page.frameLocator("iframe.eu5-locations-db-frame").locator("#canvas");
+    const app=scene.page.frameLocator("iframe.eu5-locations-db-frame");
+    // iced replaces the page's canvas placeholder with a canvas of its own that has no id, and
+    // shows the search field, a real input placed over the canvas, once its first frame is laid
+    // out; the field becoming visible is the sign that the application has started.
+    const canvas=app.locator("canvas");
+    const search=app.locator("#eu5-search");
+    await expect(search).toBeVisible({timeout:30000});
     await expect(canvas).toBeVisible();
-    // Slint paints its interface into a canvas; DOM text cannot establish rendered content.
+    // The interface is painted into the canvas; DOM text cannot establish rendered content.
     await expect.poll(async()=> (await canvas.screenshot()).length,{timeout:30000}).toBeGreaterThan(5000);
     const populated=await canvas.screenshot();
-    await canvas.click({position:{x:320,y:30}});
+    // Typed key by key, so every keystroke runs the search as a visitor's would.
+    await search.click();
     await scene.page.keyboard.type("Stockholm");
     await expect.poll(async()=> (await canvas.screenshot()).length,{timeout:30000}).toBeLessThan(populated.length*0.85);
     if(process.env.CYHDEV_OPT_STAGE==="development") await canvas.screenshot({path:`${process.env.CYHDEV_OPT_RUN}/eu5-canvas.png`});
