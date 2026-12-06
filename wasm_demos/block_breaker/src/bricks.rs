@@ -61,9 +61,93 @@ pub(crate) fn brick_grid(width: f64, rows: usize, cols: usize) -> Vec<Brick> {
     bricks
 }
 
+/// Lays the level out again for a new viewport width. Each brick keeps
+/// whether it was broken: the grid has the same rows and columns at every
+/// width, so bricks correspond by index. With no previous level every brick
+/// is alive.
+pub(crate) fn relaid_grid(previous: &[Brick], width: f64, rows: usize, cols: usize) -> Vec<Brick> {
+    let mut bricks = brick_grid(width, rows, cols);
+    for (brick, old) in bricks.iter_mut().zip(previous) {
+        brick.alive = old.alive;
+    }
+    bricks
+}
+
+impl Brick {
+    pub(crate) fn center(&self) -> (f64, f64) {
+        (self.x + self.w * 0.5, self.y + self.h * 0.5)
+    }
+
+    /// Whether a ball of `radius` centred on `(x, y)` overlaps this brick.
+    pub(crate) fn touches(&self, x: f64, y: f64, radius: f64) -> bool {
+        let dx = x - x.clamp(self.x, self.x + self.w);
+        let dy = y - y.clamp(self.y, self.y + self.h);
+        dx * dx + dy * dy <= radius * radius
+    }
+
+    /// Whether a touching ball struck a vertical side, so its horizontal
+    /// velocity reverses. The ball entered along the axis on which it
+    /// overlaps the brick least.
+    pub(crate) fn struck_from_the_side(&self, x: f64, y: f64, radius: f64) -> bool {
+        let (center_x, center_y) = self.center();
+        let overlap_x = (self.w * 0.5 + radius) - (x - center_x).abs();
+        let overlap_y = (self.h * 0.5 + radius) - (y - center_y).abs();
+        overlap_x < overlap_y
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{BrickPalette, brick_grid};
+    use super::{BrickPalette, brick_grid, relaid_grid};
+
+    /// A resize used to rebuild the level with every brick alive while the
+    /// score stayed.
+    #[test]
+    fn relaid_grid_keeps_broken_bricks_broken_at_the_new_width() {
+        let mut bricks = brick_grid(1280.0, 6, 10);
+        for index in [0, 17, 59] {
+            bricks[index].alive = false;
+        }
+        let relaid = relaid_grid(&bricks, 800.0, 6, 10);
+        assert_eq!(relaid.len(), 60);
+        let broken: Vec<usize> = relaid
+            .iter()
+            .enumerate()
+            .filter(|(_, brick)| !brick.alive)
+            .map(|(index, _)| index)
+            .collect();
+        assert_eq!(broken, [0, 17, 59]);
+        assert!(relaid[1].w < bricks[1].w);
+        assert_eq!(relaid, {
+            let mut fresh = brick_grid(800.0, 6, 10);
+            for index in [0, 17, 59] {
+                fresh[index].alive = false;
+            }
+            fresh
+        });
+    }
+
+    #[test]
+    fn first_layout_has_every_brick_alive() {
+        let bricks = relaid_grid(&[], 1280.0, 6, 10);
+        assert_eq!(bricks, brick_grid(1280.0, 6, 10));
+    }
+
+    #[test]
+    fn ball_contact_and_struck_side_follow_the_overlap() {
+        let bricks = brick_grid(1280.0, 1, 1);
+        let brick = &bricks[0];
+        let (center_x, center_y) = brick.center();
+        // Just below the bottom edge: touching, and a vertical bounce.
+        let below = brick.y + brick.h + 9.0;
+        assert!(brick.touches(center_x, below, 10.0));
+        assert!(!brick.touches(center_x, below + 2.0, 10.0));
+        assert!(!brick.struck_from_the_side(center_x, below, 10.0));
+        // Just left of the left edge: a horizontal bounce.
+        let left = brick.x - 9.0;
+        assert!(brick.touches(left, center_y, 10.0));
+        assert!(brick.struck_from_the_side(left, center_y, 10.0));
+    }
 
     #[test]
     fn palette_matches_the_per_frame_format_it_replaces() {
