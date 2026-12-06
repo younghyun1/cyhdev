@@ -193,7 +193,8 @@ const PublicNavigation: Component<PublicNavigationProps> = (props) => {
 
   // An outside press, Escape, or focus leaving the open group closes it.
   // Escape returns focus to the group's button, which would otherwise be lost
-  // with the link that had it.
+  // with the link that had it. What counts as inside depends on the variant;
+  // see `toggle`.
   const dismissable = createDismissable({
     root: () => openRoot,
     trigger: () => openTrigger,
@@ -211,7 +212,13 @@ const PublicNavigation: Component<PublicNavigationProps> = (props) => {
     const wasOpen = openKey === key;
     close();
     if (wasOpen) return;
-    openRoot = root;
+    // The desktop panel floats over the page, so the group alone is inside. In
+    // the drawer the open group's links push every item below them down: if a
+    // press on one of those items closed the group, the item would move away
+    // before the press became a click, and the tap would land on another item
+    // or on nothing. There the whole list is inside, and opening another group
+    // still closes this one through `toggle`.
+    openRoot = props.variant === "mobile" ? (root.parentElement ?? root) : root;
     openTrigger = trigger;
     openKey = key;
     setOpenGroup(key);
