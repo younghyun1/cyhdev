@@ -1,4 +1,4 @@
-import { Show, createEffect, createSignal, onCleanup } from "solid-js";
+import { Show, createEffect, createSignal } from "solid-js";
 import { useLocation } from "@solidjs/router";
 import { isAuthenticated, sessionAnonymous, user } from "../state/auth";
 import { authApi } from "../services/all_api";
@@ -11,7 +11,9 @@ import type { UiTextKey } from "../i18n/keys";
 import { t } from "../state/i18n";
 import AdminNavigation from "./AdminNavigation";
 import MobileDrawer from "./MobileDrawer";
+import ProfileMenu from "./ProfileMenu";
 import PublicNavigation, { NAV_LINKS } from "./PublicNavigation";
+import { createDismissable } from "../utils/dismissable";
 import { createMediaQuery } from "../utils/mediaQuery";
 
 /** Phone titles for routes outside the navigation; anything else shows the site title. */
@@ -32,31 +34,27 @@ const TopBar = () => {
   const isMobile = createMediaQuery("(max-width: 767px)");
   const [menuOpen, setMenuOpen] = createSignal(false);
   const [sidebarOpen, setSidebarOpen] = createSignal(false);
-  let activeClickOutsideHandler: ((event: MouseEvent) => void) | null = null;
+  let menuRoot: HTMLDivElement | undefined;
+  let menuTrigger: HTMLButtonElement | undefined;
 
-  const removeClickOutsideHandler = () => {
-    if (!activeClickOutsideHandler) return;
-    window.removeEventListener("mousedown", activeClickOutsideHandler);
-    activeClickOutsideHandler = null;
+  // The profile menu closes the same way as the other header popovers: an
+  // outside press, Escape with focus back on the avatar, or focus moving on.
+  const menuDismissable = createDismissable({
+    root: () => menuRoot,
+    trigger: () => menuTrigger,
+    onDismiss: () => setMenuOpen(false),
+  });
+  const closeMenu = () => {
+    setMenuOpen(false);
+    menuDismissable.disarm();
   };
-
-  const handleMenuToggle = (event: MouseEvent) => {
-    event.preventDefault();
-    const willOpen = !menuOpen();
-    setMenuOpen(willOpen);
-    removeClickOutsideHandler();
-    if (!willOpen) return;
-    activeClickOutsideHandler = (outsideEvent: MouseEvent) => {
-      if (
-        !(outsideEvent.target as HTMLElement).closest(
-          ".profile-menu, .menu-toggle",
-        )
-      ) {
-        setMenuOpen(false);
-        removeClickOutsideHandler();
-      }
-    };
-    window.addEventListener("mousedown", activeClickOutsideHandler);
+  const toggleMenu = () => {
+    if (menuDismissable.armed()) {
+      closeMenu();
+      return;
+    }
+    setMenuOpen(true);
+    menuDismissable.arm();
   };
 
   const handleLogout = async () => {
@@ -66,18 +64,15 @@ const TopBar = () => {
       // Local authority must still be cleared if the session is already gone.
     }
     sessionAnonymous();
-    setMenuOpen(false);
+    closeMenu();
     setSidebarOpen(false);
   };
-
-  onCleanup(removeClickOutsideHandler);
 
   createEffect(
     () => location.pathname,
     () => {
       setSidebarOpen(false);
-      setMenuOpen(false);
-      removeClickOutsideHandler();
+      closeMenu();
     },
   );
 
@@ -209,13 +204,15 @@ const TopBar = () => {
                       {user()?.user_info?.user_email}
                     </span>
                   </div>
-                  <div class="relative">
+                  <div class="relative" ref={(element) => (menuRoot = element)}>
                     <button
+                      ref={(element) => (menuTrigger = element)}
+                      type="button"
                       class="menu-toggle profile-picture"
                       aria-label={t("top_bar.aria.open_user_menu")}
                       aria-haspopup="menu"
                       aria-expanded={menuOpen() ? "true" : "false"}
-                      onClick={handleMenuToggle}
+                      onClick={toggleMenu}
                     >
                       <img
                         src={
@@ -229,51 +226,10 @@ const TopBar = () => {
                       />
                     </button>
                     <Show when={menuOpen()}>
-                      <div
-                        class="profile-menu absolute end-0 mt-2 w-48 bg-surface/95 text-ink rounded-sm shadow-lg py-1 z-50 border border-line transition-colors duration-90"
-                        role="menu"
-                      >
-                        <a
-                          href="/edit-profile"
-                          role="menuitem"
-                          class="w-full text-start px-3 py-2 sm:px-4 sm:py-2 hover:bg-surface-2 rounded-sm flex items-center gap-2 text-xs sm:text-sm transition-colors duration-90"
-                        >
-                          <svg
-                            width="18"
-                            height="18"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="2"
-                            viewBox="0 0 24 24"
-                            aria-hidden="true"
-                          >
-                            <path d="M12 20h9" />
-                            <path d="M16.5 3.5a2.121 2.121 0 113 3L7 19l-4 1 1-4 12.5-12.5z" />
-                          </svg>
-                          {t("top_bar.profile.edit")}
-                        </a>
-                        <button
-                          type="button"
-                          role="menuitem"
-                          class="w-full text-start px-3 py-2 sm:px-4 sm:py-2 hover:bg-surface-2 rounded-sm flex items-center gap-2 text-xs sm:text-sm transition-colors duration-90"
-                          onClick={() => void handleLogout()}
-                        >
-                          {/* The exit arrow leaves toward the end edge, so it mirrors. */}
-                          <svg
-                            width="18"
-                            height="18"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="2"
-                            viewBox="0 0 24 24"
-                            class="rtl:-scale-x-100"
-                            aria-hidden="true"
-                          >
-                            <path d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a2 2 0 01-2 2h-3a2 2 0 01-2-2V7a2 2 0 012-2h3a2 2 0 012 2v1" />
-                          </svg>
-                          {t("top_bar.auth.logout")}
-                        </button>
-                      </div>
+                      <ProfileMenu
+                        onSelect={closeMenu}
+                        onLogout={() => void handleLogout()}
+                      />
                     </Show>
                   </div>
                 </div>

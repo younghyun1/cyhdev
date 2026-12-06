@@ -1,6 +1,7 @@
-import { Show, createSignal, onCleanup } from "solid-js";
+import { Show, createSignal } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { t } from "../state/i18n";
+import { createDismissable } from "../utils/dismissable";
 import AccentPicker from "./AccentPicker";
 import MotionToggle from "./MotionToggle";
 
@@ -15,41 +16,23 @@ export default function AppearanceMenu(): JSX.Element {
   let root: HTMLDivElement | undefined;
   let trigger: HTMLButtonElement | undefined;
 
-  const onPointerDown = (event: PointerEvent) => {
-    if (root && !root.contains(event.target as Node)) close();
-  };
-  const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key !== "Escape") return;
-    close();
-    trigger?.focus();
-  };
-  const removeListeners = () => {
-    window.removeEventListener("pointerdown", onPointerDown);
-    window.removeEventListener("keydown", onKeyDown);
-  };
-  const close = () => {
-    setOpen(false);
-    removeListeners();
-  };
+  const dismissable = createDismissable({
+    root: () => root,
+    trigger: () => trigger,
+    onDismiss: () => setOpen(false),
+  });
   const toggle = () => {
-    if (open()) {
-      close();
+    if (dismissable.armed()) {
+      setOpen(false);
+      dismissable.disarm();
       return;
     }
     setOpen(true);
-    window.addEventListener("pointerdown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown);
+    dismissable.arm();
   };
-  // No target means focus left the page or a native picker opened, not that the
-  // reader moved on.
-  const onFocusOut = (event: FocusEvent) => {
-    const next = event.relatedTarget;
-    if (open() && next instanceof Node && !root?.contains(next)) close();
-  };
-  onCleanup(removeListeners);
 
   return (
-    <div class="appearance-menu" ref={(element) => (root = element)} onFocusOut={onFocusOut}>
+    <div class="appearance-menu" ref={(element) => (root = element)}>
       <button
         ref={(element) => (trigger = element)}
         type="button"

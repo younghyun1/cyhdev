@@ -66,7 +66,8 @@ Policy: one decorative accent at a time. `ok`/`danger` are semantic only, so no 
 - Selection: `::selection` uses `--accent-soft`.
 - Grain: a fixed `body::before` SVG-noise overlay (2.5% light / 4% dark) above the ground, below content. The body ground also carries a non-fixed accent wash at the top of the first screen.
 - Header: `.site-header-glass` in `styles/header.css` is translucent paper with an 18px backdrop blur, a top specular highlight, and an accent seam; `prefers-reduced-transparency: reduce` restores opaque paper.
-- Appearance menu: the header button shows the active accent and opens a popover with the accent swatches and the animation switch; the mobile drawer carries the same two controls. Outside presses and Escape close it, and Escape returns focus to the button.
+- Appearance menu: the header button shows the active accent and opens a popover with the accent swatches and the animation switch; the mobile drawer carries the same two controls.
+- Header popovers: the appearance menu, each navigation group, and the profile menu close the same way through `src/utils/dismissable.ts`, which listens only while a popover is open. An outside press closes it, Escape closes it and returns focus to the control that opened it, and so does focus moving to an element outside it; a focus change with no target (a native color picker, another window) does not. Escape that a modal dialog has already handled is left alone, so the drawer still closes as a whole. The profile menu has the menu role, so it takes focus when it opens and the arrow, Home, and End keys move between its items.
 - Command palette: Ctrl+K or Command+K (ignored inside other text fields), the header search button, or the mobile drawer opens a lazily loaded combobox dialog over public pages, About subpages, theme, animation, and accent actions. It reuses the shared dialog lifecycle for focus containment and inert background.
 
 ## Motion

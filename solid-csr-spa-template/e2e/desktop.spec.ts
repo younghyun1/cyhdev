@@ -46,6 +46,50 @@ test("desktop navigation and profile menu retain their interactions", async ({
   await expect(menu).toBeHidden();
 });
 
+test("header popovers close on Escape or when focus moves on, and return focus", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installApiMocks(page, "superuser");
+  await page.goto("/");
+
+  const about = page.getByRole("button", { name: "About" });
+  const panel = page.locator(".site-nav-panel");
+  await about.click();
+  await panel.getByRole("link", { name: "About Me" }).focus();
+  await page.keyboard.press("Escape");
+  await expect(panel).toBeHidden();
+  await expect(about).toBeFocused();
+  await about.click();
+  await panel.getByRole("link").last().focus();
+  await page.keyboard.press("Tab");
+  await expect(panel).toBeHidden();
+
+  const profile = page.locator(".menu-toggle");
+  const menu = page.getByRole("menu");
+  const edit = menu.getByRole("menuitem", { name: "Edit Profile" });
+  const logout = menu.getByRole("menuitem", { name: "Logout" });
+  await profile.click();
+  await expect(edit).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(logout).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(edit).toBeFocused();
+  await page.keyboard.press("End");
+  await expect(logout).toBeFocused();
+  await page.keyboard.press("Home");
+  await expect(edit).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  await expect(profile).toBeFocused();
+
+  await profile.click();
+  await expect(edit).toBeFocused();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Tab");
+  await expect(menu).toBeHidden();
+});
+
 test("desktop editor, modal, table, chart, and authentication views stay functional", async ({
   page,
 }) => {

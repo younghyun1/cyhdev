@@ -4,11 +4,11 @@ import {
   type Component,
   createSignal,
   createUniqueId,
-  onSettled,
 } from "solid-js";
 
 import type { UiTextKey } from "../i18n/keys";
 import { t } from "../state/i18n";
+import { createDismissable } from "../utils/dismissable";
 import { ARCHIVE_PATH } from "../utils/kcna_archive/routes";
 import { canViewArchive } from "./kcna_archive/access";
 
@@ -99,42 +99,134 @@ type PublicNavigationProps = {
   onNavigate?: () => void;
 };
 
+type NavigationGroupProps = {
+  group: NavGroup;
+  variant: "desktop" | "mobile";
+  isActive: (href: string) => boolean;
+  open: boolean;
+  /** The group's button was pressed; the navigation decides what opens. */
+  onToggle: (root: HTMLElement, trigger: HTMLElement) => void;
+  /** One of the group's links was followed. */
+  onFollow: () => void;
+};
+
+/** One group: its button and, while open, its links. */
+const NavigationGroup: Component<NavigationGroupProps> = (props) => {
+  const panelId = createUniqueId();
+  let root: HTMLLIElement | undefined;
+  let trigger: HTMLButtonElement | undefined;
+  const active = () =>
+    visibleGroupLinks(props.group).some((link) => props.isActive(link.href));
+
+  return (
+    <li
+      ref={(element) => (root = element)}
+      class={props.variant === "desktop" ? "site-nav-cell" : ""}
+    >
+      <button
+        ref={(element) => (trigger = element)}
+        type="button"
+        aria-expanded={props.open ? "true" : "false"}
+        aria-controls={panelId}
+        onClick={() => {
+          if (root && trigger) props.onToggle(root, trigger);
+        }}
+        class={
+          props.variant === "desktop"
+            ? [
+                "site-nav-control site-nav-control--group",
+                active() && "site-nav-control--active",
+              ]
+            : [
+                "w-full cursor-pointer appearance-none border-0 bg-transparent px-4 py-2 text-start font-mono text-sm rounded-sm transition-colors after:ms-1 after:content-['▾']",
+                active()
+                  ? "text-ink bg-surface-2 border-s-2 border-accent"
+                  : "text-ink-muted hover:text-ink hover:bg-surface-2",
+              ]
+        }
+      >
+        <span class={props.variant === "desktop" ? "site-nav-label" : undefined}>
+          {t(props.group.labelKey)}
+        </span>
+      </button>
+      <Show when={props.open}>
+        <ul
+          id={panelId}
+          class={
+            props.variant === "desktop"
+              ? "site-nav-panel"
+              : "mt-1 space-y-1 ps-3"
+          }
+        >
+          <For each={visibleGroupLinks(props.group)}>
+            {(link) => (
+              <li>
+                <a
+                  href={link.href}
+                  aria-current={props.isActive(link.href) ? "page" : undefined}
+                  class={[
+                    "block truncate rounded-sm px-3 py-2 font-mono text-sm transition-colors",
+                    props.isActive(link.href)
+                      ? "bg-surface-2 text-ink"
+                      : "text-ink-muted hover:bg-surface-2 hover:text-ink",
+                  ]}
+                  onClick={() => props.onFollow()}
+                >
+                  {t(link.labelKey)}
+                </a>
+              </li>
+            )}
+          </For>
+        </ul>
+      </Show>
+    </li>
+  );
+};
+
 const PublicNavigation: Component<PublicNavigationProps> = (props) => {
-  const navigationId = createUniqueId();
+  // At most one group is open. The plain variable is what the handlers read,
+  // because a signal write is readable only after the next flush.
+  let openKey: UiTextKey | null = null;
   const [openGroup, setOpenGroup] = createSignal<UiTextKey | null>(null);
-  const close = () => setOpenGroup(null);
+  let openRoot: HTMLElement | undefined;
+  let openTrigger: HTMLElement | undefined;
+
+  // An outside press, Escape, or focus leaving the open group closes it.
+  // Escape returns focus to the group's button, which would otherwise be lost
+  // with the link that had it.
+  const dismissable = createDismissable({
+    root: () => openRoot,
+    trigger: () => openTrigger,
+    onDismiss: () => {
+      openKey = null;
+      setOpenGroup(null);
+    },
+  });
+  const close = () => {
+    dismissable.disarm();
+    openKey = null;
+    setOpenGroup(null);
+  };
+  const toggle = (key: UiTextKey, root: HTMLElement, trigger: HTMLElement) => {
+    const wasOpen = openKey === key;
+    close();
+    if (wasOpen) return;
+    openRoot = root;
+    openTrigger = trigger;
+    openKey = key;
+    setOpenGroup(key);
+    dismissable.arm();
+  };
   const navigate = () => {
     close();
     props.onNavigate?.();
   };
 
-  onSettled(() => {
-    const closeOutside = (event: PointerEvent) => {
-      const owner =
-        event.target instanceof Element
-          ? event.target.closest<HTMLElement>("[data-public-navigation]")
-          : null;
-      if (owner?.dataset.publicNavigation !== navigationId) close();
-    };
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") close();
-    };
-    document.addEventListener("pointerdown", closeOutside);
-    document.addEventListener("keydown", closeOnEscape);
-    return () => {
-      document.removeEventListener("pointerdown", closeOutside);
-      document.removeEventListener("keydown", closeOnEscape);
-    };
-  });
-
   return (
     <For each={NAV_ITEMS}>
       {(item) =>
         item.kind === "link" ? (
-          <li
-            data-public-navigation={navigationId}
-            class={props.variant === "desktop" ? "site-nav-cell" : ""}
-          >
+          <li class={props.variant === "desktop" ? "site-nav-cell" : ""}>
             <a
               href={item.link.href}
               aria-current={props.isActive(item.link.href) ? "page" : undefined}
@@ -159,68 +251,14 @@ const PublicNavigation: Component<PublicNavigationProps> = (props) => {
             </a>
           </li>
         ) : (
-          <li
-            data-public-navigation={navigationId}
-            class={props.variant === "desktop" ? "site-nav-cell" : ""}
-          >
-            <button
-              type="button"
-              aria-expanded={openGroup() === item.labelKey ? "true" : "false"}
-              aria-controls={`${navigationId}-${item.labelKey}`}
-              onClick={() => {
-                setOpenGroup((current) =>
-                  current === item.labelKey ? null : item.labelKey,
-                );
-              }}
-              class={
-                props.variant === "desktop"
-                  ? [
-                      "site-nav-control site-nav-control--group",
-                      visibleGroupLinks(item).some((link) => props.isActive(link.href)) && "site-nav-control--active",
-                    ]
-                  : [
-                      "w-full cursor-pointer appearance-none border-0 bg-transparent px-4 py-2 text-start font-mono text-sm rounded-sm transition-colors after:ms-1 after:content-['▾']",
-                      visibleGroupLinks(item).some((link) => props.isActive(link.href))
-                        ? "text-ink bg-surface-2 border-s-2 border-accent"
-                        : "text-ink-muted hover:text-ink hover:bg-surface-2",
-                    ]
-              }
-            >
-              <span class={props.variant === "desktop" ? "site-nav-label" : undefined}>
-                {t(item.labelKey)}
-              </span>
-            </button>
-            <Show when={openGroup() === item.labelKey}>
-              <ul
-                id={`${navigationId}-${item.labelKey}`}
-                class={
-                  props.variant === "desktop"
-                    ? "site-nav-panel"
-                    : "mt-1 space-y-1 ps-3"
-                }
-              >
-                <For each={visibleGroupLinks(item)}>
-                  {(link) => (
-                    <li>
-                      <a
-                        href={link.href}
-                        aria-current={props.isActive(link.href) ? "page" : undefined}
-                        class={[
-                          "block truncate rounded-sm px-3 py-2 font-mono text-sm transition-colors",
-                          props.isActive(link.href)
-                            ? "bg-surface-2 text-ink"
-                            : "text-ink-muted hover:bg-surface-2 hover:text-ink",
-                        ]}
-                        onClick={navigate}
-                      >
-                        {t(link.labelKey)}
-                      </a>
-                    </li>
-                  )}
-                </For>
-              </ul>
-            </Show>
-          </li>
+          <NavigationGroup
+            group={item}
+            variant={props.variant}
+            isActive={props.isActive}
+            open={openGroup() === item.labelKey}
+            onToggle={(root, trigger) => toggle(item.labelKey, root, trigger)}
+            onFollow={navigate}
+          />
         )
       }
     </For>
