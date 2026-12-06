@@ -61,9 +61,6 @@ export default function Photographs(props: RouteSectionProps) {
   const [numColumns, setNumColumns] = createSignal(1);
 
   // Modals
-  const [selectedPhoto, setSelectedPhoto] = createSignal<PhotographItem | null>(
-    null,
-  );
   const [showUpload, setShowUpload] = createSignal(false);
 
   // Selection Mode State
@@ -110,49 +107,53 @@ export default function Photographs(props: RouteSectionProps) {
   const openPhoto = (id: string) => navigate(`/photographs/${id}`);
   const closePhoto = () => navigate("/photographs");
 
+  // Resolve the route id to a photo once per route change: the already-loaded
+  // list's entry when it has one (so prev/next is instant), else nothing until
+  // the detail read below answers. The list is deliberately read without
+  // tracking, so an infinite-scroll append or a reload of the grid neither
+  // swaps the open photograph nor refetches it.
+  const routed = createMemo(() => {
+    const id = detailId();
+    if (!id) return null;
+    const listed = untrack(photos).find((p) => p.photograph_id === id);
+    return { id, listed: listed ?? null };
+  });
+
   // The detail a cold deep link fetched to find its photograph. Reading a
   // detail counts a view, so the social block is handed this response instead
-  // of asking again. It is dropped on every route change: a later visit to
-  // the same photograph is a new view with fresh votes and comments.
+  // of asking again. It resets with every route change: a later visit to the
+  // same photograph is a new view with fresh votes and comments.
   const [coldDetail, setColdDetail] = createSignal<ReadPhotographResponse | null>(
-    null,
-  );
-
-  // Resolve the route id to a photo: prefer the already-loaded list (so prev/next
-  // is instant), else fetch the detail for a cold deep-link. Tracks detailId only
-  // (photos read in the untracked apply phase) to avoid refetching on every
-  // infinite-scroll append.
-  createEffect(
-    () => detailId(),
-    (id) => {
-      setColdDetail(null);
-      if (!id) {
-        setSelectedPhoto(null);
-        return;
-      }
-      const inList = untrack(photos).find((p) => p.photograph_id === id);
-      if (inList) {
-        setSelectedPhoto(inList);
-        return;
-      }
-      setSelectedPhoto(null);
-      let cancelled = false;
-      photographyApi
-        .getPhotographDetail(id)
-        .then((resp) => {
-          if (cancelled) return;
-          setColdDetail(resp.data);
-          setSelectedPhoto(resp.data.photograph);
-        })
-        .catch((err: unknown) => {
-          console.error("Failed to load photograph detail:", err);
-          if (!cancelled) navigate("/photographs", { replace: true });
-        });
-      return () => {
-        cancelled = true;
-      };
+    () => {
+      routed();
+      return null;
     },
   );
+
+  // Derived rather than written by the route effect, so the viewer opens and
+  // closes in the same render as the address that names it.
+  const selectedPhoto = createMemo<PhotographItem | null>(() => {
+    const route = routed();
+    if (!route) return null;
+    return route.listed ?? coldDetail()?.photograph ?? null;
+  });
+
+  createEffect(routed, (route) => {
+    if (!route || route.listed) return;
+    let cancelled = false;
+    photographyApi
+      .getPhotographDetail(route.id)
+      .then((resp) => {
+        if (!cancelled) setColdDetail(resp.data);
+      })
+      .catch((err: unknown) => {
+        console.error("Failed to load photograph detail:", err);
+        if (!cancelled) navigate("/photographs", { replace: true });
+      });
+    return () => {
+      cancelled = true;
+    };
+  });
 
   // --- Layout Logic: month-year segments, each a masonry block ---
   interface PhotoSegment {
@@ -242,6 +243,21 @@ export default function Photographs(props: RouteSectionProps) {
     return () => window.removeEventListener("resize", updateColumns);
   });
 
+  // The sentinel below the grid asks for the next page when it scrolls into
+  // view. An IntersectionObserver reports only crossings, so a page too short
+  // to push the sentinel out of view would stall the gallery; observing it
+  // again after a page lands makes the observer report where the sentinel is
+  // now, and the next page loads while it is still in view. A failed page is
+  // not observed again, so a failing server is not asked in a loop; scrolling
+  // away and back asks again.
+  let sentinelEl: HTMLElement | null = null;
+  let sentinelObserver: IntersectionObserver | null = null;
+  const observeSentinelAgain = () => {
+    if (!sentinelObserver || !sentinelEl) return;
+    sentinelObserver.unobserve(sentinelEl);
+    sentinelObserver.observe(sentinelEl);
+  };
+
   // Load photos. The plain flag guards re-entrancy: loading() alone is not
   // enough under microtask batching (a second sync call would still read false).
   let fetchInFlight = false;
@@ -249,6 +265,7 @@ export default function Photographs(props: RouteSectionProps) {
     if (fetchInFlight || loading() || !hasMore()) return;
     fetchInFlight = true;
     setLoading(true);
+    let morePages = false;
     try {
       const resp = await photographyApi.getPhotographs(page(), pageSize);
       const data: GetPhotographsResponse = resp.data;
@@ -259,6 +276,7 @@ export default function Photographs(props: RouteSectionProps) {
         setPhotos((prev) => [...prev, ...data.items]);
         setPage((p) => p + 1);
         setHasMore(data.pagination.has_next);
+        morePages = data.pagination.has_next;
       }
     } catch (err: unknown) {
       console.error("Failed to fetch photos:", err);
@@ -267,10 +285,10 @@ export default function Photographs(props: RouteSectionProps) {
       fetchInFlight = false;
       setLoading(false);
     }
+    if (morePages) observeSentinelAgain();
   };
 
   // Initial load
-  let sentinelEl: HTMLElement | null = null;
   onSettled(() => {
     void fetchPhotos();
     const observer = new IntersectionObserver(
@@ -281,28 +299,16 @@ export default function Photographs(props: RouteSectionProps) {
       },
       { threshold: 0.5 },
     );
+    sentinelObserver = observer;
 
     sentinelEl = document.getElementById("scroll-sentinel");
     if (sentinelEl) observer.observe(sentinelEl);
 
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      sentinelObserver = null;
+    };
   });
-
-  // Re-fetch when a page finishes loading but the sentinel is still on-screen
-  // (IntersectionObserver only fires on transitions, so a short first page would otherwise stall).
-  createEffect(
-    () => {
-      // track: re-run after each fetch settles and after the list grows
-      photos();
-      return { busy: loading(), more: hasMore() };
-    },
-    ({ busy, more }) => {
-      if (busy || !more || !sentinelEl) return;
-      const r = sentinelEl.getBoundingClientRect();
-      const visible = r.top < window.innerHeight && r.bottom > 0;
-      if (visible) void fetchPhotos();
-    },
-  );
 
   // Handle batch upload: fire the request, start tracking, open Processing.
   const handleBatchUpload = async (formData: FormData) => {
