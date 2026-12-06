@@ -23,6 +23,22 @@ describe("Markdown preview rendering", () => {
     expect(html).toContain(">click</a>");
   });
 
+  it("removes unsafe link and image addresses that the Markdown parser lets through", () => {
+    const html = renderMarkdownPreview(
+      "![x](javascript:alert(1)) [v](vbscript:msgbox(1)) [d](data:text/html,<script>alert(1)</script>)\n",
+    );
+    const parsed = document.createElement("template");
+    parsed.innerHTML = html;
+    const links = [...parsed.content.querySelectorAll("a")];
+    // The links are still rendered, so it is their addresses that were removed.
+    expect(links.map((link) => link.textContent)).toEqual(["v", "d"]);
+    const addresses = [...parsed.content.querySelectorAll("[href], [src]")].flatMap((element) => [
+      element.getAttribute("href") ?? "",
+      element.getAttribute("src") ?? "",
+    ]);
+    expect(addresses.filter((address) => /^\s*(javascript|vbscript|data):/i.test(address))).toEqual([]);
+  });
+
   it("leaves raw HTML out, as the server does", () => {
     expect(renderMarkdownPreview("<b>bold</b> text")).toBe("<p>bold text</p>\n");
   });
