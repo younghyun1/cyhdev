@@ -13,7 +13,7 @@ use tracing::{info, warn};
 use url::Url;
 
 use crate::{
-    archive::{Summary, dead_links::DeadLinks},
+    archive::{Summary, dead_links::DeadLinks, parse::Parser},
     error::{Error, Result, io_error},
     fetch::Fetcher,
     html,
@@ -48,6 +48,7 @@ struct Sink<'a> {
     fetcher: &'a Fetcher,
     manifest: &'a Manifest,
     dead_links: &'a DeadLinks,
+    parser: &'a Parser,
 }
 
 /// Crawls historical article and index pages, resuming from raw files already present.
@@ -55,6 +56,7 @@ pub async fn run(
     data_dir: &Path,
     manifest: Arc<Manifest>,
     fetcher: Arc<Fetcher>,
+    parser: &Parser,
     seed_index: Option<PathBuf>,
     recheck_missing: bool,
 ) -> Result<Summary> {
@@ -65,6 +67,7 @@ pub async fn run(
         fetcher: &fetcher,
         manifest: &manifest,
         dead_links: &dead_links,
+        parser,
     };
     let indexed = seed_index.is_some();
     let seeds = seed_urls(seed_index).await?;
@@ -185,7 +188,12 @@ async fn collect_page(sink: Sink<'_>, url: Url, discover_links: bool) -> Result<
         Some(bytes) => (bytes, false),
         None => (download(sink, &url, &path).await?, true),
     };
-    let links = html::links(&url, &html::decode(&bytes))?;
+    // A discovery run reads every stored page for its links; decoding and
+    // parsing them here would run the whole crawl on one core.
+    let links = sink
+        .parser
+        .run(move || html::links(&url, &html::decode(&bytes)))
+        .await??;
     Ok(Page { links, downloaded })
 }
 
