@@ -1,18 +1,19 @@
-use std::sync::Arc;
-use std::time::Duration;
+//! The periodic maintenance jobs: their schedules, run limits, and registration.
 
-use tracing::{error, info};
+use std::{future::Future, sync::Arc, time::Duration};
 
+use tracing::info;
+
+use super::{
+    periodic::{Cadence, PeriodicJob, RunLimit, run_periodic},
+    supervisor::supervise,
+};
 use crate::{
+    features::accounts::domain::retention_notifications::RETENTION_NOTIFICATION_CLAIM_MINUTES,
     init::state::ServerState,
     jobs::{
         auth::{
             invalidate_sessions::invalidate_sessions, update_system_stats::update_system_stats,
-        },
-        job_funcs::{
-            every_day::schedule_task_every_day_at, every_hour::schedule_task_every_hour_at,
-            every_minute::schedule_task_every_minute_at,
-            every_second::schedule_task_every_second_at,
         },
         maintenance::{
             compress_logs::compress_old_logs, flush_blog_views::flush_blog_views,
@@ -27,44 +28,64 @@ use crate::{
     },
 };
 
-/// Spawn a supervised scheduler loop.
-///
-/// Each periodic scheduler is itself an infinite loop, so the spawned task IS the
-/// job. If it panics (or returns unexpectedly), the job would silently stop forever.
-/// `supervise` owns the `JoinHandle`, logs the failure, and restarts the scheduler
-/// after an exponential backoff (capped at 60s).
-///
-/// `make` is a factory that rebuilds the scheduler future on each attempt. The task
-/// closures captured by the schedulers are not `Clone`, so the factory re-clones the
-/// shared `Arc<ServerState>` and reconstructs the closure per restart.
-fn supervise<F, Fut>(name: &'static str, make: F)
-where
-    F: Fn() -> Fut + Send + 'static,
-    Fut: std::future::Future<Output = anyhow::Result<()>> + Send + 'static,
+/// Jobs that wait only on memory, local files, or the database are never cancelled:
+/// several settle buffers or counters after an await, so dropping one mid-run would
+/// lose or double count work, and the pool checkout and statement timeouts already
+/// bound their database waits. A run still going after a minute is reported.
+const LOCAL_JOB: RunLimit = RunLimit::Watch(Duration::from_secs(60));
+/// Compressing a large day of logs legitimately takes minutes.
+const LOG_COMPRESSION: RunLimit = RunLimit::Watch(Duration::from_secs(30 * 60));
+/// Object deletes are cut at 30 seconds each and run four at a time over at most 32
+/// candidates. A dropped pass leaves its ledger rows for the next one; deleting an
+/// object again is harmless.
+const MEDIA_CLEANUP: RunLimit = RunLimit::Cancel(Duration::from_secs(6 * 60));
+/// Each provider request already times out after ten seconds.
+const OIDC_KEY_REFRESH: RunLimit = RunLimit::Cancel(Duration::from_secs(2 * 60));
+/// A delivery batch holds its rows by a claim of this length. Past it the batch is
+/// reclaimed by the next run anyway, so waiting longer only delays that run.
+const RETENTION_NOTIFICATIONS: RunLimit = RunLimit::Cancel(Duration::from_secs(
+    60 * RETENTION_NOTIFICATION_CLAIM_MINUTES.unsigned_abs(),
+));
+
+/// Starts one supervised job that calls `task` with the shared state at every mark.
+fn spawn_job<F, Fut>(
+    state: &Arc<ServerState>,
+    name: &'static str,
+    cadence: Cadence,
+    limit: RunLimit,
+    task: F,
+) where
+    F: Fn(Arc<ServerState>) -> Fut + Copy + Send + Sync + 'static,
+    Fut: Future<Output = ()> + Send + 'static,
 {
-    tokio::spawn(async move {
-        let mut backoff = Duration::from_secs(1);
-        loop {
-            // Run the scheduler in its own task so a panic surfaces as a join error
-            // instead of unwinding the supervisor.
-            match tokio::spawn(make()).await {
-                Ok(Ok(())) => {
-                    error!(
-                        task = name,
-                        "scheduler loop returned unexpectedly; restarting"
-                    )
-                }
-                Ok(Err(e)) => {
-                    error!(task = name, error = ?e, "scheduler exited with error; restarting")
-                }
-                Err(join_err) => {
-                    error!(task = name, error = %join_err, "scheduler task panicked/aborted; restarting")
-                }
-            }
-            tokio::time::sleep(backoff).await;
-            backoff = (backoff * 2).min(Duration::from_secs(60));
-        }
+    let state = Arc::clone(state);
+    let job = PeriodicJob {
+        name,
+        cadence,
+        limit,
+    };
+    supervise(name, move || {
+        let state = Arc::clone(&state);
+        run_periodic(job, move || task(Arc::clone(&state)))
     });
+}
+
+const fn every_second(millisecond: u32) -> Cadence {
+    Cadence::EverySecond {
+        millisecond,
+        microsecond: 0,
+    }
+}
+
+const fn every_minute(second: u32) -> Cadence {
+    Cadence::EveryMinute {
+        second,
+        millisecond: 0,
+    }
+}
+
+const fn every_hour(minute: u32) -> Cadence {
+    Cadence::EveryHour { minute, second: 0 }
 }
 
 pub async fn task_init(state: Arc<ServerState>) -> anyhow::Result<()> {
@@ -88,230 +109,111 @@ pub async fn task_init(state: Arc<ServerState>) -> anyhow::Result<()> {
         }
     });
 
-    {
-        let state = Arc::clone(&state);
-        supervise("INVALIDATE_EXPIRED_SESSIONS", move || {
-            let state = Arc::clone(&state);
-            schedule_task_every_hour_at(
-                state,
-                move |coroutine_state: Arc<ServerState>| async move {
-                    invalidate_sessions(coroutine_state).await
-                },
-                String::from("INVALIDATE_EXPIRED_SESSIONS"),
-                30, // minutes
-                00, // seconds
-            )
-        });
-    }
-
-    {
-        let state = Arc::clone(&state);
-        supervise("UPDATE_SYSTEM_STATS", move || {
-            let state = Arc::clone(&state);
-            schedule_task_every_second_at(
-                state,
-                move |coroutine_state: Arc<ServerState>| async move {
-                    update_system_stats(coroutine_state).await
-                },
-                String::from("UPDATE_SYSTEM_STATS"),
-                0,
-                0,
-            )
-        });
-    }
-
-    {
-        let state = Arc::clone(&state);
-        supervise("COMPRESS_OLD_LOGS", move || {
-            let state = Arc::clone(&state);
-            schedule_task_every_day_at::<_, _>(
-                state,
-                move |coroutine_state: Arc<ServerState>| async move {
-                    compress_old_logs(coroutine_state).await
-                },
-                String::from("COMPRESS_OLD_LOGS"),
-                6,
-                30,
-                00,
-            )
-        });
-    }
-
-    {
-        let state = Arc::clone(&state);
-        supervise("FLUSH_VISITOR_LOGS", move || {
-            let state = Arc::clone(&state);
-            schedule_task_every_minute_at(
-                state,
-                move |coroutine_state: Arc<ServerState>| async move {
-                    flush_visitor_logs(coroutine_state).await
-                },
-                String::from("FLUSH_VISITOR_LOGS"),
-                0,
-                0,
-            )
-        });
-    }
-
-    {
-        let state = Arc::clone(&state);
-        supervise("PRUNE_AUTH_ABUSE", move || {
-            let state = Arc::clone(&state);
-            schedule_task_every_minute_at(
-                state,
-                move |coroutine_state: Arc<ServerState>| async move {
-                    prune_auth_abuse(coroutine_state).await
-                },
-                String::from("PRUNE_AUTH_ABUSE"),
-                10,
-                0,
-            )
-        });
-    }
-
-    {
-        let state = Arc::clone(&state);
-        supervise("REFRESH_OIDC_KEYS", move || {
-            let state = Arc::clone(&state);
-            schedule_task_every_hour_at(
-                state,
-                move |coroutine_state: Arc<ServerState>| async move {
-                    refresh_oidc_keys(coroutine_state).await
-                },
-                String::from("REFRESH_OIDC_KEYS"),
-                45, // minutes
-                00, // seconds
-            )
-        });
-    }
-
-    {
-        let state = Arc::clone(&state);
-        supervise("PRUNE_LIVE_CHAT_STATE", move || {
-            let state = Arc::clone(&state);
-            schedule_task_every_minute_at(
-                state,
-                move |coroutine_state: Arc<ServerState>| async move {
-                    prune_live_chat_state(coroutine_state).await
-                },
-                String::from("PRUNE_LIVE_CHAT_STATE"),
-                30,
-                0,
-            )
-        });
-    }
-
-    {
-        let state = Arc::clone(&state);
-        supervise("PRUNE_LIVE_CHAT_RATE_WINDOWS", move || {
-            let state = Arc::clone(&state);
-            schedule_task_every_second_at(
-                state,
-                move |coroutine_state: Arc<ServerState>| async move {
-                    prune_live_chat_rate_windows(coroutine_state).await
-                },
-                String::from("PRUNE_LIVE_CHAT_RATE_WINDOWS"),
-                500,
-                0,
-            )
-        });
-    }
-
-    {
-        let state = Arc::clone(&state);
-        supervise("FLUSH_PHOTOGRAPH_VIEWS", move || {
-            let state = Arc::clone(&state);
-            schedule_task_every_minute_at(
-                state,
-                move |coroutine_state: Arc<ServerState>| async move {
-                    flush_photograph_views(coroutine_state).await
-                },
-                String::from("FLUSH_PHOTOGRAPH_VIEWS"),
-                15,
-                0,
-            )
-        });
-    }
-
-    {
-        let state = Arc::clone(&state);
-        supervise("FLUSH_BLOG_VIEWS", move || {
-            let state = Arc::clone(&state);
-            schedule_task_every_minute_at(
-                state,
-                move |coroutine_state: Arc<ServerState>| async move {
-                    flush_blog_views(coroutine_state).await
-                },
-                String::from("FLUSH_BLOG_VIEWS"),
-                45,
-                0,
-            )
-        });
-    }
-
-    {
-        let state = Arc::clone(&state);
-        supervise("PRUNE_PHOTOGRAPH_BATCHES", move || {
-            let state = Arc::clone(&state);
-            schedule_task_every_minute_at(
-                state,
-                move |coroutine_state: Arc<ServerState>| async move {
-                    prune_photograph_batches(coroutine_state).await
-                },
-                String::from("PRUNE_PHOTOGRAPH_BATCHES"),
-                45,
-                0,
-            )
-        });
-    }
-
-    {
-        let state = Arc::clone(&state);
-        supervise("RETRY_MEDIA_OBJECT_CLEANUP", move || {
-            let state = Arc::clone(&state);
-            schedule_task_every_minute_at(
-                state,
-                move |coroutine_state: Arc<ServerState>| async move {
-                    retry_media_object_cleanup(coroutine_state.account_service()).await
-                },
-                String::from("RETRY_MEDIA_OBJECT_CLEANUP"),
-                20,
-                0,
-            )
-        });
-    }
-
-    {
-        let state = Arc::clone(&state);
-        supervise("SEND_RETENTION_NOTIFICATIONS", move || {
-            let state = Arc::clone(&state);
-            schedule_task_every_minute_at(
-                state,
-                move |coroutine_state: Arc<ServerState>| async move {
-                    send_retention_notifications(coroutine_state).await
-                },
-                String::from("SEND_RETENTION_NOTIFICATIONS"),
-                40,
-                0,
-            )
-        });
-    }
-
-    {
-        let state = Arc::clone(&state);
-        supervise("PRUNE_FORUM_NOTIFICATIONS", move || {
-            let state = Arc::clone(&state);
-            schedule_task_every_hour_at(
-                state,
-                move |coroutine_state: Arc<ServerState>| async move {
-                    prune_forum_notifications(coroutine_state).await
-                },
-                String::from("PRUNE_FORUM_NOTIFICATIONS"),
-                50,
-                0,
-            )
-        });
-    }
+    let state = &state;
+    // Offsets within the second, minute, and hour stagger the jobs.
+    spawn_job(
+        state,
+        "INVALIDATE_EXPIRED_SESSIONS",
+        every_hour(30),
+        LOCAL_JOB,
+        invalidate_sessions,
+    );
+    spawn_job(
+        state,
+        "UPDATE_SYSTEM_STATS",
+        every_second(0),
+        LOCAL_JOB,
+        update_system_stats,
+    );
+    let daily_at_0630 = Cadence::EveryDay {
+        hour: 6,
+        minute: 30,
+        second: 0,
+    };
+    spawn_job(
+        state,
+        "COMPRESS_OLD_LOGS",
+        daily_at_0630,
+        LOG_COMPRESSION,
+        compress_old_logs,
+    );
+    spawn_job(
+        state,
+        "FLUSH_VISITOR_LOGS",
+        every_minute(0),
+        LOCAL_JOB,
+        flush_visitor_logs,
+    );
+    spawn_job(
+        state,
+        "PRUNE_AUTH_ABUSE",
+        every_minute(10),
+        LOCAL_JOB,
+        prune_auth_abuse,
+    );
+    spawn_job(
+        state,
+        "REFRESH_OIDC_KEYS",
+        every_hour(45),
+        OIDC_KEY_REFRESH,
+        refresh_oidc_keys,
+    );
+    spawn_job(
+        state,
+        "PRUNE_LIVE_CHAT_STATE",
+        every_minute(30),
+        LOCAL_JOB,
+        prune_live_chat_state,
+    );
+    spawn_job(
+        state,
+        "PRUNE_LIVE_CHAT_RATE_WINDOWS",
+        every_second(500),
+        LOCAL_JOB,
+        prune_live_chat_rate_windows,
+    );
+    spawn_job(
+        state,
+        "FLUSH_PHOTOGRAPH_VIEWS",
+        every_minute(15),
+        LOCAL_JOB,
+        flush_photograph_views,
+    );
+    spawn_job(
+        state,
+        "FLUSH_BLOG_VIEWS",
+        every_minute(45),
+        LOCAL_JOB,
+        flush_blog_views,
+    );
+    spawn_job(
+        state,
+        "PRUNE_PHOTOGRAPH_BATCHES",
+        every_minute(45),
+        LOCAL_JOB,
+        prune_photograph_batches,
+    );
+    spawn_job(
+        state,
+        "RETRY_MEDIA_OBJECT_CLEANUP",
+        every_minute(20),
+        MEDIA_CLEANUP,
+        |state: Arc<ServerState>| retry_media_object_cleanup(state.account_service()),
+    );
+    spawn_job(
+        state,
+        "SEND_RETENTION_NOTIFICATIONS",
+        every_minute(40),
+        RETENTION_NOTIFICATIONS,
+        send_retention_notifications,
+    );
+    spawn_job(
+        state,
+        "PRUNE_FORUM_NOTIFICATIONS",
+        every_hour(50),
+        LOCAL_JOB,
+        prune_forum_notifications,
+    );
 
     Ok(())
 }

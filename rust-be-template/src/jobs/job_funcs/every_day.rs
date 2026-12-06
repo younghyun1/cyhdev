@@ -1,29 +1,28 @@
-use std::sync::Arc;
+//! Next-mark arithmetic for jobs that run once per UTC day.
 
 use anyhow::{Result, anyhow};
 use jiff::{SignedDuration, Timestamp};
-use tracing::{error, info};
+use tracing::error;
 
-use crate::{
-    init::state::ServerState,
-    util::time::{
-        duration_formatter::format_duration,
-        utc::{from_utc_datetime, to_utc_datetime},
-    },
-};
+use crate::util::time::utc::{from_utc_datetime, to_utc_datetime};
 
-/// Calculate the next UTC DateTime that lands on the current or next day,
-/// with a specific "hour + minute + second" offset from the start of that day.
+/// The first instant strictly after `now` at the given UTC time of day.
 ///
-/// For example, hour_offset=2, minute_offset=15, second_offset=30 will schedule
-/// XX-XX-XX 02:15:30 on the next day, if that time has already passed today.
+/// For example, 2 h, 15 min, and 30 s give 02:15:30 UTC, today if that is still
+/// ahead and tomorrow otherwise. Offsets outside a clock reading are rejected.
 pub fn next_scheduled_day_mark(
-    now: jiff::Timestamp,
+    now: Timestamp,
     hour_offset: u32,
     minute_offset: u32,
     second_offset: u32,
-) -> Result<jiff::Timestamp> {
-    // 1) Truncate to the current day boundary.
+) -> Result<Timestamp> {
+    if hour_offset > 23 || minute_offset > 59 || second_offset > 59 {
+        error!(
+            hour_offset,
+            minute_offset, second_offset, "Bad schedule time: hour/minute/second out of range"
+        );
+        return Err(anyhow!("Invalid offset for daily schedule"));
+    }
     let truncated_to_day = match from_utc_datetime(
         to_utc_datetime(now)
             .date()
@@ -35,128 +34,52 @@ pub fn next_scheduled_day_mark(
             return Err(anyhow!("Failed to truncate to start-of-day for scheduling"));
         }
     };
-
-    // 2) Add the desired hour + minute + second offset to get the target time within this day.
-    // Sanity check offsets
-    if hour_offset > 23 || minute_offset > 59 || second_offset > 59 {
-        error!(
-            hour_offset,
-            minute_offset, second_offset, "Bad schedule time: hour/minute/second out of range"
-        );
-        return Err(anyhow!("Invalid offset for daily schedule"));
-    }
     let mut target_time = truncated_to_day
         + SignedDuration::from_hours(i64::from(hour_offset))
         + SignedDuration::from_mins(i64::from(minute_offset))
         + SignedDuration::from_secs(i64::from(second_offset));
-
-    // 3) If that target time is before 'now', move it to the next day.
+    // A mark at or before `now` has passed, so the job waits for tomorrow.
     if target_time <= now {
         target_time += SignedDuration::from_hours(24);
     }
-
     Ok(target_time)
 }
 
-/// A helper that returns both (delay, next_mark).
-/// It calculates how long until the next scheduled mark (daily) from now.
-pub fn next_scheduled_daily_delay(
-    _task_descriptor: &str,
-    hour_offset: u32,
-    minute_offset: u32,
-    second_offset: u32,
-) -> Result<(tokio::time::Duration, jiff::Timestamp)> {
-    let now = Timestamp::now();
-    let next_mark = next_scheduled_day_mark(now, hour_offset, minute_offset, second_offset)?;
+#[cfg(test)]
+mod tests {
+    use std::error::Error;
 
-    // Convert the difference into a std::time::Duration for tokio.
-    let delay = std::time::Duration::try_from(next_mark.duration_since(now)).map_err(|e| {
-        anyhow!(
-            "Could not schedule job at next_scheduled_day_mark(). negative delay: {:?}",
-            e
-        )
-    })?;
+    use jiff::Timestamp;
 
-    Ok((delay, next_mark))
-}
+    use super::next_scheduled_day_mark;
 
-/// Schedules a task to run once per day, at a specific
-/// hour+minute+second offset (e.g., 02:15:30 UTC every day).
-pub async fn schedule_task_every_day_at<F, Fut>(
-    state: Arc<ServerState>,
-    task: F,
-    task_descriptor: String,
-    hour_offset: u32,
-    minute_offset: u32,
-    second_offset: u32,
-) -> Result<()>
-where
-    F: Fn(Arc<ServerState>) -> Fut + Send + Sync + 'static,
-    Fut: std::future::Future<Output = ()> + Send + 'static,
-{
-    let mut initialized: bool = false;
-    let mut scheduled_run_time: Option<jiff::Timestamp> = None;
-    loop {
-        let (delay, next_mark) = match next_scheduled_daily_delay(
-            &task_descriptor,
-            hour_offset,
-            minute_offset,
-            second_offset,
-        ) {
-            Ok((d, nm)) => (d, nm),
-            Err(e) => {
-                error!(
-                    task_name = %task_descriptor,
-                    error = ?e,
-                    "Could not calculate next scheduled time"
-                );
-                tokio::time::sleep(std::time::Duration::from_secs(10)).await;
-                continue;
-            }
-        };
-
-        if !initialized {
-            info!(
-                task_name = %task_descriptor,
-                initial_run_time = %next_mark,
-                ?delay,
-                delay_human = %format_duration(delay),
-                "Scheduled task initialized"
-            );
-            initialized = true;
+    #[test]
+    fn mark_is_strictly_after_now_at_day_boundaries() -> Result<(), Box<dyn Error>> {
+        for (now, (hours, minutes, seconds), expected) in [
+            (
+                "2026-03-01T06:29:59.999Z",
+                (6, 30, 0),
+                "2026-03-01T06:30:00Z",
+            ),
+            ("2026-03-01T06:30:00Z", (6, 30, 0), "2026-03-02T06:30:00Z"),
+            ("2026-03-01T00:00:00Z", (0, 0, 0), "2026-03-02T00:00:00Z"),
+            ("2026-03-01T23:59:59Z", (23, 59, 59), "2026-03-02T23:59:59Z"),
+            // Rolls over a leap day, a month, and a year.
+            ("2028-02-28T07:00:00Z", (6, 30, 0), "2028-02-29T06:30:00Z"),
+            ("2026-12-31T07:00:00Z", (6, 30, 0), "2027-01-01T06:30:00Z"),
+        ] {
+            let mark = next_scheduled_day_mark(now.parse::<Timestamp>()?, hours, minutes, seconds)?;
+            assert_eq!(mark, expected.parse::<Timestamp>()?, "from {now}");
         }
+        Ok(())
+    }
 
-        let this_run_time = match scheduled_run_time {
-            Some(scheduled_run_time) => scheduled_run_time,
-            None => next_mark,
-        };
-
-        tokio::time::sleep(delay).await;
-
-        let start = tokio::time::Instant::now();
-        task(Arc::clone(&state)).await;
-        let elapsed = start.elapsed();
-
-        // Efficient: just add one day to the already-calculated scheduled time.
-        let next_run_time = this_run_time + SignedDuration::from_hours(24);
-        let next_delay = match std::time::Duration::try_from(
-            next_run_time.duration_since(Timestamp::now()),
-        ) {
-            Ok(next_delay) => next_delay,
-            Err(e) => {
-                error!(task_name = %task_descriptor, error = ?e, "Scheduled task next delay was negative");
-                std::time::Duration::from_secs(86400)
-            }
-        };
-
-        info!(
-            task_name = %task_descriptor,
-            next_run_time = %next_run_time,
-            duration=?elapsed,
-            next_delay_human = %format_duration(next_delay),
-            "Scheduled task ran"
-        );
-
-        scheduled_run_time = Some(next_run_time);
+    #[test]
+    fn offsets_outside_a_clock_reading_are_rejected() -> Result<(), Box<dyn Error>> {
+        let now = "2026-03-01T00:00:00Z".parse::<Timestamp>()?;
+        for (hours, minutes, seconds) in [(24, 0, 0), (0, 60, 0), (0, 0, 60)] {
+            assert!(next_scheduled_day_mark(now, hours, minutes, seconds).is_err());
+        }
+        Ok(())
     }
 }

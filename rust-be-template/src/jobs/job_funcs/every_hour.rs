@@ -1,28 +1,20 @@
-use std::sync::Arc;
+//! Next-mark arithmetic for jobs that run once per hour.
 
 use anyhow::{Result, anyhow};
 use jiff::{SignedDuration, Timestamp};
-use tracing::{error, info};
+use tracing::error;
 
-use crate::{
-    init::state::ServerState,
-    util::time::{
-        duration_formatter::format_duration,
-        utc::{from_utc_datetime, to_utc_datetime},
-    },
-};
+use crate::util::time::utc::{from_utc_datetime, to_utc_datetime};
 
-/// Calculate the next UTC DateTime that lands on the current/next hour,
-/// with a specific "minute + second" offset from the start of that hour.
+/// The first instant strictly after `now` that lies `minute_offset` plus
+/// `second_offset` past a whole UTC hour.
 ///
-/// For example, minute_offset=15 and second_offset=30 will schedule
-/// the time XX:15:30 of the next hour (if that time has already passed in this hour).
+/// For example, offsets of 15 min and 30 s give XX:15:30 of each hour.
 pub fn next_scheduled_hour_mark(
-    now: jiff::Timestamp,
+    now: Timestamp,
     minute_offset: u32,
     second_offset: u32,
-) -> Result<jiff::Timestamp> {
-    // 1) Truncate to the current hour boundary.
+) -> Result<Timestamp> {
     let truncated_to_hour = match to_utc_datetime(now)
         .with()
         .minute(0)
@@ -37,106 +29,37 @@ pub fn next_scheduled_hour_mark(
             return Err(anyhow!("Could not truncate to hour"));
         }
     };
-
-    // 2) Add the desired minute + second offset to get the target time within this hour.
     let mut target_time = truncated_to_hour
         + SignedDuration::from_mins(i64::from(minute_offset))
         + SignedDuration::from_secs(i64::from(second_offset));
-
-    // 3) If that target time is before 'now', move it to the next hour.
+    // A mark at or before `now` has passed, so the job waits for the next hour.
     if target_time <= now {
         target_time += SignedDuration::from_hours(1);
     }
-
     Ok(target_time)
 }
 
-/// A helper that returns both (delay, next_mark).
-/// It calculates how long until the next scheduled mark (hourly) from now.
-pub fn next_scheduled_hourly_delay(
-    _task_descriptor: &str,
-    minute_offset: u32,
-    second_offset: u32,
-) -> Result<(tokio::time::Duration, jiff::Timestamp)> {
-    let now = Timestamp::now();
-    let next_mark = next_scheduled_hour_mark(now, minute_offset, second_offset)?;
+#[cfg(test)]
+mod tests {
+    use std::error::Error;
 
-    // Convert the difference into a std::time::Duration for tokio.
-    let delay = std::time::Duration::try_from(next_mark.duration_since(now)).map_err(|e| {
-        anyhow!(
-            "Could not schedule job at next_scheduled_hour_mark(). negative delay: {:?}",
-            e
-        )
-    })?;
+    use jiff::Timestamp;
 
-    Ok((delay, next_mark))
-}
+    use super::next_scheduled_hour_mark;
 
-/// Schedules a task to run once per hour, at a specific
-/// minute+second offset (e.g., 15m + 30s into every hour).
-pub async fn schedule_task_every_hour_at<F, Fut>(
-    state: Arc<ServerState>,
-    task: F,
-    task_descriptor: String,
-    minute_offset: u32,
-    second_offset: u32,
-) -> Result<()>
-where
-    F: Fn(Arc<ServerState>) -> Fut + Send + Sync + 'static,
-    Fut: std::future::Future<Output = ()> + Send + 'static,
-{
-    let mut initialized: bool = false;
-    loop {
-        let (delay, scheduled_run_time) =
-            match next_scheduled_hourly_delay(&task_descriptor, minute_offset, second_offset) {
-                Ok((d, nm)) => (d, nm),
-                Err(e) => {
-                    error!(
-                        task_name = %task_descriptor,
-                        error = ?e,
-                        "Could not calculate next scheduled time"
-                    );
-                    tokio::time::sleep(std::time::Duration::from_secs(10)).await;
-                    continue;
-                }
-            };
-
-        if !initialized {
-            info!(
-                task_name = %task_descriptor,
-                initial_run_time = %scheduled_run_time,
-                delay = %format!("{:?}", delay),
-                delay_human = %format_duration(delay),
-                "Scheduled task initialized"
-            );
-            initialized = true;
+    #[test]
+    fn mark_is_strictly_after_now_at_hour_boundaries() -> Result<(), Box<dyn Error>> {
+        for (now, minutes, seconds, expected) in [
+            ("2026-03-01T12:29:59.999Z", 30, 0, "2026-03-01T12:30:00Z"),
+            ("2026-03-01T12:30:00Z", 30, 0, "2026-03-01T13:30:00Z"),
+            ("2026-03-01T12:00:00Z", 0, 0, "2026-03-01T13:00:00Z"),
+            ("2026-03-01T12:15:29Z", 15, 30, "2026-03-01T12:15:30Z"),
+            // Rolls over the day and the year.
+            ("2026-12-31T23:50:00Z", 45, 0, "2027-01-01T00:45:00Z"),
+        ] {
+            let mark = next_scheduled_hour_mark(now.parse::<Timestamp>()?, minutes, seconds)?;
+            assert_eq!(mark, expected.parse::<Timestamp>()?, "from {now}");
         }
-
-        tokio::time::sleep(delay).await;
-
-        let start = tokio::time::Instant::now();
-        task(Arc::clone(&state)).await;
-        let elapsed = start.elapsed();
-
-        // FIX: Simply add one hour to the already-calculated scheduled time.
-        // This is far more efficient than calling the calculation function again.
-        let next_run_time = scheduled_run_time + SignedDuration::from_hours(1);
-        let next_delay = match std::time::Duration::try_from(
-            next_run_time.duration_since(Timestamp::now()),
-        ) {
-            Ok(next_delay) => next_delay,
-            Err(e) => {
-                error!(task_name = %task_descriptor, error = ?e, "Scheduled task next delay was negative");
-                std::time::Duration::from_secs(3600)
-            }
-        };
-
-        info!(
-            task_name = %task_descriptor,
-            next_run_time = %next_run_time,
-            duration = %format!("{:?}", elapsed),
-            next_delay_human = %format_duration(next_delay),
-            "Scheduled task ran"
-        );
+        Ok(())
     }
 }
