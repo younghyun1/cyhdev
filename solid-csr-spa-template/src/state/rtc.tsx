@@ -216,7 +216,8 @@ export const RtcProvider: ParentComponent = (props) => {
       stopTracks(ending.stream);
     }
     transition({ kind: "idle" });
-    setRoster([]);
+    // The roster is not cleared: it describes the room, which other people
+    // may still be in, and the server keeps it current on every connection.
     setRemoteStreams({});
     setMicOn(true);
     setCamOn(true);
@@ -438,11 +439,15 @@ export const RtcProvider: ParentComponent = (props) => {
   );
   onCleanup(dispose);
 
-  // A dropped socket took the SFU peer with it, and there is nobody to tell.
   createEffect(
     () => socket.connectionState(),
     (state) => {
-      if (state === "closed" || state === "error") end(null, false);
+      if (state !== "closed" && state !== "error") return;
+      // A dropped socket took the SFU peer with it, and there is nobody to tell.
+      end(null, false);
+      // Without a socket the roster can no longer follow the room. The next
+      // connection starts from the roster the server sends after its hello.
+      setRoster([]);
     },
   );
 

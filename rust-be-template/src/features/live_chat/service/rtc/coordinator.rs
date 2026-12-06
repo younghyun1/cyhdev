@@ -4,8 +4,10 @@ use tracing::error;
 use uuid::Uuid;
 
 use super::super::super::{
-    domain::actor::ChatActor, error::LiveChatError,
-    repository::live_chat_repository::LiveChatRepository, service::cache::LiveChatCache,
+    domain::{actor::ChatActor, rtc::RtcParticipant},
+    error::LiveChatError,
+    repository::live_chat_repository::LiveChatRepository,
+    service::cache::LiveChatCache,
 };
 use super::{
     engine::RtcEngine,
@@ -89,6 +91,21 @@ impl RtcCoordinator {
         RtcRoomAcquire::Unavailable
     }
 
+    /// Who is in the room's call right now; empty when no call is running.
+    ///
+    /// The room is cloned out of the registry first so the roster is read
+    /// without holding the registry entry.
+    pub async fn roster(&self, room_key: &str) -> Vec<RtcParticipant> {
+        let room = self
+            .rooms
+            .read_async(room_key, |_, room| Arc::clone(room))
+            .await;
+        match room {
+            Some(room) => room.roster().await,
+            None => Vec::new(),
+        }
+    }
+
     pub async fn remove_room_if_empty(&self, room_key: &str) {
         let empty = self
             .rooms
@@ -144,5 +161,36 @@ impl RtcCoordinator {
         if let Err(error_value) = self.repository.leave_call(participant_id).await {
             error!(error = %error_value, %participant_id, "Failed to persist call participant leave");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use diesel_async::{
+        AsyncPgConnection,
+        pooled_connection::{AsyncDieselConnectionManager, bb8::Pool},
+    };
+
+    use super::*;
+
+    /// A coordinator with calls disabled. The pool is never asked for a
+    /// connection, so the address does not need to exist.
+    fn idle_coordinator() -> RtcCoordinator {
+        let manager = AsyncDieselConnectionManager::<AsyncPgConnection>::new(
+            "postgresql://127.0.0.1:1/unused",
+        );
+        let pool = Pool::builder().build_unchecked(manager);
+        RtcCoordinator::new(
+            None,
+            16,
+            Arc::new(LiveChatCache::default()),
+            Arc::new(LiveChatRepository::new(pool)),
+        )
+    }
+
+    #[tokio::test]
+    async fn a_room_without_a_call_has_an_empty_roster() {
+        let coordinator = idle_coordinator();
+        assert!(coordinator.roster("main").await.is_empty());
     }
 }

@@ -1,7 +1,11 @@
 import { cleanup, render } from "@solidjs/testing-library";
 import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { LiveChatServerEvent } from "../dtos/responses/live_chat";
+import type {
+  ChatActor,
+  LiveChatServerEvent,
+  RtcParticipant,
+} from "../dtos/responses/live_chat";
 import type * as RtcServices from "../services/rtc";
 import { RtcProvider, useRtc } from "../state/rtc";
 
@@ -93,6 +97,25 @@ vi.mock("../services/rtc", async (importOriginal) => {
     },
   };
 });
+
+function userActor(id: string): ChatActor {
+  return {
+    actor_key: { type: "user", value: id },
+    sender_kind: 1,
+    user_id: id,
+    display_name: `user ${id}`,
+    country_flag: null,
+    user_profile_picture_url: null,
+  };
+}
+
+function inCall(actor: ChatActor): RtcParticipant {
+  return { actor, mic_on: true, cam_on: true };
+}
+
+function peerState(actor: ChatActor, phase: "joined" | "left"): LiveChatServerEvent {
+  return { type: "rtc", kind: "peer_state", actor, phase, mic_on: true, cam_on: true };
+}
 
 function fakeStream(): { stream: MediaStream; tracks: FakeTrack[] } {
   const tracks: FakeTrack[] = [
@@ -352,5 +375,59 @@ describe("call lifecycle", () => {
     expect(rtc.callState()).toBe("idle");
     expect(rtc.callError()).toBe(shown);
     expect(leaveFrames()).toHaveLength(1);
+  });
+});
+
+describe("call roster", () => {
+  const self = userActor("self");
+  const others = [userActor("a"), userActor("b")];
+
+  it("shows a call this client is not in", async () => {
+    const rtc = renderRtc();
+    harness.emit?.({ type: "rtc", kind: "roster", participants: others.map(inCall) });
+    await settle();
+
+    expect(rtc.callState()).toBe("idle");
+    expect(rtc.participantCount()).toBe(2);
+  });
+
+  it("keeps counting the people still in the call after leaving it", async () => {
+    const rtc = renderRtc();
+    harness.emit?.({ type: "hello", actor: self, recent_messages: [], connected_count: 3 });
+    harness.emit?.({ type: "rtc", kind: "roster", participants: others.map(inCall) });
+    await connect(rtc);
+    harness.emit?.(peerState(self, "joined"));
+    await settle();
+    expect(rtc.participantCount()).toBe(3);
+
+    rtc.leaveCall();
+    flush();
+    // Only the server's Left for this client changes the count.
+    expect(rtc.participantCount()).toBe(3);
+    harness.emit?.(peerState(self, "left"));
+    await settle();
+    expect(rtc.callState()).toBe("idle");
+    expect(rtc.participantCount()).toBe(2);
+  });
+
+  it("forgets the roster when the socket closes, in a call or not", async () => {
+    const rtc = renderRtc();
+    harness.emit?.({ type: "rtc", kind: "roster", participants: others.map(inCall) });
+    await settle();
+    expect(rtc.participantCount()).toBe(2);
+
+    harness.setConnectionState?.("closed");
+    flush();
+    expect(rtc.participantCount()).toBe(0);
+  });
+
+  it("replaces the roster with the one a new connection sends", async () => {
+    const rtc = renderRtc();
+    harness.emit?.({ type: "rtc", kind: "roster", participants: others.map(inCall) });
+    await settle();
+    // A participant left while this client was not listening.
+    harness.emit?.({ type: "rtc", kind: "roster", participants: [] });
+    await settle();
+    expect(rtc.participantCount()).toBe(0);
   });
 });

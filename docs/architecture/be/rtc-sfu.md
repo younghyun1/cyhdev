@@ -33,10 +33,10 @@ Server to client (`SERVER_RTC = 0x90`, then a sub-opcode):
 | 0x02 | Offer | string sdp | unicast |
 | 0x03 | Ice | candidate, optional mid, optional mline | unicast |
 | 0x04 | PeerState | actor, u8 phase (0 left / 1 joined), u8 mic_on, u8 cam_on | broadcast |
-| 0x05 | Roster | u8 count, then [actor, u8 mic_on, u8 cam_on] | unicast on join |
+| 0x05 | Roster | u8 count, then [actor, u8 mic_on, u8 cam_on] | unicast: after every Hello, and on join |
 | 0x06 | Error | string code, string message | unicast |
 
-Unicast signals reach one connection through that connection's `out_tx` mpsc (the existing writer task drains it); the RTC service emits `RtcServerSignal` values on a per-peer channel and a relay task in `ws/rtc.rs` encodes and forwards them. Broadcast signals (PeerState, and Roster echoes) go through `cache.broadcast` as `LiveChatServerEvent::Rtc(...)`, so non-call clients also learn a call is active. `LIVE_CHAT_MAX_FRAME_BYTES` is raised to 64 KiB because SDP exceeds the old 2 KiB cap; chat messages remain capped at 300 chars separately.
+Unicast signals reach one connection through that connection's `out_tx` mpsc (the existing writer task drains it); the RTC service emits `RtcServerSignal` values on a per-peer channel and a relay task in `ws/rtc.rs` encodes and forwards them. PeerState goes through `cache.broadcast` as `LiveChatServerEvent::Rtc(...)`, so non-call clients also follow the call. Broadcasts only carry changes, so every connection also receives the current Roster as its second frame, right after Hello, and again after the Hello that resynchronizes a lagged broadcast receiver. The roster is sent whether or not the connection is in the call and even when it is empty: a client that connects during a call shows it at once, one that left keeps counting the people still in it, and one that reconnects drops participants whose departure it missed. The connection subscribes to broadcasts before the snapshot is taken, so a change made after the snapshot is delivered after the Roster frame and applies on top of it. The browser clears its roster when the socket closes. `LIVE_CHAT_MAX_FRAME_BYTES` is raised to 64 KiB because SDP exceeds the old 2 KiB cap; chat messages remain capped at 300 chars separately.
 
 ## Negotiation flow
 1. Client sends Join with an offer. The SFU creates the peer, registers `on_track`/`on_ice_candidate`, sets the remote offer, adds existing publishers' local tracks, creates and sets the answer, and replies Answer. It then sends the Roster and broadcasts PeerState(joined).

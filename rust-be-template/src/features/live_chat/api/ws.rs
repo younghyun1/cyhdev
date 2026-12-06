@@ -34,7 +34,7 @@ use protocol::{OutboundSender, encode_event};
 use registration::RegisteredLiveChatConnection;
 use rtc::RtcSession;
 pub use upgrade::live_chat_ws_handler;
-use writer::{WriterInputs, send_with_timeout, spawn_writer};
+use writer::{WriterInputs, call_roster_frame, send_with_timeout, spawn_writer};
 
 /// Bound on the per-connection outbound frame queue feeding the writer task.
 const LIVE_CHAT_OUTBOUND_QUEUE: usize = 128;
@@ -105,6 +105,14 @@ async fn handle_live_chat_socket(
         None => false,
     };
     if !hello_sent {
+        cleanup_live_chat_connection(service, connection_id, &actor).await;
+        return;
+    }
+    // Also ahead of the writer: `broadcasts` was subscribed before this
+    // snapshot, so the call changes it buffers apply on top of the roster.
+    if let Some(roster) = call_roster_frame(&service, wire_protocol).await
+        && !send_with_timeout(&mut sink, roster, connection_id).await
+    {
         cleanup_live_chat_connection(service, connection_id, &actor).await;
         return;
     }
