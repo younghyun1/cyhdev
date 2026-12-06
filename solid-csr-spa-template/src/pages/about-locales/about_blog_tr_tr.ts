@@ -423,20 +423,20 @@ const content: AboutBlogContent = {
           blocks: [
             {
               kind: "paragraph",
-              text: "[Ziyaretçi panosu](/visitor-board) ve [IP sorgusu](/geo-ip-db) adresleri harici bir API çağırmadan konumlandırır. Bir ön işleme aracı IP2Location LITE CSV dosyalarını başlangıç aralığına göre anahtarlanmış `BTreeMap` yapılarına dönüştürür, bitcode ile kodlar ve zstd ile 22. seviyede sıkıştırır.",
+              text: "[Ziyaretçi panosu](/visitor-board) ve [IP sorgusu](/geo-ip-db) adresleri harici bir API çağırmadan konumlandırır. Bir ön işleme aracı IP2Location LITE CSV dosyalarını, her biri ortak bir konum tablosuna işaret eden sıralı aralık başlangıçlarından oluşan paketlere dönüştürür ve zstd ile 22. seviyede sıkıştırır.",
             },
             {
               kind: "table",
               columns: ["Veri kümesi", "CSV", "Paket"],
               numericColumns: [1, 2],
               rows: [
-                ["IPv4", "312,5 MB", "24,9 MB"],
-                ["IPv6", "794,2 MB", "42,4 MB"],
+                ["IPv4", "312,5 MB", "5,2 MB"],
+                ["IPv6", "794,2 MB", "3,9 MB"],
               ],
             },
             {
               kind: "paragraph",
-              text: "Açılışta sunucu, tepe belleği sınırlamak için paketleri tek tek çözer ve yinelenen yer adlarını paylaşımlı olarak saklar. Bir sorgu, başlangıcı adresin altında veya adresin kendisinde olan son aralığı bulur ve bitiş sınırını denetler.",
+              text: "Açılışta sunucu iki paketi paralel olarak çözer ve her yer adı yalnızca bir kez saklanır. Bir sorgu, aralığını aralık başlangıçları üzerinde ikili aramayla bulur; IPv6 biçiminde yazılmış IPv4 adresleri IPv4 tablosundan yanıtlanır.",
             },
           ],
         },

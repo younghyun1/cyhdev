@@ -423,20 +423,20 @@ const content: AboutBlogContent = {
           blocks: [
             {
               kind: "paragraph",
-              text: "De [bezoekerskaart](/visitor-board) en de [IP-opzoeking](/geo-ip-db) lokaliseren adressen zonder een externe API aan te roepen. Een preprocessingtool zet de CSV-bestanden van IP2Location LITE om in `BTreeMap`s met het begin van het bereik als sleutel, codeert ze met bitcode en comprimeert ze met zstd op niveau 22.",
+              text: "De [bezoekerskaart](/visitor-board) en de [IP-opzoeking](/geo-ip-db) lokaliseren adressen zonder een externe API aan te roepen. Een preprocessingtool zet de CSV-bestanden van IP2Location LITE om in bundels met gesorteerde beginadressen van bereiken, die elk verwijzen naar één gedeelde tabel met locaties, en comprimeert ze met zstd op niveau 22.",
             },
             {
               kind: "table",
               columns: ["Dataset", "CSV", "Bundel"],
               numericColumns: [1, 2],
               rows: [
-                ["IPv4", "312,5 MB", "24,9 MB"],
-                ["IPv6", "794,2 MB", "42,4 MB"],
+                ["IPv4", "312,5 MB", "5,2 MB"],
+                ["IPv6", "794,2 MB", "3,9 MB"],
               ],
             },
             {
               kind: "paragraph",
-              text: "Bij het opstarten decodeert de server telkens één bundel om het piekgeheugen te beperken en dedupliceert hij de herhaalde plaatsnamen. Een opzoeking vindt het laatste bereik dat op of onder het adres begint en controleert de bovengrens ervan.",
+              text: "Bij het opstarten decodeert de server beide bundels parallel, en elke plaatsnaam wordt maar één keer opgeslagen. Een opzoeking vindt het bereik met binair zoeken in de beginadressen, en IPv4-adressen in IPv6-notatie worden beantwoord uit de IPv4-tabel.",
             },
           ],
         },

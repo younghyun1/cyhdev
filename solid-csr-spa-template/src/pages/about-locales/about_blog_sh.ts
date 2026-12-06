@@ -492,7 +492,7 @@ const content: AboutBlogContent = {
           blocks: [
             {
               kind: "paragraph",
-              text: "[Karta posjetitelja](/visitor-board) i [pretraga IP adresa](/geo-ip-db) lociraju adrese bez poziva vanjskog API-ja. Alat za predobradu pretvara IP2Location LITE CSV datoteke u `BTreeMap` strukture s ključem početka raspona, kodira ih pomoću bitcodea i komprimira pomoću zstd na razini 22.",
+              text: "[Karta posjetitelja](/visitor-board) i [pretraga IP adresa](/geo-ip-db) lociraju adrese bez poziva vanjskog API-ja. Alat za predobradu pretvara IP2Location LITE CSV datoteke u pakete sortiranih početaka raspona, od kojih svaki upućuje na zajedničku tablicu lokacija, i komprimira ih pomoću zstd na razini 22.",
             },
             {
               kind: "table",
@@ -509,18 +509,18 @@ const content: AboutBlogContent = {
                 [
                   "IPv4",
                   "312,5 MB",
-                  "24,9 MB",
+                  "5,2 MB",
                 ],
                 [
                   "IPv6",
                   "794,2 MB",
-                  "42,4 MB",
+                  "3,9 MB",
                 ],
               ],
             },
             {
               kind: "paragraph",
-              text: "Pri pokretanju server dekodira po jedan paket da ograniči vršnu potrošnju memorije i internira ponovljene nazive mjesta. Pretraga nalazi posljednji raspon koji počinje na adresi ili ispod nje i provjerava njegovu gornju granicu.",
+              text: "Pri pokretanju server paralelno dekodira oba paketa; svaki naziv mjesta pohranjen je samo jednom. Upit nalazi raspon binarnim pretraživanjem početaka raspona, a na IPv4 adrese zapisane u obliku IPv6 odgovara IPv4 tablica.",
             },
           ],
         },

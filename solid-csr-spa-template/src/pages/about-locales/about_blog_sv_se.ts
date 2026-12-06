@@ -492,7 +492,7 @@ const content: AboutBlogContent = {
           blocks: [
             {
               kind: "paragraph",
-              text: "[Besökstavlan](/visitor-board) och [IP-uppslaget](/geo-ip-db) lokaliserar adresser utan att anropa något externt API. Ett förbehandlingsverktyg gör om CSV-filerna från IP2Location LITE till `BTreeMap`s indexerade på intervallets start, kodar dem med bitcode och komprimerar dem med zstd på nivå 22.",
+              text: "[Besökstavlan](/visitor-board) och [IP-uppslaget](/geo-ip-db) lokaliserar adresser utan att anropa något externt API. Ett förbehandlingsverktyg gör om CSV-filerna från IP2Location LITE till paket med sorterade intervallstarter, som var och en pekar in i en gemensam tabell med platser, och komprimerar dem med zstd på nivå 22.",
             },
             {
               kind: "table",
@@ -509,18 +509,18 @@ const content: AboutBlogContent = {
                 [
                   "IPv4",
                   "312,5 MB",
-                  "24,9 MB",
+                  "5,2 MB",
                 ],
                 [
                   "IPv6",
                   "794,2 MB",
-                  "42,4 MB",
+                  "3,9 MB",
                 ],
               ],
             },
             {
               kind: "paragraph",
-              text: "Vid start avkodar servern ett paket i taget för att begränsa toppminnet och internerar de upprepade ortnamnen. Ett uppslag hittar det sista intervallet som börjar vid eller under adressen och kontrollerar dess övre gräns.",
+              text: "Vid start avkodar servern båda paketen parallellt, och varje ortnamn lagras bara en gång. Ett uppslag hittar intervallet med binärsökning bland intervallstarterna, och IPv4-adresser skrivna i IPv6-form besvaras från IPv4-tabellen.",
             },
           ],
         },

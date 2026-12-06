@@ -423,20 +423,20 @@ const content: AboutBlogContent = {
           blocks: [
             {
               kind: "paragraph",
-              text: "La [carte des visiteurs](/visitor-board) et la [base Geo-IP](/geo-ip-db) localisent les adresses sans appeler d’API externe. Un outil de prétraitement transforme les fichiers CSV IP2Location LITE en `BTreeMap` indexées par début de plage, les encode avec bitcode et les compresse avec zstd au niveau 22.",
+              text: "La [carte des visiteurs](/visitor-board) et la [base Geo-IP](/geo-ip-db) localisent les adresses sans appeler d’API externe. Un outil de prétraitement transforme les fichiers CSV IP2Location LITE en bundles de débuts de plage triés, chacun renvoyant à une table commune de lieux, et les compresse avec zstd au niveau 22.",
             },
             {
               kind: "table",
               columns: ["Jeu de données", "CSV", "Bundle"],
               numericColumns: [1, 2],
               rows: [
-                ["IPv4", "312,5 Mo", "24,9 Mo"],
-                ["IPv6", "794,2 Mo", "42,4 Mo"],
+                ["IPv4", "312,5 Mo", "5,2 Mo"],
+                ["IPv6", "794,2 Mo", "3,9 Mo"],
               ],
             },
             {
               kind: "paragraph",
-              text: "Au démarrage, le serveur décode un bundle à la fois pour limiter le pic de mémoire et applique l’interning aux noms de lieux répétés. Une recherche trouve la dernière plage qui commence à l’adresse ou avant, puis vérifie sa borne de fin.",
+              text: "Au démarrage, le serveur décode les deux bundles en parallèle, et chaque nom de lieu n’y est stocké qu’une fois. Une requête trouve sa plage par recherche dichotomique sur les débuts de plage, et la table IPv4 répond aux adresses IPv4 écrites sous forme IPv6.",
             },
           ],
         },

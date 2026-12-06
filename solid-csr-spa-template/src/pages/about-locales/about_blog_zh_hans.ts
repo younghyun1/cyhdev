@@ -423,20 +423,20 @@ const content: AboutBlogContent = {
           blocks: [
             {
               kind: "paragraph",
-              text: "[访客地图](/visitor-board)和 [IP 查询](/geo-ip-db)无需调用外部 API 即可定位地址。一个预处理工具将 IP2Location LITE CSV 文件转换为以范围起始地址为键的 `BTreeMap`，用 bitcode 编码，再以 zstd 22 级压缩。",
+              text: "[访客地图](/visitor-board)和 [IP 查询](/geo-ip-db)无需调用外部 API 即可定位地址。一个预处理工具将 IP2Location LITE CSV 文件转换为由有序的范围起始地址组成的打包文件，每个起始地址指向同一张共享的位置表，再以 zstd 22 级压缩。",
             },
             {
               kind: "table",
               columns: ["数据集", "CSV", "打包文件"],
               numericColumns: [1, 2],
               rows: [
-                ["IPv4", "312.5 MB", "24.9 MB"],
-                ["IPv6", "794.2 MB", "42.4 MB"],
+                ["IPv4", "312.5 MB", "5.2 MB"],
+                ["IPv6", "794.2 MB", "3.9 MB"],
               ],
             },
             {
               kind: "paragraph",
-              text: "启动时，服务器每次只解码一个打包文件以控制峰值内存，并对重复出现的地名做字符串驻留。查询时先找到起始地址不大于目标地址的最后一个范围，再检查其结束边界。",
+              text: "启动时，服务器并行解码两个打包文件，每个地名只存储一次。查询时对范围起始地址做二分查找；以 IPv6 形式书写的 IPv4 地址改用 IPv4 表查询。",
             },
           ],
         },

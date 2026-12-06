@@ -492,7 +492,7 @@ const content: AboutBlogContent = {
           blocks: [
             {
               kind: "paragraph",
-              text: "[Papan pengunjung](/visitor-board) dan [pencarian IP](/geo-ip-db) menentukan lokasi alamat tanpa memanggil API eksternal. Alat praproses mengubah berkas CSV IP2Location LITE menjadi `BTreeMap` dengan kunci berupa awal rentang, mengenkodenya dengan bitcode, dan mengompresinya dengan zstd pada level 22.",
+              text: "[Papan pengunjung](/visitor-board) dan [pencarian IP](/geo-ip-db) menentukan lokasi alamat tanpa memanggil API eksternal. Alat praproses mengubah berkas CSV IP2Location LITE menjadi bundel berisi awal rentang yang terurut, masing-masing menunjuk ke satu tabel lokasi bersama, lalu mengompresinya dengan zstd pada level 22.",
             },
             {
               kind: "table",
@@ -509,18 +509,18 @@ const content: AboutBlogContent = {
                 [
                   "IPv4",
                   "312,5 MB",
-                  "24,9 MB",
+                  "5,2 MB",
                 ],
                 [
                   "IPv6",
                   "794,2 MB",
-                  "42,4 MB",
+                  "3,9 MB",
                 ],
               ],
             },
             {
               kind: "paragraph",
-              text: "Saat startup, server mendekode satu bundel pada satu waktu untuk membatasi puncak memori dan meng-intern nama tempat yang berulang. Pencarian menemukan rentang terakhir yang dimulai pada atau di bawah alamat tersebut, lalu memeriksa batas akhirnya.",
+              text: "Saat startup, server mendekode kedua bundel secara paralel, dan setiap nama tempat hanya disimpan sekali. Setiap kueri menemukan rentangnya dengan pencarian biner atas awal rentang, sedangkan alamat IPv4 yang ditulis dalam bentuk IPv6 dijawab dari tabel IPv4.",
             },
           ],
         },

@@ -492,7 +492,7 @@ const content: AboutBlogContent = {
           blocks: [
             {
               kind: "paragraph",
-              text: "[Panoul de vizitatori](/visitor-board) și [căutarea IP](/geo-ip-db) localizează adrese fără a apela un API extern. Un instrument de preprocesare transformă fișierele CSV IP2Location LITE în `BTreeMap`-uri indexate după începutul intervalului, le codifică cu bitcode și le comprimă cu zstd la nivelul 22.",
+              text: "[Panoul de vizitatori](/visitor-board) și [căutarea IP](/geo-ip-db) localizează adrese fără a apela un API extern. Un instrument de preprocesare transformă fișierele CSV IP2Location LITE în pachete de începuturi de interval sortate, fiecare indicând spre un tabel comun de locații, și le comprimă cu zstd la nivelul 22.",
             },
             {
               kind: "table",
@@ -509,18 +509,18 @@ const content: AboutBlogContent = {
                 [
                   "IPv4",
                   "312,5 MB",
-                  "24,9 MB",
+                  "5,2 MB",
                 ],
                 [
                   "IPv6",
                   "794,2 MB",
-                  "42,4 MB",
+                  "3,9 MB",
                 ],
               ],
             },
             {
               kind: "paragraph",
-              text: "La pornire, serverul decodifică un pachet pe rând pentru a limita memoria maximă și internalizează numele de locuri repetate. O căutare găsește ultimul interval care începe la adresă sau sub ea și îi verifică limita de sfârșit.",
+              text: "La pornire, serverul decodifică cele două pachete în paralel; fiecare nume de loc este stocat o singură dată. O interogare găsește intervalul prin căutare binară după începuturi, iar adresele IPv4 scrise în formă IPv6 primesc răspuns din tabelul IPv4.",
             },
           ],
         },

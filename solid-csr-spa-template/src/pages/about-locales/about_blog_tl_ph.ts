@@ -492,7 +492,7 @@ const content: AboutBlogContent = {
           blocks: [
             {
               kind: "paragraph",
-              text: "Hinahanap ng [visitor board](/visitor-board) at [IP lookup](/geo-ip-db) ang lokasyon ng mga address nang hindi tumatawag sa external na API. Ginagawang mga `BTreeMap` ng isang preprocessing tool ang mga CSV file ng IP2Location LITE, na naka-key sa simula ng range, ine-encode gamit ang bitcode, at kino-compress gamit ang zstd sa level 22.",
+              text: "Hinahanap ng [visitor board](/visitor-board) at [IP lookup](/geo-ip-db) ang lokasyon ng mga address nang hindi tumatawag sa external na API. Ginagawang mga bundle ng nakaayos na simula ng range ng isang preprocessing tool ang mga CSV file ng IP2Location LITE, kung saan tumuturo ang bawat simula sa iisang talaan ng mga lokasyon, at kino-compress gamit ang zstd sa level 22.",
             },
             {
               kind: "table",
@@ -509,18 +509,18 @@ const content: AboutBlogContent = {
                 [
                   "IPv4",
                   "312.5 MB",
-                  "24.9 MB",
+                  "5.2 MB",
                 ],
                 [
                   "IPv6",
                   "794.2 MB",
-                  "42.4 MB",
+                  "3.9 MB",
                 ],
               ],
             },
             {
               kind: "paragraph",
-              text: "Sa startup, isa-isang dine-decode ng server ang mga bundle upang limitahan ang peak na memory, at ini-intern ang mga paulit-ulit na pangalan ng lugar. Hinahanap ng lookup ang huling range na nagsisimula sa o mas mababa sa address at sinusuri ang end bound nito.",
+              text: "Sa startup, sabay na dine-decode ng server ang dalawang bundle, at isang beses lang iniimbak ang bawat pangalan ng lugar. Hinahanap ng lookup ang range gamit ang binary search sa mga simula, at sinasagot ng IPv4 table ang mga IPv4 address na nakasulat sa anyong IPv6.",
             },
           ],
         },

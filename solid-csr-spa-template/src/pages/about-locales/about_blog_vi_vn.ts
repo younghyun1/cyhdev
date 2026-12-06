@@ -492,7 +492,7 @@ const content: AboutBlogContent = {
           blocks: [
             {
               kind: "paragraph",
-              text: "[Bảng khách truy cập](/visitor-board) và [tra cứu IP](/geo-ip-db) xác định vị trí địa chỉ mà không gọi API bên ngoài. Một công cụ tiền xử lý chuyển các tệp CSV IP2Location LITE thành các `BTreeMap` khóa theo điểm bắt đầu của dải, mã hóa bằng bitcode và nén bằng zstd ở mức 22.",
+              text: "[Bảng khách truy cập](/visitor-board) và [tra cứu IP](/geo-ip-db) xác định vị trí địa chỉ mà không gọi API bên ngoài. Một công cụ tiền xử lý chuyển các tệp CSV IP2Location LITE thành các gói gồm điểm bắt đầu của các dải đã sắp xếp, mỗi điểm trỏ vào một bảng địa điểm dùng chung, rồi nén bằng zstd ở mức 22.",
             },
             {
               kind: "table",
@@ -509,18 +509,18 @@ const content: AboutBlogContent = {
                 [
                   "IPv4",
                   "312,5 MB",
-                  "24,9 MB",
+                  "5,2 MB",
                 ],
                 [
                   "IPv6",
                   "794,2 MB",
-                  "42,4 MB",
+                  "3,9 MB",
                 ],
               ],
             },
             {
               kind: "paragraph",
-              text: "Khi khởi động, máy chủ giải mã từng gói một để hạn chế mức bộ nhớ đỉnh và dùng chung các tên địa danh lặp lại. Một lần tra cứu tìm dải cuối cùng bắt đầu tại hoặc dưới địa chỉ đó rồi kiểm tra cận cuối của dải.",
+              text: "Khi khởi động, máy chủ giải mã song song cả hai gói, và mỗi tên địa danh chỉ được lưu một lần. Một lần tra cứu tìm dải bằng tìm kiếm nhị phân trên các điểm bắt đầu, còn địa chỉ IPv4 viết dưới dạng IPv6 được trả lời từ bảng IPv4.",
             },
           ],
         },

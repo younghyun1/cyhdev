@@ -423,20 +423,20 @@ const content: AboutBlogContent = {
           blocks: [
             {
               kind: "paragraph",
-              text: "[訪客地圖](/visitor-board)與 [IP 查詢](/geo-ip-db)不需呼叫外部 API 即可定位位址。一個前處理工具將 IP2Location LITE CSV 檔案轉換為以範圍起始位址為鍵的 `BTreeMap`，以 bitcode 編碼，再以 zstd 第 22 級壓縮。",
+              text: "[訪客地圖](/visitor-board)與 [IP 查詢](/geo-ip-db)不需呼叫外部 API 即可定位位址。一個前處理工具將 IP2Location LITE CSV 檔案轉換為由已排序的範圍起始位址組成的打包檔，每個起始位址指向同一張共用的位置表，再以 zstd 第 22 級壓縮。",
             },
             {
               kind: "table",
               columns: ["資料集", "CSV", "打包檔"],
               numericColumns: [1, 2],
               rows: [
-                ["IPv4", "312.5 MB", "24.9 MB"],
-                ["IPv6", "794.2 MB", "42.4 MB"],
+                ["IPv4", "312.5 MB", "5.2 MB"],
+                ["IPv6", "794.2 MB", "3.9 MB"],
               ],
             },
             {
               kind: "paragraph",
-              text: "啟動時，伺服器一次只解碼一個打包檔以控制記憶體峰值，並對重複出現的地名進行字串駐留。查詢時先找出起始位址不大於目標位址的最後一個範圍，再檢查其結束邊界。",
+              text: "啟動時，伺服器平行解碼兩個打包檔，每個地名只儲存一次。查詢時對範圍起始位址進行二分搜尋；以 IPv6 形式書寫的 IPv4 位址改用 IPv4 表查詢。",
             },
           ],
         },

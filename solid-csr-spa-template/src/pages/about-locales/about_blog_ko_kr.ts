@@ -423,20 +423,20 @@ const content: AboutBlogContent = {
           blocks: [
             {
               kind: "paragraph",
-              text: "[방문자 보드](/visitor-board)와 [IP 조회](/geo-ip-db)는 외부 API를 호출하지 않고 주소의 위치를 찾습니다. 전처리 도구가 IP2Location LITE CSV 파일을 범위 시작값을 키로 하는 `BTreeMap`으로 변환하고, bitcode로 인코딩한 뒤 zstd 레벨 22로 압축합니다.",
+              text: "[방문자 보드](/visitor-board)와 [IP 조회](/geo-ip-db)는 외부 API를 호출하지 않고 주소의 위치를 찾습니다. 전처리 도구가 IP2Location LITE CSV 파일을 정렬된 범위 시작값과, 각 시작값이 가리키는 하나의 공유 위치 테이블로 이루어진 번들로 변환하고 zstd 레벨 22로 압축합니다.",
             },
             {
               kind: "table",
               columns: ["데이터셋", "CSV", "번들"],
               numericColumns: [1, 2],
               rows: [
-                ["IPv4", "312.5 MB", "24.9 MB"],
-                ["IPv6", "794.2 MB", "42.4 MB"],
+                ["IPv4", "312.5 MB", "5.2 MB"],
+                ["IPv6", "794.2 MB", "3.9 MB"],
               ],
             },
             {
               kind: "paragraph",
-              text: "시작 시 서버는 최대 메모리 사용량을 제한하기 위해 번들을 하나씩 디코딩하고, 반복되는 지명을 인터닝합니다. 조회할 때는 주소 이하에서 시작하는 마지막 범위를 찾아 그 끝 경계를 확인합니다.",
+              text: "시작 시 서버는 두 번들을 병렬로 디코딩하며, 각 지명은 한 번만 저장됩니다. 조회할 때는 범위 시작값을 이진 탐색하고, IPv6 형식으로 쓴 IPv4 주소는 IPv4 테이블에서 응답합니다.",
             },
           ],
         },

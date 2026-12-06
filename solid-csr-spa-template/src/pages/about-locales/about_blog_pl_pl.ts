@@ -492,7 +492,7 @@ const content: AboutBlogContent = {
           blocks: [
             {
               kind: "paragraph",
-              text: "[Tablica odwiedzających](/visitor-board) i [wyszukiwarka IP](/geo-ip-db) lokalizują adresy bez wywoływania zewnętrznego API. Narzędzie przetwarzające zamienia pliki CSV IP2Location LITE w `BTreeMap` z kluczem w postaci początku zakresu, koduje je za pomocą bitcode i kompresuje zstd na poziomie 22.",
+              text: "[Tablica odwiedzających](/visitor-board) i [wyszukiwarka IP](/geo-ip-db) lokalizują adresy bez wywoływania zewnętrznego API. Narzędzie przetwarzające zamienia pliki CSV IP2Location LITE w paczki posortowanych początków zakresów, z których każdy wskazuje na wspólną tabelę lokalizacji, i kompresuje je zstd na poziomie 22.",
             },
             {
               kind: "table",
@@ -509,18 +509,18 @@ const content: AboutBlogContent = {
                 [
                   "IPv4",
                   "312,5 MB",
-                  "24,9 MB",
+                  "5,2 MB",
                 ],
                 [
                   "IPv6",
                   "794,2 MB",
-                  "42,4 MB",
+                  "3,9 MB",
                 ],
               ],
             },
             {
               kind: "paragraph",
-              text: "Przy starcie serwer dekoduje jedną paczkę naraz, by ograniczyć szczytowe zużycie pamięci, i deduplikuje powtarzające się nazwy miejsc. Wyszukiwanie znajduje ostatni zakres zaczynający się w adresie lub poniżej niego i sprawdza jego górną granicę.",
+              text: "Przy starcie serwer dekoduje obie paczki równolegle, a każda nazwa miejsca jest przechowywana tylko raz. Zapytanie znajduje zakres wyszukiwaniem binarnym wśród początków zakresów, a na adresy IPv4 zapisane w postaci IPv6 odpowiada tabela IPv4.",
             },
           ],
         },
