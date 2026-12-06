@@ -123,22 +123,14 @@ fn synchronize_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
         )?;
 
         for source in sources {
-            let bundle = service
-                .ui_text_bundle(
-                    source.locale.country_code(),
-                    source.locale.language_code(),
-                    UiLocale::EnUs.country_code(),
-                    UiLocale::EnUs.language_code(),
-                    REQUIRED_UI_TEXT_KEYS,
-                )
-                .await?;
+            let bundle = service.ui_text_bundle(source.locale).await?;
             require(
                 bundle.len() == REQUIRED_UI_TEXT_KEYS.len(),
                 "locale bundle is incomplete",
             )?;
             for entry in source.entries {
                 require(
-                    bundle.get(&entry.key) == Some(&entry.content),
+                    bundle.get(&entry.key) == Some(entry.content.as_str()),
                     "requested locale content was replaced by another locale or fallback",
                 )?;
             }
@@ -177,16 +169,8 @@ async fn verify_locale_readback(service: &I18nService) -> TestResult {
         (UiLocale::UkUa, "Зберегти"),
         (UiLocale::TrTr, "Kaydet"),
     ] {
-        let bundle = service
-            .ui_text_bundle(
-                locale.country_code(),
-                locale.language_code(),
-                UiLocale::EnUs.country_code(),
-                UiLocale::EnUs.language_code(),
-                &["common.save"],
-            )
-            .await?;
-        if bundle.get("common.save").map(String::as_str) != Some(expected_save) {
+        let bundle = service.ui_text_bundle(locale).await?;
+        if bundle.get("common.save") != Some(expected_save) {
             return Err(format!(
                 "{} save label differs: expected {expected_save:?}, received {:?}",
                 locale.as_tag(),

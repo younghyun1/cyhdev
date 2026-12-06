@@ -73,14 +73,16 @@ impl I18nRepository {
             .collect())
     }
 
+    /// Rows for `reference_keys` in `locale` or `fallback`, as (country, language)
+    /// codes, newest first.
     pub async fn bundle_rows(
         &self,
-        reference_keys: &[String],
-        country_code: i32,
-        language_code: i32,
-        fallback_country_code: i32,
-        fallback_language_code: i32,
+        reference_keys: &[&str],
+        locale: (i32, i32),
+        fallback: (i32, i32),
     ) -> anyhow::Result<Vec<InternationalizationString>> {
+        let (country_code, language_code) = locale;
+        let (fallback_country_code, fallback_language_code) = fallback;
         let mut connection = self.pool.get().await?;
         Ok(i18n_strings::table
             .filter(i18n_strings::i18n_string_reference_key.eq_any(reference_keys))

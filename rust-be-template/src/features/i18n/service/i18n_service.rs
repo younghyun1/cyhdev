@@ -1,18 +1,20 @@
 //! UI text cache, read-through, and source synchronization use cases.
 
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 
 use tokio::sync::RwLock;
 use tracing::info;
 
 use crate::features::i18n::{
     domain::{
+        bundle::UiTextBundle,
         keys::REQUIRED_UI_TEXT_KEYS,
+        locale::UiLocale,
         source::source_bundles,
         source_sync::{SourceSyncOutcome, changed_source_rows},
     },
     repository::i18n_repository::I18nRepository,
-    service::cache::{I18N_CACHE_MAX_BYTES, I18N_CACHE_MAX_ENTRIES, I18nCache},
+    service::cache::{FALLBACK_LOCALE, I18N_CACHE_MAX_BYTES, I18N_CACHE_MAX_ENTRIES, I18nCache},
 };
 
 pub struct I18nService {
@@ -44,6 +46,7 @@ impl I18nService {
             elapsed = ?start.elapsed(),
             rows_synchronized = row_count,
             entries = stats.entries,
+            finished_bundles = stats.bundles,
             retained_bytes = stats.retained_bytes,
             max_entries = I18N_CACHE_MAX_ENTRIES,
             max_bytes = I18N_CACHE_MAX_BYTES,
@@ -54,69 +57,49 @@ impl I18nService {
         Ok(row_count)
     }
 
-    pub async fn ui_text_bundle(
-        &self,
-        country_code: i32,
-        language_code: i32,
-        fallback_country_code: i32,
-        fallback_language_code: i32,
-        required_keys: &[&str],
-    ) -> anyhow::Result<HashMap<String, String>> {
+    /// Every registered UI text for `locale`, with en-US filling any key it lacks.
+    ///
+    /// With a complete snapshot this returns the cache's finished bundle and copies
+    /// nothing. Otherwise the texts are assembled per request, and keys the snapshot
+    /// cannot answer are read from PostgreSQL for both locales in one query.
+    pub async fn ui_text_bundle(&self, locale: UiLocale) -> anyhow::Result<UiTextBundle> {
+        let codes = (locale.country_code(), locale.language_code());
         let (cached, cache_complete) = {
             let cache = self.cache.read().await;
-            (
-                cache.ui_text_bundle(
-                    country_code,
-                    language_code,
-                    fallback_country_code,
-                    fallback_language_code,
-                    required_keys,
-                ),
-                cache.is_complete(),
-            )
+            if let Some(bundle) = cache.finished_bundle(codes) {
+                return Ok(bundle);
+            }
+            (cache.assemble_bundle(codes), cache.is_complete())
         };
-        if cache_complete && cached.len() == required_keys.len() {
-            return Ok(cached);
+        if cache_complete && cached.len() == REQUIRED_UI_TEXT_KEYS.len() {
+            return Ok(cached.into());
         }
         let query_keys = if cache_complete {
-            required_keys
+            REQUIRED_UI_TEXT_KEYS
                 .iter()
-                .filter(|key| !cached.contains_key(**key))
-                .map(|key| (*key).to_owned())
+                .copied()
+                .filter(|key| !cached.contains_key(key))
                 .collect::<Vec<_>>()
         } else {
-            required_keys.iter().map(|key| (*key).to_owned()).collect()
+            REQUIRED_UI_TEXT_KEYS.to_vec()
         };
         if query_keys.is_empty() {
-            return Ok(cached);
+            return Ok(cached.into());
         }
         self.cache.read().await.record_database_read_through();
         let rows = self
             .repository
-            .bundle_rows(
-                &query_keys,
-                country_code,
-                language_code,
-                fallback_country_code,
-                fallback_language_code,
-            )
+            .bundle_rows(&query_keys, codes, FALLBACK_LOCALE)
             .await?;
-        let query_key_refs = query_keys.iter().map(String::as_str).collect::<Vec<_>>();
-        let database_texts = I18nCache::ui_text_bundle_from_rows(
-            &rows,
-            country_code,
-            language_code,
-            fallback_country_code,
-            fallback_language_code,
-            &query_key_refs,
-        );
+        let database_texts =
+            I18nCache::ui_text_bundle_from_rows(&rows, codes, FALLBACK_LOCALE, &query_keys);
         self.cache.write().await.admit_rows(&rows);
         if cache_complete {
             let mut result = cached;
             result.extend(database_texts);
-            Ok(result)
+            Ok(result.into())
         } else {
-            Ok(database_texts)
+            Ok(database_texts.into())
         }
     }
 

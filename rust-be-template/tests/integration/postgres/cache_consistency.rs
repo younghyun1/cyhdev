@@ -15,7 +15,7 @@ use rust_be_template::{
             service::{blog_service::BlogService, search::search_index::PostSearchIndex},
         },
         i18n::{
-            domain::locale::{EN_US_COUNTRY_CODE, EN_US_LANGUAGE_CODE},
+            domain::locale::{EN_US_COUNTRY_CODE, EN_US_LANGUAGE_CODE, UiLocale},
             repository::i18n_repository::I18nRepository,
             service::i18n_service::I18nService,
         },
@@ -126,16 +126,8 @@ fn i18n_cache_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
         let i18n = I18nService::new(repository);
         i18n.synchronize_file_sources().await?;
         i18n.synchronize_cache().await?;
-        let before = i18n
-            .ui_text_bundle(
-                EN_US_COUNTRY_CODE,
-                EN_US_LANGUAGE_CODE,
-                EN_US_COUNTRY_CODE,
-                EN_US_LANGUAGE_CODE,
-                &["common.save"],
-            )
-            .await?;
-        let before = before.get("common.save").cloned();
+        let before = i18n.ui_text_bundle(UiLocale::EnUs).await?;
+        let before = before.get("common.save").map(str::to_owned);
 
         let replacement = "Save cache refreshed";
         let mut connection = pool.get().await?;
@@ -154,33 +146,15 @@ fn i18n_cache_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
         .await?;
         drop(connection);
 
-        let stale = i18n
-            .ui_text_bundle(
-                EN_US_COUNTRY_CODE,
-                EN_US_LANGUAGE_CODE,
-                EN_US_COUNTRY_CODE,
-                EN_US_LANGUAGE_CODE,
-                &["common.save"],
-            )
-            .await?;
+        let stale = i18n.ui_text_bundle(UiLocale::EnUs).await?;
         require(
-            stale.get("common.save") == before.as_ref(),
+            stale.get("common.save") == before.as_deref(),
             "i18n cache changed before explicit synchronization",
         )?;
         i18n.synchronize_cache().await?;
-        let refreshed = i18n
-            .ui_text_bundle(
-                EN_US_COUNTRY_CODE,
-                EN_US_LANGUAGE_CODE,
-                EN_US_COUNTRY_CODE,
-                EN_US_LANGUAGE_CODE,
-                &["common.save"],
-            )
-            .await?;
+        let refreshed = i18n.ui_text_bundle(UiLocale::EnUs).await?;
         require(
-            refreshed
-                .get("common.save")
-                .is_some_and(|value| value == replacement),
+            refreshed.get("common.save") == Some(replacement),
             "i18n cache did not publish the committed database row",
         )
     })
