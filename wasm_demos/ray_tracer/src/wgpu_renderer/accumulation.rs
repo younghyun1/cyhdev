@@ -20,6 +20,10 @@ impl GpuState {
             format: wgpu::TextureFormat::Rgba16Float,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            // WebGL2 cannot bind a view whose dimension differs from the one
+            // fixed at creation; both shaders sample this texture as
+            // texture_2d, so that dimension is stated rather than inferred.
+            texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2),
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         AccumTarget {

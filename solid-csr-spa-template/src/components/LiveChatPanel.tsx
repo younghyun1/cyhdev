@@ -637,13 +637,16 @@ export default function LiveChatPanel(props: { mode: LiveChatPanelMode }) {
     const greeting = socket.greeting();
     if (greeting) applyGreeting(greeting);
     return () => {
+      // Telling the room that typing stopped can report a closed connection,
+      // a write Solid allows from this returned cleanup but not from the
+      // component's onCleanup. Typing cannot start before the panel settles.
+      stopTyping();
       unsubscribe();
       release();
     };
   });
 
   onCleanup(() => {
-    stopTyping();
     if (typingExpiryTimer !== undefined) {
       window.clearTimeout(typingExpiryTimer);
     }

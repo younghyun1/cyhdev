@@ -13,6 +13,7 @@ For resumable work, follow the status and handoff fields in [documentation instr
 
 ## Completed
 
+- [Dependency upgrade, December 6](2026-12-06-dependency-upgrade.md)
 - [Backend query round-trip pass](2026-11-27-query-pipelining.md)
 - [Dependency upgrade, November 23](2026-11-23-dependency-upgrade.md)
 - [Replace chrono with jiff 1.0](2026-11-23-chrono-to-jiff.md)

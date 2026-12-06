@@ -159,7 +159,12 @@ export const LiveChatSocketProvider: ParentComponent = (props) => {
     };
   };
 
-  const disconnect = () => {
+  /**
+   * Closes the connection without reporting it. The provider's teardown uses
+   * this alone: Solid refuses writes from a component's `onCleanup`, and
+   * nothing reads the state of a provider that is going away.
+   */
+  const closeSocket = () => {
     clearReconnect();
     const socket = ws;
     ws = null;
@@ -168,6 +173,10 @@ export const LiveChatSocketProvider: ParentComponent = (props) => {
       socket.onclose = null;
       socket.close();
     }
+  };
+
+  const disconnect = () => {
+    closeSocket();
     setConnectionState("closed");
   };
 
@@ -238,7 +247,7 @@ export const LiveChatSocketProvider: ParentComponent = (props) => {
   onCleanup(() => {
     disposed = true;
     clearCloseTimer();
-    disconnect();
+    closeSocket();
     handlers.clear();
   });
 

@@ -202,24 +202,40 @@ export const RtcProvider: ParentComponent = (props) => {
   };
 
   /**
-   * The only way back to idle: stop the deadline, tell the SFU, close the
-   * peer, and release the camera and microphone. `error` is what the
-   * interface shows afterwards; null clears it.
+   * Stops the deadline, tells the SFU, closes the peer, and releases the
+   * camera and microphone. Returns false when there was no call to leave.
    *
    * The SFU is told whenever a join may have reached it, including when the
    * call ended on a failure. Leave is idempotent there, and it is what closes
    * the participant record of a peer the SFU dropped while the socket stayed
    * open. `notifyServer` is false only when there is nobody to tell.
+   *
+   * It writes no signal, so the provider's own teardown can call it: Solid
+   * refuses writes from a component's `onCleanup`, and nothing reads the
+   * interface state of a provider that is going away.
    */
-  const end = (error: string | null, notifyServer = true) => {
+  const release = (notifyServer: boolean): boolean => {
     const ending = currentPhase();
-    if (ending.kind === "idle") return;
+    if (ending.kind === "idle") return false;
     if (ending.kind === "negotiating") window.clearTimeout(ending.deadline);
     if (ending.kind === "negotiating" || ending.kind === "connected") {
       if (notifyServer) sendRtc({ kind: "leave" });
       closePeer(ending.peer);
       stopTracks(ending.stream);
     }
+    // A join still waiting for the camera compares its attempt with this
+    // phase and stops the tracks it receives.
+    phase = { kind: "idle" };
+    return true;
+  };
+
+  /**
+   * The only way back to idle while the provider lives: release the call,
+   * then show the idle state. `error` is what the interface shows
+   * afterwards; null clears it.
+   */
+  const end = (error: string | null, notifyServer = true) => {
+    if (!release(notifyServer)) return;
     transition({ kind: "idle" });
     // The roster is not cleared: it describes the room, which other people
     // may still be in, and the server keeps it current on every connection.
@@ -472,7 +488,7 @@ export const RtcProvider: ParentComponent = (props) => {
     },
   );
 
-  onCleanup(() => end(null));
+  onCleanup(() => release(true));
 
   const value: RtcContextValue = {
     callState,

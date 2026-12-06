@@ -218,7 +218,7 @@ export function createMapExplorer() {
   onSettled(() => { void initialize(); });
   document.addEventListener("visibilitychange", onVisibility);
   const poll = window.setInterval(() => { if (document.visibilityState === "visible") void refreshPlayers(); }, 5000);
-  onCleanup(() => { active = false; ++epoch; window.clearTimeout(catalogRetry); seedTiles.dispose(); inspection.invalidate(); gate.invalidate(); lifetime.abort(); worldRequest?.abort(); queryRequest?.abort(); window.clearInterval(poll); document.removeEventListener("visibilitychange", onVisibility); });
+  onCleanup(() => { active = false; ++epoch; window.clearTimeout(catalogRetry); seedTiles.dispose(); inspection.dispose(); gate.dispose(); lifetime.abort(); worldRequest?.abort(); queryRequest?.abort(); window.clearInterval(poll); document.removeEventListener("visibilitychange", onVisibility); });
   return { worlds, loaded, catalog, catalogState, area, matches, seedTiles, seedWorld, predictionFormat, selectPredictionFormat, predictionPreset, predictionNotice, predicting, predictionsEnabled, setPredictionsEnabled, predictionY, setPredictionY, surfacePrediction, setSurfacePrediction, predictionSampleY, setRenderedLookup, refreshInspection: inspection.refresh, areaRegion, matchRegion, areaSlice, matchedBlock, players, point, selectedRegion, selectRegion, view, busy, loading, error, catalogError, playerError, refresh, currentWorld, selectWorld, initialize, loadCatalog, scan, searchBlocks, terrainRefreshing, navigate, setPoint: selectPoint, refreshMap, inspect: inspection.inspect, inspection: inspection.inspection };
 }
 

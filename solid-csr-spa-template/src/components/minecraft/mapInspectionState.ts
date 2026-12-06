@@ -45,6 +45,8 @@ export function createMapQueryGate(allowed: () => boolean, busy: (value: boolean
     clearBackground() { background = null; if (!manual && !hover) window.clearTimeout(timer); },
     clearHover() { hover = null; if (!manual && !background) window.clearTimeout(timer); },
     invalidate() { manual = null; hover = null; background = null; window.clearTimeout(timer); busy(running === "manual"); },
+    /** Teardown: drops queued work without reporting busy, a write Solid refuses from a component's cleanup. */
+    dispose() { manual = null; hover = null; background = null; window.clearTimeout(timer); },
   };
 }
 
@@ -153,5 +155,7 @@ export function createMapInspection(options: Options) {
       ++epoch; target = null; cache.clear(); window.clearTimeout(timer); window.clearTimeout(expiryTimer); options.clearQueued(); setInspection(null);
       const context = options.context(); ignoredArea = context.area; ignoredMatches = context.matches;
     },
+    /** Teardown: stops pending reads and timers without clearing the inspection signal, which a component's cleanup may not write. */
+    dispose() { ++epoch; target = null; cache.clear(); window.clearTimeout(timer); window.clearTimeout(expiryTimer); options.clearQueued(); },
   };
 }

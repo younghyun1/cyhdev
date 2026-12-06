@@ -23,7 +23,7 @@ use crate::{
 
 /// Exact source and generated-data revision used by this executable.
 pub const GENERATOR_REVISION: &str =
-    "pumpkin-a49be4bee2113e4cf812de3117c61bc3e9d06d3f-java26.3-surface1";
+    "pumpkin-06735bf2f41951f1f486be892787dbcd6d24289a-java26.3-surface1";
 
 #[expect(
     clippy::large_enum_variant,
