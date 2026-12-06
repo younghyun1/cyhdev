@@ -161,6 +161,26 @@ describe("photograph social block", () => {
     expect(api.submitPhotographComment).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps the composer read-only while its comment posts", async () => {
+    api.getPhotographDetail.mockResolvedValue(detail());
+    const posting = deferred<unknown>();
+    api.submitPhotographComment.mockReturnValueOnce(posting.promise);
+    const { container } = render(() => <PhotographSocial photographId={PHOTO_ID} />);
+    await screen.findByText(TEXT["photos.no_comments"]);
+    expect(composer().readOnly).toBe(false);
+    type(composer(), "A fine photograph");
+    const form = container.querySelector("form");
+    if (form === null) throw new Error("expected the comment form");
+    fireEvent.submit(form);
+
+    // Posting clears the draft when it lands, so nothing may be typed meanwhile.
+    await waitFor(() => expect(composer().readOnly).toBe(true));
+    posting.resolve(ok(comment("c-new", "A fine photograph")));
+    await waitFor(() => expect(composer().readOnly).toBe(false));
+    expect(composer().value).toBe("");
+    expect(row("A fine photograph")).toBeTruthy();
+  });
+
   it("refuses a comment over the server's limit before sending it", async () => {
     api.getPhotographDetail.mockResolvedValue(detail());
     const { container } = render(() => <PhotographSocial photographId={PHOTO_ID} />);
