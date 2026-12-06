@@ -12,18 +12,27 @@ export interface RequestGate {
   readonly begin: () => number;
   /** Whether no newer request, and no invalidation, happened since `ticket`. */
   readonly isCurrent: (ticket: number) => boolean;
+  /**
+   * Whether no request began after `ticket`; an invalidation alone does not
+   * count. A stale ticket for which this holds was the last request made, so
+   * nothing else will end the loading it started.
+   */
+  readonly isNewest: (ticket: number) => boolean;
   /** Makes every outstanding ticket stale without starting a request. */
   readonly invalidate: () => void;
 }
 
 export const createRequestGate = (): RequestGate => {
   let latest = 0;
+  let begun = 0;
   return {
     begin: () => {
       latest += 1;
+      begun = latest;
       return latest;
     },
     isCurrent: (ticket) => ticket === latest,
+    isNewest: (ticket) => ticket === begun,
     invalidate: () => {
       latest += 1;
     },
@@ -114,6 +123,14 @@ export const pageReceived = <T extends { readonly id: string }>(
     phase: last ? EXHAUSTED : IDLE,
   };
 };
+
+/**
+ * The answer for the next page of `key` arrived after the reader left that
+ * query and was dropped. The load it started ends here, so a reader who comes
+ * back to the same query is not left with a spinner and no request in flight.
+ */
+export const pageAbandoned = <T>(state: LaterPages<T>, key: string): LaterPages<T> =>
+  state.key === key && state.phase.kind === "loading" ? { ...state, phase: IDLE } : state;
 
 export const pageFailed = <T>(
   state: LaterPages<T>,

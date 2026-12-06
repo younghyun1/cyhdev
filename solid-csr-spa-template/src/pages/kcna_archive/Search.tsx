@@ -40,6 +40,7 @@ import {
   createRequestGate,
   nextOffset,
   noLaterPages,
+  pageAbandoned,
   pageFailed,
   pageReceived,
   pageRequested,
@@ -109,11 +110,15 @@ const KcnaArchiveSearch: Component = () => {
     const shown = firstPage().items;
     const ticket = gate.begin();
     setLater(pageRequested(current, key));
+    // A dropped answer still ends the load it started unless a later request
+    // has taken that load over.
     try {
       const page = await kcnaArchiveApi.search(queryFromString(key), offset);
       if (gate.isCurrent(ticket)) setLater((state) => pageReceived(state, key, page.items, shown));
+      else if (gate.isNewest(ticket)) setLater((state) => pageAbandoned(state, key));
     } catch (error) {
       if (gate.isCurrent(ticket)) setLater((state) => pageFailed(state, key, failureKind(error)));
+      else if (gate.isNewest(ticket)) setLater((state) => pageAbandoned(state, key));
     }
   };
 

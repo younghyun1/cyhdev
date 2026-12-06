@@ -5,6 +5,7 @@ import {
   createRequestGate,
   nextOffset,
   noLaterPages,
+  pageAbandoned,
   pageFailed,
   pageReceived,
   pageRequested,
@@ -39,6 +40,17 @@ describe("request gate", () => {
     const ticket = gate.begin();
     gate.invalidate();
     expect(gate.isCurrent(ticket)).toBe(false);
+  });
+
+  it("tells a stale ticket that was the last request from one a later request replaced", () => {
+    const gate = createRequestGate();
+    const first = gate.begin();
+    gate.invalidate();
+    gate.invalidate();
+    expect(gate.isNewest(first)).toBe(true);
+    const second = gate.begin();
+    expect(gate.isNewest(first)).toBe(false);
+    expect(gate.isNewest(second)).toBe(true);
   });
 });
 
@@ -127,6 +139,30 @@ describe("later result pages", () => {
     expect(state.received).toBe(2 * PAGE_SIZE);
     expect(state.phase).toEqual({ kind: "idle" });
     expect(nextOffset(state)).toBe(3 * PAGE_SIZE);
+  });
+
+  it("ends a load whose answer was dropped, so a reader back on the query can page again", () => {
+    // Query A asks for its second page; the reader moves to B and back to A
+    // before the answer comes, so the gate drops it.
+    const gate = createRequestGate();
+    let state = pageRequested(empty(), "a");
+    const ticket = gate.begin();
+    gate.invalidate();
+    gate.invalidate();
+    expect(gate.isCurrent(ticket)).toBe(false);
+    expect(gate.isNewest(ticket)).toBe(true);
+    state = pageAbandoned(state, "a");
+    expect(pagesFor(state, "a").phase).toEqual({ kind: "idle" });
+    expect(nextOffset(pagesFor(state, "a"))).toBe(PAGE_SIZE);
+  });
+
+  it("leaves another query's pages, and states that are not loading, alone when an answer is dropped", () => {
+    const other = pageRequested(empty(), "b");
+    expect(pageAbandoned(other, "a")).toBe(other);
+    const failed = pageFailed(empty(), "a", "network");
+    expect(pageAbandoned(failed, "a")).toBe(failed);
+    const exhausted = pageReceived(empty(), "a", []);
+    expect(pageAbandoned(exhausted, "a")).toBe(exhausted);
   });
 
   it("starts over for a new query after the old one was exhausted", () => {
