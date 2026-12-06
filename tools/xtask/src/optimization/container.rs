@@ -9,6 +9,8 @@ use super::{nightly, process, state::CompiledStage};
 pub(super) const TARGET: &str = "x86_64-unknown-linux-gnu";
 
 pub(super) fn prepare(root: &Path, run: &Path, epoch: &str, name: &str) -> TaskResult<String> {
+    // The image build is the first container work; a cancellation before it ends here.
+    process::check_interrupted()?;
     let tag = format!("cyhdev-optimization:{name}");
     let toolchain = nightly::requested()?;
     run_command(&mut builder_command(
@@ -83,7 +85,25 @@ dpkg-query -W > /optimize/packages.txt
 /// handlers, and Cargo installs none, so without it a cancelled campaign would
 /// leave its release build running. The init forwards the signal the Docker
 /// client proxies, and the container exits with the compiler.
+///
+/// A signal that arrives while no container runs (while profiles are hashed,
+/// say) only sets the cancellation flag. Every container starts here, so this
+/// is where the campaign stops instead of starting the next one, which would
+/// never see that signal and could outlive the campaign.
 pub(super) fn base(image: &str, run: &Path) -> TaskResult<Command> {
+    base_unless(image, run, &process::interrupted)
+}
+
+/// [`base`] with the cancellation check supplied by the caller, so a test can
+/// cancel without setting the process-wide flag that other tests read.
+pub(super) fn base_unless(
+    image: &str,
+    run: &Path,
+    cancelled: &dyn Fn() -> bool,
+) -> TaskResult<Command> {
+    if cancelled() {
+        return Err(TaskError("campaign interrupted".into()));
+    }
     let run_path = match run.to_str() {
         Some(path) if !path.contains(',') => path,
         _ => {

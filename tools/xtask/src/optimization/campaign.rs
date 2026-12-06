@@ -106,6 +106,9 @@ pub(super) fn fresh_directory(root: &Path, name: &str) -> TaskResult<std::path::
 
 impl State {
     fn execute(&mut self, epoch: &str) -> TaskResult<()> {
+        // The inventory export runs a release build of its own; a signal that
+        // arrived while the run directory was being set up stops it here.
+        process::check_interrupted()?;
         inventory::export(&self.root, &self.directory.join("surface.json"))?;
         inventory::preflight(
             &self.root,

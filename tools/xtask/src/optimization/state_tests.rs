@@ -191,6 +191,31 @@ fn finishing_records_the_status_and_returns_the_outcome() -> Result<(), Box<dyn 
     Ok(())
 }
 
+/// Only a comparison beyond budget is a regression. A re-benchmark whose rounds
+/// stopped, by cancellation or a failed driver, measured nothing.
+#[test]
+fn a_rebenchmark_that_stopped_early_records_a_failure() -> Result<(), Box<dyn std::error::Error>> {
+    assert_eq!(
+        rounds::rebenchmark_status(&Ok(Vec::new())),
+        ReceiptStatus::WithinBudget
+    );
+    assert_eq!(
+        rounds::rebenchmark_status(&Ok(vec!["bolt vs pgo".to_owned()])),
+        ReceiptStatus::Regressed
+    );
+    assert_eq!(
+        rounds::rebenchmark_status(&Err(TaskError("campaign interrupted".into()))),
+        ReceiptStatus::Failed
+    );
+
+    // The fixture is no clean checkout, so the first round stops at its input check.
+    let fixture = Fixture::new("rebenchmark")?;
+    let mut state = state(fixture.0.clone());
+    assert!(rounds::conclude_rebenchmark(&mut state).is_err());
+    assert_eq!(recorded_status(&state)?, "failed");
+    Ok(())
+}
+
 /// A receipt that cannot be written must not replace the reason the campaign
 /// failed, which is the error the operator has to act on.
 #[test]

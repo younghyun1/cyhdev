@@ -109,7 +109,8 @@ impl CompiledStage {
 }
 
 /// Lifecycle of `receipt.json`. A campaign leaves `Active` for `Accepted` or
-/// `Failed`; a re-benchmark leaves it for `WithinBudget` or `Regressed`.
+/// `Failed`; a re-benchmark leaves it for `WithinBudget`, `Regressed`, or
+/// `Failed` when its rounds stopped before anything was compared.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum ReceiptStatus {
@@ -159,7 +160,18 @@ impl State {
         succeeded: ReceiptStatus,
         failed: ReceiptStatus,
     ) -> TaskResult<()> {
-        self.receipt["status"] = json!(if outcome.is_ok() { succeeded } else { failed });
+        let status = if outcome.is_ok() { succeeded } else { failed };
+        self.finish_as(status, outcome)
+    }
+
+    /// Records `status` and returns the work's own outcome, as [`Self::finish`]
+    /// does, for work whose status depends on more than success or failure.
+    pub(super) fn finish_as(
+        &mut self,
+        status: ReceiptStatus,
+        outcome: TaskResult<()>,
+    ) -> TaskResult<()> {
+        self.receipt["status"] = json!(status);
         match (outcome, self.save()) {
             (outcome, Ok(())) => outcome,
             (Ok(()), Err(save)) => Err(TaskError(format!(
