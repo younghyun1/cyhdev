@@ -1,7 +1,7 @@
 //! Periodic flush of buffered photograph view counts to the database.
 //!
-//! Detail-page opens accumulate through the photography service's bounded view
-//! port. The state method below is a temporary compatibility adapter.
+//! Detail-page opens accumulate in the photography service's bounded view buffer;
+//! this job asks the service to write them out.
 
 use std::sync::Arc;
 

@@ -1,8 +1,7 @@
-use super::{DbConfig, DbType, percent_decode, percent_encode};
+use super::{DbConfig, percent_decode, percent_encode};
 
 fn tcp_config(host: &str, port: u16) -> DbConfig {
     DbConfig {
-        db_type: DbType::Postgres,
         db_host: host.to_owned(),
         db_port: Some(port),
         db_username: "u".to_owned(),
@@ -15,7 +14,6 @@ fn tcp_config(host: &str, port: u16) -> DbConfig {
 #[test]
 fn to_url_encodes_reserved_characters_in_every_component() -> anyhow::Result<()> {
     let config = DbConfig {
-        db_type: DbType::Postgres,
         db_host: "db.internal".to_owned(),
         db_port: Some(5433),
         db_username: "app user".to_owned(),
@@ -100,6 +98,19 @@ fn legacy_unencoded_at_sign_in_password_still_parses() -> anyhow::Result<()> {
 fn decoding_rejects_non_utf8_and_keeps_stray_percent_signs() {
     assert!(DbConfig::from_url("postgres://u:%FF@h/db").is_err());
     assert!(DbConfig::from_url("mongodb://u:p@h/db").is_err());
+    // Other SQL servers were once parsed and re-emitted; they are refused outright now.
+    for scheme in ["mysql", "sqlite", "oracle", "mssql"] {
+        assert!(DbConfig::from_url(&format!("{scheme}://u:p@h/db")).is_err());
+    }
+    for scheme in ["postgres", "postgresql", "psql", "pg", "POSTGRES"] {
+        assert_eq!(
+            DbConfig::from_url(&format!("{scheme}://u:p@h/db"))
+                .and_then(|config| config.to_url())
+                .ok()
+                .as_deref(),
+            Some("postgres://u:p@h:5432/db")
+        );
+    }
     assert!(DbConfig::from_url("postgres://u:p@h:notaport/db").is_err());
     assert_eq!(percent_decode("100%").ok().as_deref(), Some("100%"));
     assert_eq!(percent_decode("%4").ok().as_deref(), Some("%4"));

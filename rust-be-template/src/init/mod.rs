@@ -1,4 +1,3 @@
-pub mod compile_regex;
 pub mod config;
 pub mod connection_acceptor;
 pub mod db_config;

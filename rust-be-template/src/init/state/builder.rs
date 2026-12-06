@@ -70,7 +70,7 @@ pub struct ServerStateBuilder {
     app_name_version: Option<String>,
     server_start_time: Option<tokio::time::Instant>,
     pool: Option<Pool<AsyncPgConnection>>,
-    email_client: Option<AsyncSmtpTransport<Tokio1Executor>>, // regexes: [regex::Regex; 1],
+    email_client: Option<AsyncSmtpTransport<Tokio1Executor>>,
 }
 
 impl ServerStateBuilder {

@@ -1,7 +1,7 @@
 //! Periodic eviction of terminal/stuck photograph batch sessions.
 //!
-//! The feature service evicts terminal or stuck sessions and their temp dirs;
-//! the state method below remains only as a scheduler compatibility adapter.
+//! The photography service evicts terminal or stuck sessions and their temporary
+//! directories; this job only supplies the current time and logs the count.
 
 use std::sync::Arc;
 

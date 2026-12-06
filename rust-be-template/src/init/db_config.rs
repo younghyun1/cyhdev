@@ -9,16 +9,10 @@ use std::net::Ipv6Addr;
 
 use anyhow::anyhow;
 
-enum DbType {
-    Postgres,
-    MySql,
-    Sqlite,
-    Oracle,
-    MsSql,
-}
+/// Port used when a URL names a TCP host without one.
+const DEFAULT_POSTGRES_PORT: u16 = 5432;
 
 pub struct DbConfig {
-    db_type: DbType,
     /// Host name, IP literal, or absolute Unix-socket directory.
     db_host: String,
     db_port: Option<u16>,
@@ -53,7 +47,6 @@ impl DbConfig {
         };
 
         Ok(DbConfig {
-            db_type: DbType::Postgres,
             db_host,
             db_port,
             db_username: std::env::var("DB_USERNAME")
@@ -68,7 +61,8 @@ impl DbConfig {
 
     /// Parses `scheme://user:password@host:port/database?params`, decoding every component.
     ///
-    /// The last `@` separates credentials so an unencoded `@` in a legacy password still
+    /// Only PostgreSQL schemes are accepted, so another database's URL fails here with a
+    /// direct message instead of later inside the driver. The last `@` separates credentials so an unencoded `@` in a legacy password still
     /// parses. A `host` query parameter overrides the authority host, which is how
     /// libpq expresses a Unix-socket directory (`postgres://user@/db?host=/run/postgresql`).
     pub fn from_url(url: &str) -> anyhow::Result<Self> {
@@ -76,18 +70,14 @@ impl DbConfig {
             .split_once("://")
             .ok_or_else(|| anyhow!("Invalid URL format"))?;
 
-        let db_type = match scheme.trim().to_lowercase().as_ref() {
-            "postgres" | "psql" | "postgresql" | "pg" => DbType::Postgres,
-            "mysql" | "mariadb" | "maria" => DbType::MySql,
-            "sqlite" | "sqlite3" => DbType::Sqlite,
-            "oracle" | "ora" | "orcl" => DbType::Oracle,
-            "mssql" | "microsoftsql" | "sqlserver" => DbType::MsSql,
-            _ => {
-                return Err(anyhow!(
-                    "Unsupported DB; only postgreSQL is supported for now."
-                ));
-            }
-        };
+        if !matches!(
+            scheme.trim().to_lowercase().as_ref(),
+            "postgres" | "psql" | "postgresql" | "pg"
+        ) {
+            return Err(anyhow!(
+                "Unsupported DB; only postgreSQL is supported for now."
+            ));
+        }
 
         let (location, query) = match rest.split_once('?') {
             Some((location, query)) => (location, Some(query)),
@@ -125,18 +115,11 @@ impl DbConfig {
         } else {
             match explicit_port {
                 Some(port) => Some(port),
-                None => Some(match db_type {
-                    DbType::Postgres => 5432,
-                    DbType::MySql => 3306,
-                    DbType::Sqlite => 0,
-                    DbType::Oracle => 1521,
-                    DbType::MsSql => 1433,
-                }),
+                None => Some(DEFAULT_POSTGRES_PORT),
             }
         };
 
         Ok(DbConfig {
-            db_type,
             db_host,
             db_port,
             db_username,
@@ -148,13 +131,6 @@ impl DbConfig {
 
     /// Builds the connection URL with every component percent-encoded.
     pub fn to_url(&self) -> anyhow::Result<String> {
-        let scheme = match self.db_type {
-            DbType::Postgres => "postgres",
-            DbType::MySql => "mysql",
-            DbType::Sqlite => "sqlite",
-            DbType::Oracle => "oracle",
-            DbType::MsSql => "mssql",
-        };
         let user = percent_encode(&self.db_username);
         let password = percent_encode(&self.db_password);
         let db_name = percent_encode(&self.db_name);
@@ -180,7 +156,7 @@ impl DbConfig {
                 .map(|(key, value)| format!("{}={}", percent_encode(key), percent_encode(value))),
         );
 
-        let mut url = format!("{scheme}://{user}:{password}@{authority}/{db_name}");
+        let mut url = format!("postgres://{user}:{password}@{authority}/{db_name}");
         if !params.is_empty() {
             url.push('?');
             url.push_str(&params.join("&"));
