@@ -4,7 +4,7 @@ import MapCanvas, { type TerrainRefreshState } from "../components/minecraft/Map
 import MapInspection from "../components/minecraft/MapInspection";
 import { MapAnalysis, MapBlockSearch, type LayerControls } from "../components/minecraft/MapAnalysis";
 import MapTravel from "../components/minecraft/MapTravel";
-import MapWaypoints from "../components/minecraft/MapWaypoints";
+import MapWaypoints, { type WaypointFailure } from "../components/minecraft/MapWaypoints";
 import MapPrediction from "../components/minecraft/MapPrediction";
 import { createMapExplorer, type MapExplorer } from "../components/minecraft/createMapExplorer";
 import type { MapPoint } from "../components/minecraft/mapMath";
@@ -33,6 +33,9 @@ function ExplorerWorkspace(props: { readonly explorer: MapExplorer }) {
   const [structures, setStructures] = createSignal(true);
   const [measuring, setMeasuring] = createSignal(false), [measureStart, setMeasureStart] = createSignal<MapPoint | null>(null);
   const [waypoints, setWaypoints] = createSignal<readonly MinecraftWaypoint[]>([]);
+  const [waypointFailure, setWaypointFailure] = createSignal<WaypointFailure | null>(null);
+  // A report from the list of another dimension, or one that has since loaded, is not shown.
+  const shownWaypointFailure = () => { const failure = waypointFailure(); return failure !== null && failure.world === explorer.currentWorld()?.id ? failure : null; };
   const layers: LayerControls = { highlightedBiomes, setHighlightedBiomes, biomes, setBiomes, elevation, setElevation, structures, setStructures };
   const tabs = [{ id: "layers", label: "Layers", icon: "▧" }, { id: "blocks", label: "Blocks", icon: "▣" }, { id: "places", label: "Places", icon: "⚑" }, { id: "travel", label: "Travel", icon: "◇" }] as const;
   return <div class="minecraft-atlas-workspace">
@@ -46,7 +49,7 @@ function ExplorerWorkspace(props: { readonly explorer: MapExplorer }) {
           <Match when={tab() === "blocks"}><MapBlockSearch explorer={explorer} /></Match>
           <Match when={tab() === "travel"}><MapTravel explorer={explorer} measuring={measuring()} start={measureStart()} onMeasure={enabled => { setMeasuring(enabled); setMeasureStart(enabled ? { ...explorer.point() } : null); }} /></Match>
         </Switch>
-        <div hidden={tab() !== "places"}><Show when={explorer.currentWorld()} keyed>{world => <MapWaypoints world={world.id} minY={world.min_y} maxY={world.max_y} point={explorer.point()} onChange={setWaypoints} onNavigate={explorer.navigate} />}</Show><Show when={!explorer.currentWorld()}><p class="minecraft-map-warning">Waypoints need world metadata. Retry world analysis to load them.</p></Show></div>
+        <div hidden={tab() !== "places"}><Show when={explorer.currentWorld()} keyed>{world => <MapWaypoints world={world.id} minY={world.min_y} maxY={world.max_y} point={explorer.point()} onChange={setWaypoints} onNavigate={explorer.navigate} onFailure={(id, failure) => setWaypointFailure(current => failure ?? (current?.world === id ? null : current))} />}</Show><Show when={!explorer.currentWorld()}><p class="minecraft-map-warning">Waypoints need world metadata. Retry world analysis to load them.</p></Show></div>
         </div>
       </section>
       <Show when={explorer.loaded()} keyed>{loaded => <MapCanvas mapId={loaded.world.name} settings={loaded.settings} point={explorer.point()} view={explorer.view()} area={explorer.area()} matches={explorer.matches()} seedTiles={explorer.seedTiles} seedWorld={explorer.seedWorld()} predictionY={explorer.predictionSampleY()} predictionsEnabled={explorer.predictionsEnabled()} onRenderedLookup={explorer.setRenderedLookup} onInspectionRefresh={explorer.refreshInspection} areaRegion={explorer.areaRegion()} matchRegion={explorer.matchRegion()} waypoints={waypoints()} players={explorer.players().filter(player => player.world === loaded.world.name)} highlightedBiomes={highlightedBiomes()} biomeLayer={biomes()} elevation={elevation()} structures={structures()} measuring={measuring()} measureStart={measureStart()} refresh={explorer.refresh()} onPoint={explorer.setPoint} onInspect={explorer.inspect} onTerrainRefresh={explorer.terrainRefreshing} onRefreshState={setRefreshState} selecting={selecting()} region={explorer.selectedRegion()} onSelect={region => { explorer.selectRegion(region); setSelecting(false); setTab("layers"); }} />}</Show>
@@ -58,7 +61,10 @@ function ExplorerWorkspace(props: { readonly explorer: MapExplorer }) {
       <div class="minecraft-selection-readout"><strong dir="ltr">X {explorer.point().x} <span>/</span> Z {explorer.point().z}</strong><Show when={explorer.selectedRegion()}>{region => <small>{region().width * 16} × {region().height * 16} blocks selected</small>}</Show><Show when={selecting()}><small>Drag to select an area</small></Show></div>
       <MapInspection inspection={explorer.inspection()} />
       <div class="minecraft-map-key"><span class="minecraft-key-waypoint">● Waypoint</span><span class="minecraft-key-player">● Player</span><span class="minecraft-key-match">● Block match</span><Show when={explorer.predictionsEnabled() && explorer.predictionPreset()}><span class="minecraft-key-prediction">▧ Predicted · {explorer.predictionSampleY() === null ? "Surface" : `Y ${explorer.predictionSampleY()}`}</span></Show></div>
-      <Show when={explorer.catalogError()}><p class="minecraft-analysis-notice" role="status"><span>{explorer.catalogError()}</span><button type="button" disabled={explorer.busy()} onClick={() => void explorer.loadCatalog()}>Retry analysis</button></p></Show>
+      <div class="minecraft-map-notices">
+        <Show when={explorer.catalogError()}><p class="minecraft-analysis-notice" role="status"><span>{explorer.catalogError()}</span><button type="button" disabled={explorer.busy()} onClick={() => void explorer.loadCatalog()}>Retry analysis</button></p></Show>
+        <Show when={shownWaypointFailure()}>{failure => <p class="minecraft-analysis-notice" role="status"><span>{failure().message}</span><button type="button" onClick={() => failure().retry()}>Retry waypoints</button></p>}</Show>
+      </div>
       <Show when={explorer.playerError()}><p class="minecraft-player-warning">{explorer.playerError()}</p></Show>
     </div>
   </div>;

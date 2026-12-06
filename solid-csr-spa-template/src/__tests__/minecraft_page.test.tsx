@@ -250,6 +250,52 @@ describe("Minecraft explorer", () => {
     }
   });
 
+  it("retries a busy waypoint list on its own and shows the wait on the map", async () => {
+    transport.waypoints.mockRejectedValueOnce(new ApiContractError(429, ""));
+    render(() => <Minecraft />); await screen.findByTestId("terrain");
+    // The markers are missing from the map with every menu closed, so the notice is on the map too.
+    const notice = await screen.findByText("Waypoints are busy; retrying shortly.");
+    expect(notice.closest("#minecraft-map-menu")).toBeNull();
+    expect(screen.getByRole("button", { name: "Places" }).getAttribute("aria-expanded")).toBe("false");
+    await waitFor(() => expect(transport.waypoints).toHaveBeenCalledTimes(2), { timeout: 4000 });
+    await waitFor(() => expect(screen.queryByText(/Waypoints are busy/)).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Places" }));
+    await screen.findByText("Spawn house");
+  });
+
+  it("spaces automatic waypoint retries from one to eight seconds, stops after five, and retries on request", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      transport.waypoints.mockRejectedValue(new ApiContractError(503, ""));
+      render(() => <Minecraft />); await screen.findByTestId("terrain");
+      await screen.findByText("Waypoints are busy; retrying shortly.");
+      let calls = 1;
+      for (const delay of [1000, 2000, 4000, 8000, 8000]) {
+        await vi.advanceTimersByTimeAsync(delay - 1); expect(transport.waypoints).toHaveBeenCalledTimes(calls);
+        await vi.advanceTimersByTimeAsync(1); expect(transport.waypoints).toHaveBeenCalledTimes(++calls);
+      }
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(transport.waypoints).toHaveBeenCalledTimes(6);
+      await screen.findByText("Waypoints are unavailable.");
+      transport.waypoints.mockResolvedValue({ data: [waypoint] });
+      fireEvent.click(screen.getByRole("button", { name: "Retry waypoints" }));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(transport.waypoints).toHaveBeenCalledTimes(7);
+      await waitFor(() => expect(screen.queryByText("Waypoints are unavailable.")).toBeNull());
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("never retries a waypoint list the server refused for good", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      transport.waypoints.mockRejectedValue(new ApiContractError(400, ""));
+      render(() => <Minecraft />); await screen.findByTestId("terrain");
+      await screen.findByText("Waypoints are unavailable.");
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(transport.waypoints).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("makes waypoints public while keeping edit controls administrator-only", async () => {
     render(() => <Minecraft />); await screen.findByTestId("terrain");
     fireEvent.click(screen.getByRole("button", { name: "Places" }));

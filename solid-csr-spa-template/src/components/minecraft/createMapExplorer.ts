@@ -14,11 +14,12 @@ export type CatalogState =
   | { readonly status: "idle" | "loading" }
   | { readonly status: "ready"; readonly data: MinecraftMapData }
   | { readonly status: "failed"; readonly message: string; readonly attempts: number };
-export const CATALOG_RETRIES = 5;
+/** Automatic retries after a failure that passes on its own, for the catalog and the waypoint list alike. */
+export const AUTOMATIC_RETRIES = 5;
 /** Wait before automatic retry number `attempt`: one second, doubling to eight. */
-export const catalogRetryDelay = (attempt: number) => Math.min(8000, 1000 * 2 ** (attempt - 1));
+export const automaticRetryDelay = (attempt: number) => Math.min(8000, 1000 * 2 ** (attempt - 1));
 /** A busy slot (429), an unavailable server (503) and a network failure pass on their own; other errors need a person. */
-const transientCatalogFailure = (cause: unknown) => cause instanceof ApiContractError ? cause.status === 429 || cause.status === 503 : cause instanceof TypeError;
+export const transientMapFailure = (cause: unknown) => cause instanceof ApiContractError ? cause.status === 429 || cause.status === 503 : cause instanceof TypeError;
 type PredictionFormat = "binary" | "png";
 const predictionFormatKey = "minecraft-prediction-format";
 const storedPredictionFormat = (): PredictionFormat => {
@@ -137,7 +138,7 @@ export function createMapExplorer() {
     } catch (cause: unknown) {
       // Predictions, waypoints and hover all hang off the catalog, so a repeat request that fails keeps the one on screen.
       if (!active || catalogNow.status === "ready") return;
-      catalogTransient = transientCatalogFailure(cause);
+      catalogTransient = transientMapFailure(cause);
       setCatalog({ status: "failed", message: "World analysis is unavailable. Terrain and coordinate tools remain available.", attempts: catalogNow.status === "failed" ? catalogNow.attempts + 1 : 1 });
       scheduleCatalogRetry();
     } finally { queueMicrotask(inspection.refresh); }
@@ -145,8 +146,8 @@ export function createMapExplorer() {
   /** The server's single slot is often busy for a second; retry a bounded number of times through the lowest-priority lane. */
   const scheduleCatalogRetry = () => {
     window.clearTimeout(catalogRetry);
-    if (catalogNow.status !== "failed" || !catalogTransient || catalogNow.attempts > CATALOG_RETRIES || !available()) return;
-    catalogRetry = window.setTimeout(() => gate.background({ valid: () => active && catalogNow.status === "failed", run: readCatalog }), catalogRetryDelay(catalogNow.attempts));
+    if (catalogNow.status !== "failed" || !catalogTransient || catalogNow.attempts > AUTOMATIC_RETRIES || !available()) return;
+    catalogRetry = window.setTimeout(() => gate.background({ valid: () => active && catalogNow.status === "failed", run: readCatalog }), automaticRetryDelay(catalogNow.attempts));
   };
   const loadCatalog = () => {
     const accepted = gate.manual({ valid: () => active, run: async () => {
