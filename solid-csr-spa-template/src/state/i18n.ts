@@ -1,6 +1,5 @@
 import { createSignal } from "solid-js";
 import type { UiLocale, UiTextKey } from "../i18n/keys";
-import { UI_TEXT_KEYS } from "../i18n/keys";
 import { EN_US_DEFAULT_TEXTS } from "../i18n/defaults/en-us";
 import { isUiLocale, LOCAL_TEXT_LOADERS, localeDirection, resolveLocale } from "../i18n/locales";
 import { i18nApi } from "../services/all_api";
@@ -42,20 +41,28 @@ function initialLocale(): UiLocale {
   return isUiLocale(persisted) ? persisted : browserDefaultLocale();
 }
 
-function normalizeTexts(
+/**
+ * Lays the server's texts over the local catalog. Keys are taken from the
+ * catalog, which holds every key, so the key list itself does not have to ship
+ * in the entry chunk and server keys outside the catalog are ignored.
+ *
+ * Returns `defaults` itself when the server changes nothing, which is the
+ * usual case because the backend serves the same catalogs. The texts signal
+ * then keeps its value and no translated text renders again.
+ */
+export function normalizeTexts(
   defaults: Record<UiTextKey, string>,
-  rawTexts: Record<string, string>,
+  rawTexts: Readonly<Record<string, string>>,
 ): Record<UiTextKey, string> {
-  const next: Record<UiTextKey, string> = {
-    ...defaults,
-  };
-  for (const key of UI_TEXT_KEYS) {
+  let next: Record<UiTextKey, string> | null = null;
+  for (const key of Object.keys(defaults) as UiTextKey[]) {
     const value = rawTexts[key];
-    if (typeof value === "string" && value.length > 0) {
-      next[key] = value;
-    }
+    if (typeof value !== "string" || value.length === 0) continue;
+    if (value === defaults[key]) continue;
+    next ??= { ...defaults };
+    next[key] = value;
   }
-  return next;
+  return next ?? defaults;
 }
 
 const INITIAL_LOCALE = initialLocale();
