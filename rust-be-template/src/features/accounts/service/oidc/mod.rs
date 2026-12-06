@@ -24,6 +24,10 @@ mod jws_tests;
 #[cfg(test)]
 mod mock_provider;
 #[cfg(test)]
+mod mock_provider_routes;
+#[cfg(test)]
+mod provider_fault_tests;
+#[cfg(test)]
 mod provider_tests;
 #[cfg(test)]
 mod test_keys;

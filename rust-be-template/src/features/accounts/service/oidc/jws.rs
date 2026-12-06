@@ -12,7 +12,7 @@ use serde_json::{Map, Value};
 
 use super::{
     error::{OidcClientError, TokenPart},
-    jwks::{KeyMaterial, KeySet, SigningAlgorithm, VerificationKey},
+    jwks::{KeyMaterial, KeySet, SigningAlgorithm},
 };
 
 /// ID-token algorithms this client accepts: RS256, which OpenID Connect Core section 15.1
@@ -69,7 +69,12 @@ pub(super) fn verify_compact(
         Some(signing_input) => signing_input,
         None => return Err(OidcClientError::MalformedJws),
     };
-    verify_signature(key, algorithm, signing_input.as_bytes(), &signature)?;
+    verify_signature(
+        key.material(),
+        algorithm,
+        signing_input.as_bytes(),
+        &signature,
+    )?;
     Ok(VerifiedJws { algorithm, payload })
 }
 
@@ -148,13 +153,15 @@ fn is_jwt_media_type(value: &str) -> bool {
     matches!(subtype, "jwt" | "jose")
 }
 
-fn verify_signature(
-    key: &VerificationKey,
+/// Verifies with ring's 2048-to-8192-bit RSA parameters, so a shorter key is refused here
+/// even if one ever passed the key-set filter.
+pub(super) fn verify_signature(
+    key: &KeyMaterial,
     algorithm: SigningAlgorithm,
     message: &[u8],
     signature: &[u8],
 ) -> Result<(), OidcClientError> {
-    let verified = match (key.material(), algorithm) {
+    let verified = match (key, algorithm) {
         (KeyMaterial::Rsa { modulus, exponent }, SigningAlgorithm::Rs256) => {
             RsaPublicKeyComponents {
                 n: modulus.as_slice(),

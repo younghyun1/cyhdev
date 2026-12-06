@@ -213,30 +213,44 @@ mod tests {
     }
 
     #[test]
-    fn endpoints_must_be_https_outside_local_loopback() -> anyhow::Result<()> {
+    fn each_endpoint_must_be_https_outside_local_loopback() -> anyhow::Result<()> {
         let configured = issuer("https://id.example.test")?;
-        let plain_remote = document("https://id.example.test", "http://id.example.test");
-        assert!(matches!(
-            parse_metadata(&plain_remote, &configured, true),
-            Err(OidcClientError::InsecureEndpoint { .. })
-        ));
-        let loopback = document("https://id.example.test", "http://127.0.0.1:9");
-        assert!(matches!(
-            parse_metadata(&loopback, &configured, false),
-            Err(OidcClientError::InsecureEndpoint { .. })
-        ));
-        assert!(parse_metadata(&loopback, &configured, true).is_ok());
-        let mut with_fragment: serde_json::Value = serde_json::from_slice(&document(
+        let secure: serde_json::Value = serde_json::from_slice(&document(
             "https://id.example.test",
             "https://id.example.test",
         ))?;
-        with_fragment["token_endpoint"] = json!("https://id.example.test/token#x");
-        assert!(matches!(
-            parse_metadata(with_fragment.to_string().as_bytes(), &configured, false),
-            Err(OidcClientError::InsecureEndpoint {
-                field: "token_endpoint"
-            })
-        ));
+        // Each value, and whether local mode's loopback allowance admits it.
+        let values = [
+            ("http://id.example.test/x", false),
+            ("https://user@id.example.test/x", false),
+            ("https://id.example.test/x#fragment", false),
+            ("http://127.0.0.1:9/x", true),
+        ];
+        for field in ["authorization_endpoint", "token_endpoint", "jwks_uri"] {
+            for (value, loopback) in values {
+                let mut changed = secure.clone();
+                changed[field] = json!(value);
+                for allow_loopback_http in [false, true] {
+                    let parsed = parse_metadata(
+                        changed.to_string().as_bytes(),
+                        &configured,
+                        allow_loopback_http,
+                    );
+                    if loopback && allow_loopback_http {
+                        assert!(parsed.is_ok(), "{field} = {value}");
+                    } else {
+                        assert!(
+                            matches!(
+                                parsed,
+                                Err(OidcClientError::InsecureEndpoint { field: refused })
+                                    if refused == field
+                            ),
+                            "{field} = {value}, loopback HTTP allowed: {allow_loopback_http}"
+                        );
+                    }
+                }
+            }
+        }
         Ok(())
     }
 

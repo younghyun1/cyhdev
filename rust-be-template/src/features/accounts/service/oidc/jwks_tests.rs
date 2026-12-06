@@ -1,13 +1,31 @@
 //! Which JSON Web Keys the client keeps, and how it selects among them.
 
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use ring::signature::{RSA_PKCS1_1024_8192_SHA256_FOR_LEGACY_USE_ONLY, RsaPublicKeyComponents};
 use serde_json::{Value, json};
 
 use super::{
     error::{OidcClientError, ProviderDocument},
-    jwks::{KeySet, SigningAlgorithm},
-    jws::{AllowedAlgorithms, verify_compact},
+    jwks::{KeyMaterial, KeySet, SigningAlgorithm},
+    jws::{AllowedAlgorithms, verify_compact, verify_signature},
     test_keys::{TestKeys, b64, header, key_set, valid_claims},
 };
+
+/// A 1024-bit RSA public modulus (exponent 65537) and its genuine RS256 signature over the
+/// header and payload below, made once with OpenSSL; the private half was discarded. ring
+/// cannot sign with a key this short, so the vector is fixed.
+const SHORT_RSA_MODULUS: &str = concat!(
+    "rgDVROmea1Z8P-L798pGZmk8LUTQPZpCM_15XtWE10KxnZasfuFf6F89CYSGxSWC",
+    "zaqgATtaK0uvhvPl6ugUzYKvZh_Deav-1345edngBb2S4osxLH-vEUtKZdRP4bSC",
+    "mM73QLX0hDmW-EAzUf6U_H88_tdYZq-Qa4V1Jw5v8nM",
+);
+const SHORT_RSA_SIGNATURE: &str = concat!(
+    "qM2TExBr2dQBUHe2kFBYkgdg78qHrfADaKububiUKfIuGlSF2tUE0CwVTjYlnHrc",
+    "wO4k9zMVQXq746m6QgUQsVYuzKo6L3oRp-Ww4_95QnUsqWbGXdmbvfvEr_ikyHND",
+    "s-WUmKJ27h0IQaG0ymIyB0rNaPUit3jbgA3B_TW4IYs",
+);
+const SHORT_RSA_HEADER: &str = r#"{"alg":"RS256","kid":"short","typ":"JWT"}"#;
+const SHORT_RSA_PAYLOAD: &str = r#"{"sub":"short-key"}"#;
 
 /// A synthetic modulus of exactly `bits` bits: top bit set, odd, otherwise filler.
 fn modulus_of_bits(bits: usize) -> Vec<u8> {
@@ -42,14 +60,47 @@ fn rsa_moduli_outside_2048_to_8192_bits_are_ignored() -> anyhow::Result<()> {
 }
 
 #[test]
-fn a_token_signed_by_a_short_rsa_key_finds_no_key() -> anyhow::Result<()> {
-    let keys = TestKeys::new()?;
-    let token = keys.sign(&header("RS256", "k"), &valid_claims())?;
-    let set = key_set(&[rsa_jwk(&modulus_of_bits(1024), &[1, 0, 1])])?;
+fn a_short_rsa_key_is_dropped_and_its_genuine_signature_refused() -> anyhow::Result<()> {
+    let signing_input = format!(
+        "{}.{}",
+        b64(SHORT_RSA_HEADER.as_bytes()),
+        b64(SHORT_RSA_PAYLOAD.as_bytes())
+    );
+    let modulus = URL_SAFE_NO_PAD.decode(SHORT_RSA_MODULUS)?;
+    let exponent = vec![1_u8, 0, 1];
+    let signature = URL_SAFE_NO_PAD.decode(SHORT_RSA_SIGNATURE)?;
+    // The vector is genuine: ring's legacy parameters, which admit 1024-bit keys, accept it.
+    let components = RsaPublicKeyComponents {
+        n: modulus.as_slice(),
+        e: exponent.as_slice(),
+    };
+    assert!(
+        components
+            .verify(
+                &RSA_PKCS1_1024_8192_SHA256_FOR_LEGACY_USE_ONLY,
+                signing_input.as_bytes(),
+                &signature
+            )
+            .is_ok()
+    );
+    let jwk = json!({"kty": "RSA", "kid": "short", "n": SHORT_RSA_MODULUS, "e": "AQAB"});
+    let set = key_set(&[jwk])?;
     assert!(set.is_empty());
+    let token = format!("{signing_input}.{SHORT_RSA_SIGNATURE}");
     assert!(matches!(
         verify_compact(&token, AllowedAlgorithms::new(true), &set),
         Err(OidcClientError::UnknownSigningKey)
+    ));
+    // Verification refuses the key on its own, should one ever pass the key-set filter.
+    let material = KeyMaterial::Rsa { modulus, exponent };
+    assert!(matches!(
+        verify_signature(
+            &material,
+            SigningAlgorithm::Rs256,
+            signing_input.as_bytes(),
+            &signature
+        ),
+        Err(OidcClientError::BadSignature)
     ));
     Ok(())
 }
