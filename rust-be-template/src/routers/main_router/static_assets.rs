@@ -8,8 +8,10 @@ use std::{collections::HashSet, sync::OnceLock};
 
 #[path = "static_asset_cache.rs"]
 mod cache_policy;
+#[path = "static_asset_paths.rs"]
+mod missing_paths;
 use cache_policy::{IMMUTABLE, REVALIDATE, immutable_paths};
-const EU5_APPLICATION_PREFIX: &str = "eu5-locations-db/app/";
+use missing_paths::classify_missing;
 
 #[derive(Embed)]
 #[folder = "../solid-csr-spa-template/dist/"]
@@ -264,24 +266,18 @@ fn serve_static<A: Embed>(uri: &Uri, headers: &HeaderMap, immutable: &HashSet<St
             StatusCode::NOT_ACCEPTABLE,
             "No acceptable asset representation",
         ),
-        AssetOutcome::NotFound
-            if path == "assets"
-                || path.starts_with("assets/")
-                || path == "eu5-locations-db/app"
-                || path.starts_with(EU5_APPLICATION_PREFIX) =>
-        {
-            error_response(StatusCode::NOT_FOUND, "Application asset not found")
-        }
-        AssetOutcome::NotFound => {
-            match serve_path::<A>("index.html", &preferences, headers, immutable) {
+        AssetOutcome::NotFound => match classify_missing(path).not_found_message() {
+            Some(message) => error_response(StatusCode::NOT_FOUND, message),
+            // A client-side route: the shell loads and the router takes over.
+            None => match serve_path::<A>("index.html", &preferences, headers, immutable) {
                 AssetOutcome::Found(response) => response,
                 AssetOutcome::NotAcceptable => error_response(
                     StatusCode::NOT_ACCEPTABLE,
                     "No acceptable asset representation",
                 ),
                 AssetOutcome::NotFound => error_response(StatusCode::NOT_FOUND, "Not Found"),
-            }
-        }
+            },
+        },
     }
 }
 

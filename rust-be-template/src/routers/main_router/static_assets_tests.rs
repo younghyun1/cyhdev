@@ -3,6 +3,9 @@ use rust_embed::Embed;
 
 use super::{accepted_codings, serve_static};
 
+#[path = "static_asset_namespace_tests.rs"]
+mod reserved_namespaces;
+
 #[derive(Embed)]
 #[folder = "src/routers/main_router/static_asset_fixtures/"]
 struct TestAssets;
