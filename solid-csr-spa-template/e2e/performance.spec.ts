@@ -67,7 +67,8 @@ test("five-run cold-cache mobile medians meet delivery targets", async ({
               );
             }
           }
-        }).observe({ type: "event", durationThreshold: 16 });
+          // Event Timing's threshold is not in TypeScript's DOM types yet.
+        }).observe({ type: "event", durationThreshold: 16 } as PerformanceObserverInit);
       });
 
       const session = await context.newCDPSession(page);

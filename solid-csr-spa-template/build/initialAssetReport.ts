@@ -1,6 +1,11 @@
 import { gzipSync } from "node:zlib";
-import type { OutputAsset, OutputBundle, OutputChunk } from "rollup";
-import type { Plugin } from "vite";
+import type { Plugin, Rolldown } from "vite";
+
+// Vite bundles with Rolldown and re-exports its types, so the plugin names
+// the bundle through Vite instead of a bundler package of its own.
+type OutputAsset = Rolldown.OutputAsset;
+type OutputBundle = Rolldown.OutputBundle;
+type OutputChunk = Rolldown.OutputChunk;
 
 type ViteOutputChunk = OutputChunk & {
   readonly viteMetadata?: {

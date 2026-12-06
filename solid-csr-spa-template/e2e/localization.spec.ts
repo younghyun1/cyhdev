@@ -23,7 +23,7 @@ test("Korean Home introduction and About pages translate", async ({ page }) => {
   await expect(introduction).not.toContainText("I work on cybersecurity");
   await page.reload();
   await expect(introduction).toContainText("장인 정신을 가지고 작업하는 것을 지향합니다.");
-  for (const [route, heading] of [["/about", "소개"], ["/about-blog", "블로그 기술 구성"]]) {
+  for (const [route, heading] of [["/about", "소개"], ["/about-blog", "블로그 기술 구성"]] as const) {
     await page.goto(route);
     await expect(page.locator("html")).toHaveAttribute("lang", "ko-KR");
     await expect(page.locator('main[lang="ko-KR"]')).toBeVisible();

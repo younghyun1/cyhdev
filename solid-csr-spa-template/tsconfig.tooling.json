@@ -1,0 +1,15 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["node", "vite/client"],
+    "allowImportingTsExtensions": true,
+    "resolveJsonModule": true
+  },
+  "include": [
+    "e2e/**/*.ts",
+    "build/**/*.ts",
+    "vite.config.ts",
+    "playwright*.config.ts"
+  ],
+  "exclude": ["e2e/optimization", "playwright.optimization.config.ts"]
+}

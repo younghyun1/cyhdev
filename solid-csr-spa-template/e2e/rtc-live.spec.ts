@@ -103,7 +103,7 @@ test("two browsers exchange media, toggle devices, leave, and reconnect", async 
     for (const [index, page] of pages.entries()) {
       await expectFreshMedia(page);
       await expect(page.getByText("2 in call", { exact: true })).toBeVisible();
-      await expect.poll(() => page.locator("video").evaluateAll((videos) => videos.filter((video) => video.videoWidth > 0 && video.srcObject !== null).length)).toBe(2);
+      await expect.poll(() => page.locator("video").evaluateAll((videos: HTMLVideoElement[]) => videos.filter((video) => video.videoWidth > 0 && video.srcObject !== null).length)).toBe(2);
       const screenshot = resolve(import.meta.dirname, `../../target/rtc-smoke/participant-${index + 1}.png`);
       await page.screenshot({ path: screenshot });
       await testInfo.attach(`participant-${index + 1}`, { path: screenshot, contentType: "image/png" });

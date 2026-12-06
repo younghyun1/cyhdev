@@ -39,8 +39,9 @@ window.runSeedBenchmark = async options => {
   } };
   const layer = createSeedTileLayer({ map, maxZoom: 3, store: measuredStore, world: options.world, y: 64, changed: () => undefined });
   const visibleKeys = () => {
-    const zoom = Math.min(3, Math.round(map.getZoom())), level = 3 - zoom, bounds = map.getPixelBounds(), keys: string[] = [];
-    for (let z = Math.floor(bounds.min.y / 256); z <= Math.floor((bounds.max.y - 1) / 256); ++z) for (let x = Math.floor(bounds.min.x / 256); x <= Math.floor((bounds.max.x - 1) / 256); ++x) keys.push(seedTileKey({ world: options.world, y: 64, tile_x: x, tile_z: z, level }));
+    const zoom = Math.min(3, Math.round(map.getZoom())), level = 3 - zoom, { min, max } = map.getPixelBounds(), keys: string[] = [];
+    if (!min || !max) return keys;
+    for (let z = Math.floor(min.y / 256); z <= Math.floor((max.y - 1) / 256); ++z) for (let x = Math.floor(min.x / 256); x <= Math.floor((max.x - 1) / 256); ++x) keys.push(seedTileKey({ world: options.world, y: 64, tile_x: x, tile_z: z, level }));
     return keys;
   };
   const stage = async (name: string, action: () => void) => {

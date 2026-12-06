@@ -1,4 +1,4 @@
-/// <reference types="vitest" />
+/// <reference types="vitest/config" />
 import { defineConfig, version as viteVersion } from "vite";
 import ts from "typescript";
 import solidPlugin from "@solidjs/vite-plugin";
@@ -34,6 +34,5 @@ export default defineConfig({
     environment: "jsdom",
     globals: true,
     include: ["src/**/*.test.{ts,tsx}"],
-    transformMode: { web: [/\.[jt]sx?$/] },
   },
 });

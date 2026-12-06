@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import type { UiLocale } from "../src/i18n/keys";
 import { kcnaArchiveBody } from "./kcna-fixtures";
 
 export type AuthMode = "logged-out" | "authenticated" | "superuser";
@@ -132,9 +133,7 @@ export async function installApiMocks(
     const path = url.pathname;
     let body: unknown;
 
-    if (path === "/api/healthcheck/server") {
-      body = { axum_version: "test", build_time: NOW, rust_version: "1.test" };
-    } else if (path === "/api/healthcheck/state") {
+    if (path === "/api/healthcheck/state") {
       body = api({
         db_latency: "1ms",
         db_version: "PostgreSQL test",
@@ -371,7 +370,7 @@ export async function installApiMocks(
 
 export async function setUiPreferences(
   page: Page,
-  locale: "en-US" | "ko-KR",
+  locale: UiLocale,
   theme: "light" | "dark",
 ): Promise<void> {
   await page.addInitScript(
