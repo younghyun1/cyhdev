@@ -153,14 +153,17 @@ impl PostInfoWithVote {
     }
 }
 
-impl From<Post> for PostInfo {
-    fn from(post: Post) -> Self {
+/// Copies the listing fields of a post. Taking a reference keeps a caller
+/// that still needs the post from cloning its rendered body and Markdown
+/// source, neither of which a listing entry holds.
+impl From<&Post> for PostInfo {
+    fn from(post: &Post) -> Self {
         Self {
             post_id: post.post_id,
             user_id: post.user_id,
-            post_title: post.post_title,
-            post_slug: post.post_slug,
-            post_summary: post.post_summary,
+            post_title: post.post_title.clone(),
+            post_slug: post.post_slug.clone(),
+            post_summary: post.post_summary.clone(),
             post_created_at: post.post_created_at,
             post_updated_at: post.post_updated_at,
             post_published_at: post.post_published_at,
@@ -181,18 +184,39 @@ pub enum PostLookup {
     Slug(String),
 }
 
+/// Which post a save writes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SaveTarget {
+    /// Insert a new post owned by the actor.
+    Create,
+    /// Update an existing post only when the actor owns it; a post owned by
+    /// another account is reported as absent.
+    UpdateOwned(Uuid),
+    /// Update an existing post whoever owns it.
+    Update(Uuid),
+}
+
+impl SaveTarget {
+    /// The existing post this save writes, or `None` when it creates one.
+    pub fn post_id(self) -> Option<Uuid> {
+        match self {
+            Self::Create => None,
+            Self::UpdateOwned(post_id) | Self::Update(post_id) => Some(post_id),
+        }
+    }
+}
+
 pub struct SavePostInput {
     pub actor_user_id: Uuid,
-    pub post_id: Option<Uuid>,
+    pub target: SaveTarget,
     pub title: String,
     pub markdown: String,
     pub tags: Vec<String>,
     pub published: bool,
-    pub owner_required: bool,
 }
 
 pub struct SavePostCommand {
-    pub post_id: Option<Uuid>,
+    pub target: SaveTarget,
     pub actor_user_id: Uuid,
     pub title: String,
     pub slug: String,
@@ -200,7 +224,6 @@ pub struct SavePostCommand {
     pub markdown_content: String,
     pub tags: Vec<String>,
     pub published: bool,
-    pub owner_required: bool,
 }
 
 pub struct ReadPostResult {

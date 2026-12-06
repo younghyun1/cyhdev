@@ -9,7 +9,7 @@ use crate::{
         responses::{blog::submit_post_response::SubmitPostResponse, response_data::http_resp},
     },
     errors::code_error::{CodeErrorResp, HandlerResponse},
-    features::blog::domain::post::SavePostInput,
+    features::blog::domain::post::{SavePostInput, SaveTarget},
     init::state::ServerState,
     util::time::now::tokio_now,
 };
@@ -42,12 +42,15 @@ pub async fn submit_post(
         .blog_service()
         .save_post(SavePostInput {
             actor_user_id: user_id,
-            post_id: request.post_id,
+            // A post named on this route is updated only for its owner.
+            target: match request.post_id {
+                Some(post_id) => SaveTarget::UpdateOwned(post_id),
+                None => SaveTarget::Create,
+            },
             title: request.post_title,
             markdown: request.post_content,
             tags: request.post_tags,
             published: request.post_is_published,
-            owner_required: true,
         })
         .await
         .map_err(|error| map_blog_error(error, BlogOperation::Insert))?;

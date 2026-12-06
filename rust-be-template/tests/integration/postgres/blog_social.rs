@@ -5,7 +5,7 @@ use diesel_async::RunQueryDsl;
 
 use rust_be_template::{
     features::blog::{
-        domain::post::{PostLookup, SavePostInput},
+        domain::post::{PostLookup, SavePostInput, SaveTarget},
         error::BlogError,
     },
     schema::{posts, tags},
@@ -33,6 +33,74 @@ async fn detail_views_are_buffered_until_flushed() -> TestResult {
 #[ignore = "requires explicit TEST_DATABASE_URL and PostgreSQL 18"]
 async fn resaving_existing_tags_consumes_no_identity_values() -> TestResult {
     run_database_test(tag_identity_case).await
+}
+
+#[tokio::test]
+#[ignore = "requires explicit TEST_DATABASE_URL and PostgreSQL 18"]
+async fn an_owned_update_reports_another_managers_post_as_absent() -> TestResult {
+    run_database_test(owned_update_case).await
+}
+
+fn owned_update_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
+    Box::pin(async move {
+        let context = account_test_context(database)?;
+        let owner = verified_account(&context, "OwnedPostOwner", true).await?;
+        let colleague = verified_account(&context, "OwnedPostColleague", true).await?;
+        let blog = blog_service(context.pool.clone())?;
+        let post_id = save_post(&blog, owner.user_id, "Owned post", true).await?;
+        let save = |actor_user_id, target, title: &str| SavePostInput {
+            actor_user_id,
+            target,
+            title: title.to_owned(),
+            markdown: "Fixture body.".to_owned(),
+            tags: Vec::new(),
+            published: true,
+        };
+
+        let refused = blog
+            .save_post(save(
+                colleague.user_id,
+                SaveTarget::UpdateOwned(post_id),
+                "Taken over",
+            ))
+            .await;
+        require(
+            matches!(refused, Err(BlogError::PostNotFound)),
+            "an owned update wrote a post owned by another manager",
+        )?;
+        let missing = blog
+            .save_post(save(
+                owner.user_id,
+                SaveTarget::UpdateOwned(uuid::Uuid::now_v7()),
+                "Missing",
+            ))
+            .await;
+        require(
+            matches!(missing, Err(BlogError::PostNotFound)),
+            "an owned update of a missing post did not report it absent",
+        )?;
+
+        let by_owner = blog
+            .save_post(save(
+                owner.user_id,
+                SaveTarget::UpdateOwned(post_id),
+                "Owner edit",
+            ))
+            .await?;
+        let by_colleague = blog
+            .save_post(save(
+                colleague.user_id,
+                SaveTarget::Update(post_id),
+                "Colleague edit",
+            ))
+            .await?;
+        require(
+            by_owner.post_title == "Owner edit"
+                && by_colleague.post_title == "Colleague edit"
+                && by_colleague.user_id == owner.user_id,
+            "an unrestricted update did not keep the post with its owner",
+        )
+    })
 }
 
 fn draft_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
@@ -122,12 +190,11 @@ fn tag_identity_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
         let post_id = save_post(&blog, author.user_id, "Tagged post", true).await?;
         let resave = |tags: Vec<String>| SavePostInput {
             actor_user_id: author.user_id,
-            post_id: Some(post_id),
+            target: SaveTarget::UpdateOwned(post_id),
             title: "Tagged post".to_owned(),
             markdown: "Fixture body.".to_owned(),
             tags,
             published: true,
-            owner_required: true,
         };
         for _ in 0..3 {
             blog.save_post(resave(vec!["fixture".to_owned()])).await?;

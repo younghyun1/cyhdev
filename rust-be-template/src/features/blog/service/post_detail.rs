@@ -47,10 +47,8 @@ impl BlogService {
         // `post_content` is rendered at write time and remains authoritative.
         // Reads refresh cached metadata only; the search index is rebuilt at
         // startup and updated by writes, so a read never commits the index.
-        let cached = CachedPostInfo::from_post_info_with_tags(
-            PostInfo::from(post.clone()),
-            post_tags.clone(),
-        );
+        let cached =
+            CachedPostInfo::from_post_info_with_tags(PostInfo::from(&post), post_tags.clone());
         self.insert_cache_without_search(&cached).await;
         drop(post_use_case);
 

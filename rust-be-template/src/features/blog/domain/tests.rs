@@ -6,7 +6,7 @@ use super::{
     comment::{
         BlogCommentBody, BlogCommentBodyError, Comment, CommentResponse, MAX_BLOG_COMMENT_CHARS,
     },
-    post::{PostInfoWithVote, UserBadgeInfo},
+    post::{Post, PostInfo, PostInfoWithVote, SaveTarget, UserBadgeInfo},
     vote::VoteState,
 };
 use crate::features::accounts::domain::account::DELETED_USER_DISPLAY_NAME;
@@ -102,4 +102,52 @@ fn retained_comment_masks_author_without_changing_content_or_votes() {
     assert_eq!(response.comment_content, "Retained comment");
     assert_eq!(response.total_upvotes, 8);
     assert_eq!(response.total_downvotes, 1);
+}
+
+#[test]
+fn listing_fields_are_copied_from_a_post_without_its_body() {
+    let published_at = Timestamp::now();
+    let post = Post {
+        post_id: Uuid::now_v7(),
+        user_id: Uuid::now_v7(),
+        post_title: "Borrowed title".to_owned(),
+        post_slug: "borrowed-title".to_owned(),
+        post_content: "<p>rendered body</p>".to_owned(),
+        post_summary: Some("Borrowed summary".to_owned()),
+        post_created_at: published_at,
+        post_updated_at: published_at,
+        post_published_at: Some(published_at),
+        post_is_published: true,
+        post_view_count: 41,
+        post_share_count: 7,
+        post_metadata: serde_json::json!({"markdown_content": "rendered body"}),
+        total_upvotes: 13,
+        total_downvotes: 2,
+    };
+
+    let info = PostInfo::from(&post);
+
+    assert_eq!(info.post_id, post.post_id);
+    assert_eq!(info.user_id, post.user_id);
+    assert_eq!(info.post_title, post.post_title);
+    assert_eq!(info.post_slug, post.post_slug);
+    assert_eq!(info.post_summary, post.post_summary);
+    assert_eq!(info.post_created_at, post.post_created_at);
+    assert_eq!(info.post_updated_at, post.post_updated_at);
+    assert_eq!(info.post_published_at, post.post_published_at);
+    assert_eq!(info.post_is_published, post.post_is_published);
+    assert_eq!(info.post_view_count, post.post_view_count);
+    assert_eq!(info.post_share_count, post.post_share_count);
+    assert_eq!(info.total_upvotes, post.total_upvotes);
+    assert_eq!(info.total_downvotes, post.total_downvotes);
+    // The post is still whole for the response that carries its body.
+    assert_eq!(post.post_content, "<p>rendered body</p>");
+}
+
+#[test]
+fn only_a_create_has_no_existing_post() {
+    let post_id = Uuid::now_v7();
+    assert_eq!(SaveTarget::Create.post_id(), None);
+    assert_eq!(SaveTarget::UpdateOwned(post_id).post_id(), Some(post_id));
+    assert_eq!(SaveTarget::Update(post_id).post_id(), Some(post_id));
 }

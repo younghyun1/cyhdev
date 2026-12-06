@@ -13,7 +13,7 @@ use crate::{
         responses::{blog::submit_post_response::SubmitPostResponse, response_data::http_resp},
     },
     errors::code_error::{CodeErrorResp, HandlerResponse},
-    features::blog::domain::post::SavePostInput,
+    features::blog::domain::post::{SavePostInput, SaveTarget},
     init::state::ServerState,
     util::time::now::tokio_now,
 };
@@ -48,12 +48,11 @@ pub async fn update_post(
         .blog_service()
         .save_post(SavePostInput {
             actor_user_id: user_id,
-            post_id: Some(post_id),
+            target: SaveTarget::Update(post_id),
             title: request.post_title,
             markdown: request.post_content,
             tags: request.post_tags,
             published: request.post_is_published,
-            owner_required: false,
         })
         .await
         .map_err(|error| map_blog_error(error, BlogOperation::Update))?;

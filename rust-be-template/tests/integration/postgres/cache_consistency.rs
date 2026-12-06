@@ -10,7 +10,7 @@ use rust_be_template::{
     features::{
         accounts::domain::role::RoleType,
         blog::{
-            domain::post::SavePostInput,
+            domain::post::{PostLookup, SavePostInput, SaveTarget},
             repository::blog_repository::BlogRepository,
             service::{blog_service::BlogService, search::search_index::PostSearchIndex},
         },
@@ -71,12 +71,11 @@ fn blog_cache_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
         let created = blog
             .save_post(SavePostInput {
                 actor_user_id: author.user_id,
-                post_id: None,
+                target: SaveTarget::Create,
                 title: "Original cache sentinel".to_owned(),
                 markdown: "A published cache-consistency body.".to_owned(),
                 tags: vec!["cache-proof".to_owned()],
                 published: true,
-                owner_required: true,
             })
             .await?;
         let (cached, _) = blog.bounded_cache_page(1, 10, true).await;
@@ -92,16 +91,36 @@ fn blog_cache_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
             "committed post was not published to search",
         )?;
 
-        blog.save_post(SavePostInput {
-            actor_user_id: author.user_id,
-            post_id: Some(created.post_id),
-            title: "Replacement publication sentinel".to_owned(),
-            markdown: "An updated cache-consistency body.".to_owned(),
-            tags: vec!["replacement-proof".to_owned()],
-            published: true,
-            owner_required: true,
-        })
-        .await?;
+        // Detail reads refresh the cached entry in place: one entry, same slug.
+        for _ in 0..2 {
+            blog.read_post(PostLookup::Id(created.post_id), None)
+                .await?;
+        }
+        let (cached, pages) = blog.bounded_cache_page(1, 10, true).await;
+        require(
+            cached.len() == 1
+                && pages == 1
+                && blog.cached_post_id_by_slug(&created.post_slug).await == Some(created.post_id),
+            "refreshing a cached post duplicated it or lost its slug",
+        )?;
+
+        let renamed = blog
+            .save_post(SavePostInput {
+                actor_user_id: author.user_id,
+                target: SaveTarget::UpdateOwned(created.post_id),
+                title: "Replacement publication sentinel".to_owned(),
+                markdown: "An updated cache-consistency body.".to_owned(),
+                tags: vec!["replacement-proof".to_owned()],
+                published: true,
+            })
+            .await?;
+        require(
+            blog.cached_post_id_by_slug(&created.post_slug)
+                .await
+                .is_none()
+                && blog.cached_post_id_by_slug(&renamed.post_slug).await == Some(created.post_id),
+            "renaming a post left its previous slug resolvable",
+        )?;
         let (old_hits, _) = blog.search_title("Original", 0, 10).await?;
         let (new_hits, _) = blog.search_title("Replacement", 0, 10).await?;
         require(

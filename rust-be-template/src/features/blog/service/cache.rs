@@ -46,6 +46,44 @@ impl BlogService {
         } else {
             None
         };
+        let admitted_new = if self.replace_cached_in_place(post).await {
+            false
+        } else {
+            self.upsert_under_mutation_lock(post).await
+        };
+        if sync_search {
+            self.sync_search_document_locked(post).await;
+        }
+        drop(search_mutation);
+        admitted_new
+    }
+
+    /// Replaces an entry that is already cached under the same slug.
+    ///
+    /// Every detail read refreshes its post's entry, and in that case neither
+    /// the entry count nor the slug map changes. The swap therefore needs only
+    /// the entry's own lock, so reads of different posts do not queue on the
+    /// cache mutation lock. Returns false when the post is not cached or its
+    /// slug differs, including an entry removed a moment ago by eviction or a
+    /// full resynchronization; the caller then takes the locked path.
+    async fn replace_cached_in_place(&self, post: &CachedPostInfo) -> bool {
+        let replaced = self
+            .posts_cache
+            .update_async(&post.post_id, |_, cached| {
+                if cached.post_slug == post.post_slug {
+                    *cached = post.clone();
+                    true
+                } else {
+                    false
+                }
+            })
+            .await;
+        replaced == Some(true)
+    }
+
+    /// Admits a new entry or replaces one whose slug changed, keeping the
+    /// entry bound and the slug map consistent under the mutation lock.
+    async fn upsert_under_mutation_lock(&self, post: &CachedPostInfo) -> bool {
         let mutation = self.cache_mutation.lock().await;
         let previous = self
             .posts_cache
@@ -92,10 +130,6 @@ impl BlogService {
             }
         }
         drop(mutation);
-        if sync_search {
-            self.sync_search_document_locked(post).await;
-        }
-        drop(search_mutation);
         admitted_new
     }
 

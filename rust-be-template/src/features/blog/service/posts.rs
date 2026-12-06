@@ -23,12 +23,11 @@ impl BlogService {
     ) -> Result<super::super::domain::post::Post, BlogError> {
         let SavePostInput {
             actor_user_id,
-            post_id,
+            target,
             title,
             markdown,
             tags,
             published,
-            owner_required,
         } = input;
         validate_post_text(&title, &markdown)?;
         let requested_tags = normalize_tags(tags)?;
@@ -37,14 +36,16 @@ impl BlogService {
             comrak::markdown_to_html(&source, &comrak::Options::default())
         })
         .await?;
-        let mut post_use_case = match post_id {
+        // An existing post is locked before the write. A new post has no
+        // identifier until the insert returns, so its stripe is taken after.
+        let existing_post = match target.post_id() {
             Some(post_id) => Some(self.lock_post_use_case(post_id).await),
             None => None,
         };
         let post = self
             .repository
             .save_post(SavePostCommand {
-                post_id,
+                target,
                 actor_user_id,
                 slug: generate_slug(&title),
                 title,
@@ -52,14 +53,14 @@ impl BlogService {
                 markdown_content: markdown,
                 tags: requested_tags.clone(),
                 published,
-                owner_required,
             })
             .await?;
-        if post_use_case.is_none() {
-            post_use_case = Some(self.lock_post_use_case(post.post_id).await);
-        }
+        let post_use_case = match existing_post {
+            Some(post_use_case) => post_use_case,
+            None => self.lock_post_use_case(post.post_id).await,
+        };
         let cached =
-            CachedPostInfo::from_post_info_with_tags(PostInfo::from(post.clone()), requested_tags);
+            CachedPostInfo::from_post_info_with_tags(PostInfo::from(&post), requested_tags);
         self.insert_cache(&cached).await;
         drop(post_use_case);
         Ok(post)

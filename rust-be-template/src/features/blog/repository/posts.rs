@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::schema::{post_tags, posts, tags};
 
 use super::super::{
-    domain::post::{Post, PostLookup, SavePostCommand},
+    domain::post::{Post, PostLookup, SavePostCommand, SaveTarget},
     error::BlogError,
 };
 use super::{
@@ -29,49 +29,8 @@ impl BlogRepository {
                 lock_active_superuser(connection, command.actor_user_id).await?;
                 let now = Timestamp::now();
                 let metadata = serde_json::json!({"markdown_content": command.markdown_content});
-                let post = match command.post_id {
-                    Some(post_id) => {
-                        let published_at = if command.owner_required {
-                            posts::table
-                                .find(post_id)
-                                .filter(posts::user_id.eq(command.actor_user_id))
-                                .select(posts::post_published_at)
-                                .for_update()
-                                .first::<jiff_diesel::NullableTimestamp>(&mut *connection)
-                                .await
-                                .optional()?
-                        } else {
-                            posts::table
-                                .find(post_id)
-                                .select(posts::post_published_at)
-                                .for_update()
-                                .first::<jiff_diesel::NullableTimestamp>(&mut *connection)
-                                .await
-                                .optional()?
-                        }
-                        .map(jiff_diesel::NullableTimestamp::to_jiff)
-                        .ok_or(BlogError::PostNotFound)?;
-                        diesel::update(posts::table.find(post_id))
-                            .set((
-                                posts::post_title.eq(&command.title),
-                                posts::post_slug.eq(&command.slug),
-                                posts::post_content.eq(&command.rendered_content),
-                                posts::post_is_published.eq(command.published),
-                                posts::post_published_at.eq(if command.published {
-                                    published_at.or(Some(now))
-                                } else {
-                                    None
-                                }
-                                .to_diesel()),
-                                posts::post_updated_at.eq(now.to_diesel()),
-                                posts::post_metadata.eq(&metadata),
-                            ))
-                            .returning(PostRecord::as_returning())
-                            .get_result::<PostRecord>(&mut *connection)
-                            .await
-                            .map_err(classify_write_error)?
-                    }
-                    None => diesel::insert_into(posts::table)
+                let post = match command.target {
+                    SaveTarget::Create => diesel::insert_into(posts::table)
                         .values(NewPostRecord {
                             user_id: command.actor_user_id,
                             post_title: &command.title,
@@ -85,6 +44,13 @@ impl BlogRepository {
                         .get_result::<PostRecord>(&mut *connection)
                         .await
                         .map_err(classify_write_error)?,
+                    SaveTarget::UpdateOwned(post_id) => {
+                        let owner = Some(command.actor_user_id);
+                        update_post(connection, &command, post_id, owner, now, &metadata).await?
+                    }
+                    SaveTarget::Update(post_id) => {
+                        update_post(connection, &command, post_id, None, now, &metadata).await?
+                    }
                 };
                 replace_tags(connection, post.id(), &command.tags).await?;
                 Ok(Post::from(post))
@@ -173,6 +139,51 @@ impl BlogRepository {
         }
         Ok(PostRead { post, tags })
     }
+}
+
+/// Locks an existing post and writes its new content.
+///
+/// With `required_owner`, a post owned by another account is reported as
+/// absent, the same answer a missing post gets.
+async fn update_post(
+    connection: &mut AsyncPgConnection,
+    command: &SavePostCommand,
+    post_id: Uuid,
+    required_owner: Option<Uuid>,
+    now: Timestamp,
+    metadata: &serde_json::Value,
+) -> Result<PostRecord, BlogError> {
+    let (owner_id, published_at) = posts::table
+        .find(post_id)
+        .select((posts::user_id, posts::post_published_at))
+        .for_update()
+        .first::<(Uuid, jiff_diesel::NullableTimestamp)>(&mut *connection)
+        .await
+        .optional()?
+        .ok_or(BlogError::PostNotFound)?;
+    if required_owner.is_some_and(|required| required != owner_id) {
+        return Err(BlogError::PostNotFound);
+    }
+    // A post keeps its first publication time across later saves.
+    let published_at = if command.published {
+        published_at.to_jiff().or(Some(now))
+    } else {
+        None
+    };
+    diesel::update(posts::table.find(post_id))
+        .set((
+            posts::post_title.eq(&command.title),
+            posts::post_slug.eq(&command.slug),
+            posts::post_content.eq(&command.rendered_content),
+            posts::post_is_published.eq(command.published),
+            posts::post_published_at.eq(published_at.to_diesel()),
+            posts::post_updated_at.eq(now.to_diesel()),
+            posts::post_metadata.eq(metadata),
+        ))
+        .returning(PostRecord::as_returning())
+        .get_result::<PostRecord>(&mut *connection)
+        .await
+        .map_err(classify_write_error)
 }
 
 /// A post detail read; `tags` is present only when the caller requested them.

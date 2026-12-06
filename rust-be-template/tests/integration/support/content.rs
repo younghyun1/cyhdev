@@ -10,7 +10,7 @@ use rust_be_template::{
     features::{
         accounts::domain::role::RoleType,
         blog::{
-            domain::post::SavePostInput,
+            domain::post::{SavePostInput, SaveTarget},
             repository::blog_repository::BlogRepository,
             service::{blog_service::BlogService, search::search_index::PostSearchIndex},
         },
@@ -71,12 +71,11 @@ pub async fn save_post(
     let post = blog
         .save_post(SavePostInput {
             actor_user_id: author_id,
-            post_id: None,
+            target: SaveTarget::Create,
             title: title.to_owned(),
             markdown: "Fixture body.".to_owned(),
             tags: vec!["fixture".to_owned()],
             published,
-            owner_required: true,
         })
         .await?;
     Ok(post.post_id)
