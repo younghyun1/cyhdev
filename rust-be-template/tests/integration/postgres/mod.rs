@@ -8,6 +8,7 @@ mod account_oidc_reset;
 mod account_owner_deletion;
 mod account_verification;
 mod authorization_admin;
+mod authorization_search;
 mod blog_social;
 mod cache_consistency;
 mod comment_threads;

@@ -16,7 +16,7 @@ The event kind is a native PostgreSQL enum mapped to a Rust enum. Separate trigg
 
 ## HTTP surface
 
-- `GET /api/admin/authorization/users`: prefix search over active username or email plus UUIDv7 keyset pagination; `limit` is 1 through 100.
+- `GET /api/admin/authorization/users`: prefix search over active username or email, without regard to letter case and with `%` and `_` matched literally, plus UUIDv7 keyset pagination; `limit` is 1 through 100.
 - `GET /api/admin/authorization/roles`: fixed role catalog, capped at 256 rows.
 - `GET /api/admin/authorization/permissions`: validated permission catalog, capped at 256 rows.
 - `GET /api/admin/authorization/role-permissions`: UUIDv7 keyset pagination; `limit` is 1 through 100.

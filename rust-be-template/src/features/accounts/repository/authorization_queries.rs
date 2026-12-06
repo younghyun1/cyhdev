@@ -25,6 +25,7 @@ use crate::{
                 AuthorizationUserRow, PermissionDefinitionRow, RoleDefinitionRow,
                 RolePermissionBindingRow,
             },
+            sql_functions::lower,
         },
     },
     schema::{permissions, role_permissions, roles, user_roles, users},
@@ -91,12 +92,15 @@ impl AccountRepository {
             query = query.filter(users::user_id.gt(after));
         }
         if let Some(search) = search {
+            // User names keep the case a person typed, so the prefix is compared without
+            // letter case like every other identity lookup. PostgreSQL lowercases both
+            // sides; `lower` leaves the escape and wildcard characters untouched.
             let pattern = format!("{}%", escape_like(search.as_ref()));
             query = query.filter(
-                users::user_name
-                    .like(pattern.clone())
+                lower(users::user_name)
+                    .like(lower(pattern.clone()))
                     .escape('\\')
-                    .or(users::user_email.like(pattern).escape('\\')),
+                    .or(lower(users::user_email).like(lower(pattern)).escape('\\')),
             );
         }
         let rows = query
