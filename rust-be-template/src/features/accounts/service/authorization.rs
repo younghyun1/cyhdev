@@ -146,9 +146,14 @@ impl AccountService {
             RoleType::from_uuid(role_id).ok_or(AuthorizationError::InvalidRoleId(role_id))?;
         let reason =
             AuthorizationReason::try_new(reason).map_err(|_| AuthorizationError::InvalidReason)?;
-        // Permission bindings change authority but no session field, so only the authority
-        // lock is needed; logins keep flowing while the binding commits.
+        // A binding changes no session field, but a forum write holds the session-consistency
+        // read guard from its permission check through its transaction and takes no database
+        // lock on the binding. Taking the write guard here, after the authority lock like
+        // every other authority mutation, is what keeps a revocation from committing between
+        // that check and the moderation it authorized. The transaction is one short commit,
+        // so logins wait only briefly.
         let _authority_consistency = self.authority_consistency.write().await;
+        let _session_consistency = self.session_consistency.write().await;
         self.repository
             .set_role_permission_with_audit(
                 actor_user_id,

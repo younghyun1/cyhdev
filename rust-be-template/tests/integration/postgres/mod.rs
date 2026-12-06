@@ -13,6 +13,7 @@ mod cache_consistency;
 mod comment_threads;
 mod content_write_linearization;
 mod forum;
+mod forum_authority;
 mod forum_maintenance;
 mod i18n_sources;
 mod kcna_archive_access;
