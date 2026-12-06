@@ -141,6 +141,19 @@ describe("Minecraft explorer", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it("never retries a catalog from a deployment without world observations", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      // The backend answers 503 with this code until the plugin is configured.
+      transport.query.mockRejectedValue(new ApiContractError(503, JSON.stringify({ success: false, error_code: 86, message: "Minecraft controls are not configured." })));
+      render(() => <Minecraft />); await screen.findByTestId("terrain");
+      await screen.findByText(/World analysis is unavailable/);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(transport.query).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole("button", { name: "Retry analysis" })).toBeTruthy();
+    } finally { vi.useRealTimers(); }
+  });
+
   it("retries a busy catalog on its own until analysis becomes available", async () => {
     transport.query.mockRejectedValueOnce(new ApiContractError(429, ""));
     render(() => <Minecraft />); await screen.findByTestId("terrain");
