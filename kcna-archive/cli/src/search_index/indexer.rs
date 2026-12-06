@@ -131,22 +131,27 @@ pub async fn sync(pool: &PgPool, snapshot: &Path, rebuild: bool) -> Result<Index
     }
     affected.retain(|id| !run.indexed.contains(id));
     let affected = affected.into_iter().collect::<Vec<_>>();
+    let mut removed = 0_u64;
     for ids in affected.chunks(usize::try_from(PAGE_ROWS).unwrap_or(1_000)) {
-        let rows = index_rows::load(pool, Rows::Ids(ids)).await?;
-        for row in &rows {
-            index_writer.delete_term(id_term(fields, row.id));
+        // Every affected entry is dropped and written again from its row. An
+        // identifier whose row is gone, as when a re-dated document was
+        // stored again under a new one, has nothing to be written from, so
+        // its entry ends here instead of waiting for the count check below.
+        for id in ids {
+            index_writer.delete_term(id_term(fields, *id));
         }
+        let rows = index_rows::load(pool, Rows::Ids(ids)).await?;
+        removed += u64::try_from(ids.len().saturating_sub(rows.len())).unwrap_or(0);
         run.write(rows).await?;
     }
     let written = run.written;
     let stored = index_rows::count(pool).await?;
     let mut index_writer = commit(index_writer, newest).await?;
-    let mut removed = 0_u64;
-    // More indexed than stored means the database dropped documents, which
-    // happens when a re-dated document is replaced under a new identifier.
+    // More indexed than stored means the database dropped documents that no
+    // changed row pointed at; the whole index is checked against it then.
     if document_count(&index)? > stored {
         let known = index_rows::identifiers(pool).await?;
-        removed = remove_unknown(&index, fields, &index_writer, &known)?;
+        removed += remove_unknown(&index, fields, &index_writer, &known)?;
         index_writer = commit(index_writer, newest).await?;
     }
     tokio::task::spawn_blocking(move || index_writer.wait_merging_threads().map_err(search_error))
