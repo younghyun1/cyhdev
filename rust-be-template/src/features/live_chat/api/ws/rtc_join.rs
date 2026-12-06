@@ -69,7 +69,12 @@ impl JoinAttempt {
 impl RtcSession {
     pub(super) async fn handle_join(&mut self, sdp: String, want_audio: bool, want_video: bool) {
         if self.live().is_some() {
-            // Already in the call; ignore duplicate join.
+            // A second Join cannot be applied to the live peer, and ignoring
+            // it would leave a client that expects an answer waiting forever.
+            // The client ends its attempt and sends Leave, which brings both
+            // sides back to idle.
+            self.send_error("duplicate_join", "This connection is already in the call.")
+                .await;
             return;
         }
         // A peer the SFU tore down (failed media or an overflowing signal

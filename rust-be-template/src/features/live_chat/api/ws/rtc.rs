@@ -12,7 +12,9 @@ use uuid::Uuid;
 use crate::features::live_chat::{
     domain::{
         actor::ChatActor,
-        rtc::{RtcClientSignal, RtcPeerPhase},
+        rtc::{
+            RTC_ERROR_PEER_DROPPED, RTC_ERROR_PEER_DROPPED_MESSAGE, RtcClientSignal, RtcPeerPhase,
+        },
     },
     service::{
         live_chat_service::LiveChatService,
@@ -96,6 +98,13 @@ impl RtcSession {
             .await;
             return;
         }
+        let for_current_call = !matches!(
+            signal,
+            RtcClientSignal::Join { .. } | RtcClientSignal::Leave
+        );
+        if for_current_call && self.end_dropped_call().await {
+            return;
+        }
         match signal {
             RtcClientSignal::Join {
                 sdp,
@@ -121,6 +130,27 @@ impl RtcSession {
                 }
             }
         }
+    }
+
+    /// Close out a call whose peer the SFU already tore down, and tell the
+    /// client. Returns whether there was one.
+    ///
+    /// The room sends the same error when it drops the peer, but it cannot
+    /// when the reason was a full signal queue. A client that still sends
+    /// answers, candidates, or media state for the dead peer is unaware, so
+    /// this reply is the second chance, and leaving here closes the
+    /// participant row without waiting for the socket to end.
+    async fn end_dropped_call(&mut self) -> bool {
+        let dropped = matches!(
+            &self.state,
+            RtcSessionState::Joined(call) if call.peer.is_torn_down()
+        );
+        if dropped {
+            self.leave().await;
+            self.send_error(RTC_ERROR_PEER_DROPPED, RTC_ERROR_PEER_DROPPED_MESSAGE)
+                .await;
+        }
+        dropped
     }
 
     /// Authoritative teardown on WS disconnect: leave the call if joined.

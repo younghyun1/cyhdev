@@ -1,6 +1,7 @@
 import { cleanup, render } from "@solidjs/testing-library";
 import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { LiveChatServerEvent } from "../dtos/responses/live_chat";
 import type * as RtcServices from "../services/rtc";
 import { RtcProvider, useRtc } from "../state/rtc";
 
@@ -13,13 +14,17 @@ interface FakeTrack {
 interface FakePeer {
   close: ReturnType<typeof vi.fn>;
   resolveOffer: (() => void) | null;
+  /** Report a connection state the way the browser does. */
+  setConnectionState: (state: RTCPeerConnectionState) => void;
 }
 
 const harness = vi.hoisted(() => ({
   frames: [] as string[],
   setConnectionState: null as ((state: "open" | "closed") => void) | null,
+  emit: null as ((event: LiveChatServerEvent) => void) | null,
   resolveMedia: null as ((stream: MediaStream) => void) | null,
   deferOffer: false,
+  rejectAnswer: false,
   peers: [] as FakePeer[],
 }));
 
@@ -35,7 +40,12 @@ vi.mock("../state/live_chat_socket", async () => {
       return true;
     },
     acquire: () => () => undefined,
-    onEvent: () => () => undefined,
+    onEvent: (handler: (event: LiveChatServerEvent) => void) => {
+      harness.emit = handler;
+      return () => {
+        harness.emit = null;
+      };
+    },
   };
   return { useLiveChatSocket: () => socket };
 });
@@ -50,14 +60,12 @@ vi.mock("../services/rtc", async (importOriginal) => {
         harness.resolveMedia = resolve;
       }),
     createPeerConnection: () => {
-      const peer: FakePeer = { close: vi.fn(), resolveOffer: null };
-      harness.peers.push(peer);
       const connection = {
         onicecandidate: null,
         ontrack: null,
-        onconnectionstatechange: null,
-        connectionState: "new",
-        close: peer.close,
+        onconnectionstatechange: null as (() => void) | null,
+        connectionState: "new" as RTCPeerConnectionState,
+        close: vi.fn(),
         addTrack: () => undefined,
         getTransceivers: () => [],
         createOffer: () =>
@@ -67,7 +75,20 @@ vi.mock("../services/rtc", async (importOriginal) => {
             peer.resolveOffer = () => resolve(offer);
           }),
         setLocalDescription: () => Promise.resolve(),
+        setRemoteDescription: () =>
+          harness.rejectAnswer
+            ? Promise.reject(new Error("answer rejected"))
+            : Promise.resolve(),
       };
+      const peer: FakePeer = {
+        close: connection.close,
+        resolveOffer: null,
+        setConnectionState: (state) => {
+          connection.connectionState = state;
+          connection.onconnectionstatechange?.();
+        },
+      };
+      harness.peers.push(peer);
       return connection as unknown as RTCPeerConnection;
     },
   };
@@ -101,19 +122,60 @@ function renderRtc(): ReturnType<typeof useRtc> {
   return context;
 }
 
-const joinFrames = () => harness.frames.filter((frame) => frame.includes('"join"'));
+const framesOfKind = (kind: string) =>
+  harness.frames.filter((frame) => frame.includes(`"${kind}"`));
+const joinFrames = () => framesOfKind("join");
+const leaveFrames = () => framesOfKind("leave");
+
+/** Let the provider's async signal handlers run, then apply their writes. */
+async function settle(): Promise<void> {
+  for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
+  flush();
+}
+
+/** Join up to the point where the join frame is sent and an answer is awaited. */
+async function sendJoin(rtc: ReturnType<typeof useRtc>): Promise<FakeTrack[]> {
+  const joining = rtc.joinCall();
+  flush();
+  const { stream, tracks } = fakeStream();
+  harness.resolveMedia?.(stream);
+  await joining;
+  flush();
+  expect(joinFrames()).toHaveLength(1);
+  return tracks;
+}
+
+/** Join and apply the SFU's answer. */
+async function connect(rtc: ReturnType<typeof useRtc>): Promise<FakeTrack[]> {
+  const tracks = await sendJoin(rtc);
+  harness.emit?.({ type: "rtc", kind: "answer", sdp: "v=0" });
+  await settle();
+  expect(rtc.callState()).toBe("in_call");
+  return tracks;
+}
+
+function expectReleased(rtc: ReturnType<typeof useRtc>, tracks: FakeTrack[]): void {
+  expect(rtc.callState()).toBe("idle");
+  expect(rtc.localStream()).toBeNull();
+  for (const track of tracks) expect(track.stop).toHaveBeenCalled();
+  expect(harness.peers.at(-1)?.close).toHaveBeenCalled();
+}
+
+beforeEach(() => {
+  harness.frames = [];
+  harness.peers = [];
+  harness.resolveMedia = null;
+  harness.deferOffer = false;
+  harness.rejectAnswer = false;
+  harness.setConnectionState?.("open");
+  flush();
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 describe("call join race", () => {
-  beforeEach(() => {
-    harness.frames = [];
-    harness.peers = [];
-    harness.resolveMedia = null;
-    harness.deferOffer = false;
-    harness.setConnectionState?.("open");
-    flush();
-  });
-  afterEach(() => cleanup());
-
   it("releases devices and never joins when Leave wins the camera prompt", async () => {
     const rtc = renderRtc();
     // Solid 2 applies signal writes at flush; a real click is a later task.
@@ -162,17 +224,133 @@ describe("call join race", () => {
 
   it("still joins when nothing interrupts the attempt", async () => {
     const rtc = renderRtc();
-    const joining = rtc.joinCall();
-    flush();
-    const { stream, tracks } = fakeStream();
-    harness.resolveMedia?.(stream);
-    await joining;
-    flush();
+    const tracks = await sendJoin(rtc);
 
-    expect(joinFrames()).toHaveLength(1);
+    expect(rtc.callState()).toBe("joining");
     for (const track of tracks) expect(track.stop).not.toHaveBeenCalled();
     rtc.leaveCall();
     flush();
     for (const track of tracks) expect(track.stop).toHaveBeenCalled();
+  });
+});
+
+describe("call lifecycle", () => {
+  it("enters the call when the SFU answers and leaves on request", async () => {
+    const rtc = renderRtc();
+    const tracks = await connect(rtc);
+    expect(rtc.localStream()).not.toBeNull();
+    expect(rtc.callError()).toBeNull();
+
+    rtc.leaveCall();
+    flush();
+    expectReleased(rtc, tracks);
+    expect(leaveFrames()).toHaveLength(1);
+    expect(rtc.callError()).toBeNull();
+  });
+
+  it("ends the call and tells the SFU when the peer connection fails", async () => {
+    const rtc = renderRtc();
+    const tracks = await connect(rtc);
+
+    harness.peers[0]?.setConnectionState("failed");
+    flush();
+
+    expectReleased(rtc, tracks);
+    expect(leaveFrames()).toHaveLength(1);
+    expect(rtc.callError()).not.toBeNull();
+  });
+
+  it("gives up a join the SFU never answers", async () => {
+    vi.useFakeTimers();
+    const rtc = renderRtc();
+    const tracks = await sendJoin(rtc);
+
+    vi.advanceTimersByTime(14_000);
+    flush();
+    expect(rtc.callState()).toBe("joining");
+
+    vi.advanceTimersByTime(1_000);
+    flush();
+    expectReleased(rtc, tracks);
+    expect(leaveFrames()).toHaveLength(1);
+    expect(rtc.callError()).not.toBeNull();
+  });
+
+  it("does not time out a call that connected", async () => {
+    vi.useFakeTimers();
+    const rtc = renderRtc();
+    await connect(rtc);
+
+    vi.advanceTimersByTime(60_000);
+    flush();
+    expect(rtc.callState()).toBe("in_call");
+  });
+
+  it("ends the join when the SFU's answer cannot be applied", async () => {
+    harness.rejectAnswer = true;
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const rtc = renderRtc();
+    const tracks = await sendJoin(rtc);
+
+    harness.emit?.({ type: "rtc", kind: "answer", sdp: "v=0" });
+    await settle();
+
+    expectReleased(rtc, tracks);
+    expect(rtc.callError()).not.toBeNull();
+    errors.mockRestore();
+  });
+
+  it("ends the call when the SFU reports that it dropped the peer", async () => {
+    const rtc = renderRtc();
+    const tracks = await connect(rtc);
+
+    harness.emit?.({
+      type: "rtc",
+      kind: "error",
+      code: "peer_dropped",
+      message: "The call connection was lost.",
+    });
+    await settle();
+
+    expectReleased(rtc, tracks);
+    // Leave closes the participant record the SFU kept open.
+    expect(leaveFrames()).toHaveLength(1);
+    expect(rtc.callError()).toBe("The call connection was lost.");
+  });
+
+  it("keeps the call on an error that is not fatal", async () => {
+    const rtc = renderRtc();
+    await connect(rtc);
+
+    harness.emit?.({
+      type: "rtc",
+      kind: "error",
+      code: "account_deleted",
+      message: "This account can no longer use live chat calls.",
+    });
+    await settle();
+
+    expect(rtc.callState()).toBe("in_call");
+    expect(rtc.callError()).toBe("This account can no longer use live chat calls.");
+  });
+
+  it("ignores an error about a call that already ended", async () => {
+    const rtc = renderRtc();
+    await connect(rtc);
+    harness.peers[0]?.setConnectionState("failed");
+    flush();
+    const shown = rtc.callError();
+
+    harness.emit?.({
+      type: "rtc",
+      kind: "error",
+      code: "peer_dropped",
+      message: "The call connection was lost.",
+    });
+    await settle();
+
+    expect(rtc.callState()).toBe("idle");
+    expect(rtc.callError()).toBe(shown);
+    expect(leaveFrames()).toHaveLength(1);
   });
 });

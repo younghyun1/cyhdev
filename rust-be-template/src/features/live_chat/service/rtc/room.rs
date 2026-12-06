@@ -11,7 +11,10 @@ use uuid::Uuid;
 use super::peer::RtcPeer;
 use super::publication::RtcPublication;
 use crate::features::live_chat::{
-    domain::rtc::{RtcParticipant, RtcPeerPhase, RtcServerSignal},
+    domain::rtc::{
+        RTC_ERROR_PEER_DROPPED, RTC_ERROR_PEER_DROPPED_MESSAGE, RtcParticipant, RtcPeerPhase,
+        RtcServerSignal,
+    },
     service::cache::{LiveChatBroadcast, LiveChatServerEvent},
 };
 
@@ -231,7 +234,19 @@ impl RtcRoom {
     /// In-memory teardown for a peer whose connection failed. The authoritative
     /// teardown (with DB participant-leave and room GC) runs on WS disconnect;
     /// this keeps the registry correct if media dies while the socket lingers.
+    ///
+    /// The client is told first, on its own signal queue, because nothing
+    /// else reaches it: the Left broadcast names an actor, not a connection,
+    /// so a client cannot tell from it that its own call ended. A queue that
+    /// overflowed cannot take the error; that client learns from the reply
+    /// to its next call signal instead.
     pub async fn handle_peer_dropped(self: &Arc<Self>, connection_id: Uuid) {
+        if let Some(peer) = self.get_peer(connection_id).await {
+            let _ = peer.send_signal(RtcServerSignal::Error {
+                code: RTC_ERROR_PEER_DROPPED.to_owned(),
+                message: RTC_ERROR_PEER_DROPPED_MESSAGE.to_owned(),
+            });
+        }
         self.teardown_peer(connection_id).await;
         debug!(
             connection_id = %connection_id,

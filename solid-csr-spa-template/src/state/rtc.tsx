@@ -27,7 +27,7 @@ import {
 import { useLiveChatSocket } from "./live_chat_socket";
 import { t } from "./i18n";
 
-export type CallState = "idle" | "joining" | "in_call" | "error";
+export type CallState = "idle" | "joining" | "in_call";
 
 export interface RemoteTile {
   streamId: string;
@@ -50,9 +50,35 @@ interface RtcContextValue {
   toggleCamera: () => void;
 }
 
+/**
+ * Where the local call stands. The peer connection, the local media, and the
+ * join deadline exist exactly while a phase carries them, so they cannot
+ * disagree with the state the interface shows, and leaving a phase is the one
+ * place that releases them.
+ */
+type CallPhase =
+  | { kind: "idle" }
+  // Waiting for the camera and microphone. Not timed: the permission prompt
+  // is the user's to answer.
+  | { kind: "acquiring"; attempt: number }
+  // Building and sending the offer, then waiting for the SFU's answer.
+  | {
+      kind: "negotiating";
+      attempt: number;
+      peer: RTCPeerConnection;
+      stream: MediaStream;
+      deadline: number;
+    }
+  | { kind: "connected"; peer: RTCPeerConnection; stream: MediaStream };
+
 const RtcContext = createContext<RtcContextValue>();
 
-// Error codes that make the local call unrecoverable; the client resets on them.
+// Longest a join may wait between asking for the offer and applying the SFU's
+// answer. Nothing else ends that wait when the join frame was dropped by the
+// server's rate limit or its answer was lost.
+const NEGOTIATION_TIMEOUT_MS = 15_000;
+
+// Error codes that end the local call.
 const FATAL_RTC_ERROR_CODES = new Set([
   "rtc_disabled",
   "rtc_unavailable",
@@ -60,7 +86,24 @@ const FATAL_RTC_ERROR_CODES = new Set([
   "sdp_failed",
   "persist_failed",
   "banned",
+  // The SFU dropped this connection's peer: its media failed or it stopped
+  // reading signals.
+  "peer_dropped",
+  // The server already holds a call for this connection.
+  "duplicate_join",
 ]);
+
+function callStateOf(phase: CallPhase): CallState {
+  switch (phase.kind) {
+    case "idle":
+      return "idle";
+    case "acquiring":
+    case "negotiating":
+      return "joining";
+    case "connected":
+      return "in_call";
+  }
+}
 
 function streamIdOf(actor: ChatActor): string {
   return actorStreamId(actor.actor_key);
@@ -85,9 +128,14 @@ function closePeer(peer: RTCPeerConnection): void {
 export const RtcProvider: ParentComponent = (props) => {
   const socket = useLiveChatSocket();
 
-  const [callState, setCallState] = createSignal<CallState>("idle");
+  // A join reads the phase straight after every await, and Solid applies
+  // signal writes at flush, so the plain variable is the source of truth and
+  // the signal mirrors it for rendering.
+  let phase: CallPhase = { kind: "idle" };
+  // Numbers each join so a stale attempt recognizes that it was replaced.
+  let attempts = 0;
+  const [phaseView, setPhaseView] = createSignal<CallPhase>(phase);
   const [callError, setCallError] = createSignal<string | null>(null);
-  const [localStream, setLocalStream] = createSignal<MediaStream | null>(null);
   const [micOn, setMicOn] = createSignal(true);
   const [camOn, setCamOn] = createSignal(true);
   const [selfActor, setSelfActor] = createSignal<ChatActor | null>(null);
@@ -96,12 +144,36 @@ export const RtcProvider: ParentComponent = (props) => {
     Record<string, MediaStream>
   >({});
 
-  let pc: RTCPeerConnection | null = null;
-  // Incremented by every join attempt and every reset. `joinCall` captures the
-  // value it started with and abandons its work after any await where the
-  // value moved: Leave during the camera prompt, a socket drop, or a fatal
-  // RTC error must not let the stale attempt publish media afterwards.
-  let joinGeneration = 0;
+  const callState = createMemo(() => callStateOf(phaseView()));
+  const localStream = createMemo(() => {
+    const current = phaseView();
+    return current.kind === "negotiating" || current.kind === "connected"
+      ? current.stream
+      : null;
+  });
+
+  // Read through a call: TypeScript would otherwise keep a narrowing of
+  // `phase` across awaits and calls that replace it.
+  const currentPhase = (): CallPhase => phase;
+
+  const transition = (next: CallPhase) => {
+    phase = next;
+    setPhaseView(next);
+  };
+
+  const activePeer = (): RTCPeerConnection | null => {
+    const current = currentPhase();
+    return current.kind === "negotiating" || current.kind === "connected"
+      ? current.peer
+      : null;
+  };
+
+  const activeStream = (): MediaStream | null => {
+    const current = currentPhase();
+    return current.kind === "negotiating" || current.kind === "connected"
+      ? current.stream
+      : null;
+  };
 
   const remoteTiles = createMemo<RemoteTile[]>(() => {
     const self = selfActor();
@@ -124,20 +196,31 @@ export const RtcProvider: ParentComponent = (props) => {
     return socket.send(JSON.stringify({ type: "rtc", ...signal }));
   };
 
-  const resetCall = () => {
-    joinGeneration += 1;
-    if (pc) {
-      closePeer(pc);
-      pc = null;
+  /**
+   * The only way back to idle: stop the deadline, tell the SFU, close the
+   * peer, and release the camera and microphone. `error` is what the
+   * interface shows afterwards; null clears it.
+   *
+   * The SFU is told whenever a join may have reached it, including when the
+   * call ended on a failure. Leave is idempotent there, and it is what closes
+   * the participant record of a peer the SFU dropped while the socket stayed
+   * open. `notifyServer` is false only when there is nobody to tell.
+   */
+  const end = (error: string | null, notifyServer = true) => {
+    const ending = currentPhase();
+    if (ending.kind === "idle") return;
+    if (ending.kind === "negotiating") window.clearTimeout(ending.deadline);
+    if (ending.kind === "negotiating" || ending.kind === "connected") {
+      if (notifyServer) sendRtc({ kind: "leave" });
+      closePeer(ending.peer);
+      stopTracks(ending.stream);
     }
-    const stream = localStream();
-    if (stream) stopTracks(stream);
-    setLocalStream(null);
+    transition({ kind: "idle" });
     setRoster([]);
     setRemoteStreams({});
     setMicOn(true);
     setCamOn(true);
-    setCallState("idle");
+    setCallError(error);
   };
 
   const upsertParticipant = (participant: RtcParticipant) => {
@@ -159,30 +242,51 @@ export const RtcProvider: ParentComponent = (props) => {
     });
   };
 
+  const applyAnswer = async (sdp: string) => {
+    const negotiating = currentPhase();
+    if (negotiating.kind !== "negotiating") return;
+    try {
+      await negotiating.peer.setRemoteDescription({ type: "answer", sdp });
+    } catch (err) {
+      console.error("Failed to apply SFU answer:", err);
+      // Without the answer no media can flow, so the join is over.
+      if (currentPhase() === negotiating) end(t("call.start_failed"));
+      return;
+    }
+    // Leave, a socket drop, or the deadline may have ended the join meanwhile.
+    if (currentPhase() !== negotiating) return;
+    window.clearTimeout(negotiating.deadline);
+    transition({
+      kind: "connected",
+      peer: negotiating.peer,
+      stream: negotiating.stream,
+    });
+  };
+
+  const answerOffer = async (sdp: string) => {
+    const peer = activePeer();
+    if (!peer) return;
+    try {
+      await peer.setRemoteDescription({ type: "offer", sdp });
+      const answer = await peer.createAnswer();
+      await peer.setLocalDescription(answer);
+      if (activePeer() !== peer) return;
+      sendRtc({ kind: "answer", sdp: answer.sdp ?? "" });
+    } catch (err) {
+      console.error("Failed to answer SFU renegotiation offer:", err);
+    }
+  };
+
   const handleRtcSignal = async (signal: RtcServerSignal) => {
-    const peer = pc;
     switch (signal.kind) {
       case "answer":
-        if (!peer) return;
-        try {
-          await peer.setRemoteDescription({ type: "answer", sdp: signal.sdp });
-          setCallState("in_call");
-        } catch (err) {
-          console.error("Failed to apply SFU answer:", err);
-        }
+        await applyAnswer(signal.sdp);
         break;
       case "offer":
-        if (!peer) return;
-        try {
-          await peer.setRemoteDescription({ type: "offer", sdp: signal.sdp });
-          const answer = await peer.createAnswer();
-          await peer.setLocalDescription(answer);
-          sendRtc({ kind: "answer", sdp: answer.sdp ?? "" });
-        } catch (err) {
-          console.error("Failed to answer SFU renegotiation offer:", err);
-        }
+        await answerOffer(signal.sdp);
         break;
-      case "ice":
+      case "ice": {
+        const peer = activePeer();
         if (!peer) return;
         try {
           await peer.addIceCandidate(signalToIceInit(signal));
@@ -190,6 +294,7 @@ export const RtcProvider: ParentComponent = (props) => {
           console.error("Failed to add remote ICE candidate:", err);
         }
         break;
+      }
       case "peer_state":
         if (signal.phase === "left") {
           removeParticipant(signal.actor);
@@ -205,56 +310,67 @@ export const RtcProvider: ParentComponent = (props) => {
         setRoster(signal.participants);
         break;
       case "error":
-        setCallError(signal.message);
+        // The server only reports errors about a join it received. One that
+        // arrives in any other phase is about a call this client already
+        // ended, and must neither end a newer attempt nor replace the reason
+        // already shown.
+        if (!activePeer()) return;
         if (FATAL_RTC_ERROR_CODES.has(signal.code)) {
-          resetCall();
+          end(signal.message);
+        } else {
+          setCallError(signal.message);
         }
         break;
     }
   };
 
   const joinCall = async () => {
-    if (callState() !== "idle" && callState() !== "error") return;
-    joinGeneration += 1;
-    const generation = joinGeneration;
-    const superseded = () => generation !== joinGeneration;
+    if (currentPhase().kind !== "idle") return;
+    attempts += 1;
+    const attempt = attempts;
+    // False once Leave, a socket drop, a fatal error, or the deadline moved
+    // the call on: the attempt must then not publish media or touch state.
+    const stillIn = (kind: "acquiring" | "negotiating") => {
+      const current = currentPhase();
+      return current.kind === kind && current.attempt === attempt;
+    };
     setCallError(null);
-    setCallState("joining");
+    transition({ kind: "acquiring", attempt });
 
     let stream: MediaStream;
     try {
       stream = await requestUserMedia();
     } catch (err) {
-      if (superseded()) return;
+      if (!stillIn("acquiring")) return;
       console.error("getUserMedia failed:", err);
-      setCallError(t("call.permission_denied"));
-      setCallState("error");
+      end(t("call.permission_denied"));
       return;
     }
-    if (superseded()) {
+    if (!stillIn("acquiring")) {
       // The camera prompt resolved after Leave or a reset; release the devices.
       stopTracks(stream);
       return;
     }
-    setLocalStream(stream);
     setMicOn(true);
     setCamOn(true);
 
     const peer = createPeerConnection();
-    pc = peer;
     peer.onicecandidate = (event) => {
       if (event.candidate) {
         sendRtc(iceCandidateToSignal(event.candidate));
       }
     };
     peer.ontrack = (event) => {
-      const stream = event.streams[0];
-      if (!stream) return;
-      setRemoteStreams((prev) => ({ ...prev, [stream.id]: stream }));
+      const remote = event.streams[0];
+      if (!remote) return;
+      setRemoteStreams((prev) => ({ ...prev, [remote.id]: remote }));
     };
     peer.onconnectionstatechange = () => {
-      if (peer.connectionState === "failed") {
-        setCallError(t("call.connection_failed"));
+      // Terminal: the protocol has no ICE restart, and the SFU tears its side
+      // down when it sees the same failure. Keeping the call would leave the
+      // camera on and the interface claiming a call that carries nothing.
+      if (peer.connectionState === "failed" && activePeer() === peer) {
+        end(t("call.connection_failed"));
       }
     };
 
@@ -263,43 +379,38 @@ export const RtcProvider: ParentComponent = (props) => {
     }
     applyCodecPreferences(peer);
 
-    // A reset during these awaits already closed `pc` and stopped the stream,
-    // but only if this attempt still owned them; release both explicitly.
-    const abandon = () => {
-      closePeer(peer);
-      stopTracks(stream);
-    };
+    // From here the phase owns the peer and the stream, so `end` releases
+    // both whatever interrupts the attempt. The deadline starts only now: the
+    // permission prompt above is not part of it.
+    const deadline = window.setTimeout(() => {
+      if (stillIn("negotiating")) end(t("call.start_failed"));
+    }, NEGOTIATION_TIMEOUT_MS);
+    transition({ kind: "negotiating", attempt, peer, stream, deadline });
+
     try {
       const offer = await peer.createOffer();
-      if (superseded()) return abandon();
+      if (!stillIn("negotiating")) return;
       await peer.setLocalDescription(offer);
-      if (superseded()) return abandon();
+      if (!stillIn("negotiating")) return;
       const sent = sendRtc({
         kind: "join",
         sdp: offer.sdp ?? "",
         want_audio: true,
         want_video: true,
       });
-      if (!sent) {
-        setCallError(t("call.not_connected"));
-        resetCall();
-      }
+      // Nothing reached the server, so there is nothing to tell it.
+      if (!sent) end(t("call.not_connected"), false);
     } catch (err) {
-      if (superseded()) return abandon();
+      if (!stillIn("negotiating")) return;
       console.error("Failed to create call offer:", err);
-      setCallError(t("call.start_failed"));
-      resetCall();
+      end(t("call.start_failed"), false);
     }
   };
 
-  const leaveCall = () => {
-    if (callState() === "idle") return;
-    sendRtc({ kind: "leave" });
-    resetCall();
-  };
+  const leaveCall = () => end(null);
 
   const toggleMic = () => {
-    const stream = localStream();
+    const stream = activeStream();
     if (!stream) return;
     const next = !micOn();
     for (const track of stream.getAudioTracks()) track.enabled = next;
@@ -308,7 +419,7 @@ export const RtcProvider: ParentComponent = (props) => {
   };
 
   const toggleCamera = () => {
-    const stream = localStream();
+    const stream = activeStream();
     if (!stream) return;
     const next = !camOn();
     for (const track of stream.getVideoTracks()) track.enabled = next;
@@ -327,20 +438,15 @@ export const RtcProvider: ParentComponent = (props) => {
   );
   onCleanup(dispose);
 
-  // If the socket drops while in a call, the SFU has torn the peer down; reset
-  // local call state so the UI returns to idle.
+  // A dropped socket took the SFU peer with it, and there is nobody to tell.
   createEffect(
-    () => ({ state: socket.connectionState(), inCall: callState() !== "idle" }),
-    ({ state, inCall }) => {
-      if ((state === "closed" || state === "error") && inCall) {
-        resetCall();
-      }
+    () => socket.connectionState(),
+    (state) => {
+      if (state === "closed" || state === "error") end(null, false);
     },
   );
 
-  onCleanup(() => {
-    if (callState() !== "idle") resetCall();
-  });
+  onCleanup(() => end(null));
 
   const value: RtcContextValue = {
     callState,

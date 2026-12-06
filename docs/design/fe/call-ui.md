@@ -6,7 +6,20 @@ The call feature reuses the existing live-chat WebSocket for signaling and adds 
 `LiveChatPanel` previously owned the WebSocket locally. The connection is lifted into a `LiveChatSocketContext` that owns the single `/ws/live-chat` socket, exposes `send(frame)` and a subscribe API, and is consumed by both `LiveChatPanel` (chat) and `RtcContext` (calls). One socket carries both chat and signaling frames; the binary protocol distinguishes them by opcode.
 
 ## RtcContext (`src/state/rtc.tsx`)
-Global SolidJS context owning call state: the `RTCPeerConnection`, the local `MediaStream` from `getUserMedia` (audio + video), a map of remote streams keyed by actor key, the roster, the call connection state, and the local mic/camera flags. Actions: `joinCall()`, `leaveCall()`, `toggleMic()`, `toggleCamera()`.
+Global SolidJS context owning call state: the call phase, a map of remote streams keyed by actor key, the roster, and the local mic/camera flags. Actions: `joinCall()`, `leaveCall()`, `toggleMic()`, `toggleCamera()`.
+
+The local call is one value, the call phase, and the `RTCPeerConnection`, the local `MediaStream` from `getUserMedia` (audio + video), and the join deadline exist only inside the phase that uses them:
+
+| Phase | Holds | Shown as | Leaves when |
+| --- | --- | --- | --- |
+| idle | nothing | Join call | the user joins |
+| acquiring | the attempt number | Joining | the camera prompt is answered, or Leave |
+| negotiating | peer connection, local stream, 15-second deadline | Joining | the SFU's answer is applied, or anything in the list below |
+| connected | peer connection, local stream | in call | anything in the list below |
+
+One function returns to idle. It stops the deadline, sends Leave when a join may have reached the SFU, closes the peer connection, stops the local tracks, and sets or clears the error line. It runs on Leave, on a fatal signaling error (see the error list in the [SFU design](../../architecture/be/rtc-sfu.md)), when the socket closes, when the peer connection reports `failed` (the protocol has no ICE restart), when the SFU's answer cannot be applied, and when the deadline passes without an answer. The camera prompt is not timed. A signaling error that arrives while no peer connection exists is about a call that already ended and is ignored.
+
+The phase lives in a plain variable mirrored into a signal: a join checks the phase after every await, and Solid 2 applies signal writes at flush, so the signal alone could not be read back.
 
 Negotiation is perfect-negotiation-lite: the client offers once on join; afterward it only answers SFU offers. ICE candidates are trickled both ways. Remote tracks are routed to the right tile via `event.streams[0].id` (the SFU sets `stream_id` to the publisher's actor key). Mute and camera toggles flip `track.enabled` locally and send a MediaState signal; they do not renegotiate.
 
