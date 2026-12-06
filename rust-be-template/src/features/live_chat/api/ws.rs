@@ -17,7 +17,6 @@ mod actor_resolution;
 mod event_budget;
 mod log_throttle;
 mod message_handler;
-mod persistence;
 mod presence;
 mod protocol;
 mod registration;

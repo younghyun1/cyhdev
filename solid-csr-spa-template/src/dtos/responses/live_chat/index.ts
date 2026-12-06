@@ -98,12 +98,6 @@ export type LiveChatServerEvent =
       message: LiveChatMessageItem;
     }
   | {
-      type: "typing";
-      actor: ChatActor;
-      is_typing: boolean;
-      expires_at: string;
-    }
-  | {
       type: "typing_set";
       actors: ChatActor[];
       expires_at: string;

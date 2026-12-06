@@ -207,10 +207,3 @@ pub(super) async fn lock_active_user(
         Err(LiveChatError::Unauthorized)
     }
 }
-
-pub(super) async fn lock_active_user_for_call(
-    connection: &mut AsyncPgConnection,
-    user_id: Uuid,
-) -> Result<(), LiveChatError> {
-    lock_active_user(connection, user_id).await
-}

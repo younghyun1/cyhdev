@@ -134,6 +134,18 @@ impl LiveChatService {
         }
         let count = bans.len();
         self.cache.sync_bans(bans, source_complete).await;
+        let stats = self.cache.ban_stats();
+        info!(
+            user_entries = stats.user_entries,
+            ip_entries = stats.ip_entries,
+            max_entries_per_index = stats.max_entries_per_index,
+            complete = stats.complete,
+            hits = stats.hits,
+            misses = stats.misses,
+            database_read_throughs = stats.database_read_throughs,
+            rejected_admissions = stats.rejected_admissions,
+            "Synchronized live chat ban indexes"
+        );
         Ok(count)
     }
 

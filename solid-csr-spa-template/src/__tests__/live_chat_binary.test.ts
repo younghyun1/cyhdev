@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   decodeServerEventFrame,
-  encodePingFrame,
   encodeRtcIceFrame,
   encodeRtcJoinFrame,
   encodeRtcLeaveFrame,
@@ -41,10 +40,6 @@ describe("live chat binary client frames", () => {
   it("encodes typing start/stop as one-byte frames", () => {
     expect(bytes(encodeTypingFrame(true))).toEqual([0x02]);
     expect(bytes(encodeTypingFrame(false))).toEqual([0x03]);
-  });
-
-  it("encodes ping nonce as big-endian u64", () => {
-    expect(bytes(encodePingFrame(42n))).toEqual([0x04, 0, 0, 0, 0, 0, 0, 0, 42]);
   });
 });
 

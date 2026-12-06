@@ -28,8 +28,4 @@ export type LiveChatClientEvent =
       type: "typing";
       is_typing: boolean;
     }
-  | {
-      type: "heartbeat";
-      nonce: string;
-    }
   | ({ type: "rtc" } & RtcClientSignal);

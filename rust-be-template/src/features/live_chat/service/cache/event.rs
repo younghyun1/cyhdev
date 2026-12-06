@@ -43,11 +43,6 @@ pub enum LiveChatServerEvent {
         client_message_id: String,
         message: CachedChatMessage,
     },
-    Typing {
-        actor: ChatActor,
-        is_typing: bool,
-        expires_at: Timestamp,
-    },
     TypingSet {
         actors: Vec<ChatActor>,
         expires_at: Timestamp,

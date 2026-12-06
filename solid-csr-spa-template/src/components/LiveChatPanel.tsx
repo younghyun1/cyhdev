@@ -9,7 +9,6 @@ import {
 } from "solid-js";
 import { liveChatApi } from "../services/live_chat";
 import {
-  encodePingFrame,
   encodeSendMessageFrame,
   encodeTypingFrame,
 } from "../services/live_chat_binary";
@@ -435,16 +434,6 @@ export default function LiveChatPanel(props: { mode: LiveChatPanelMode }) {
       case "message_deleted":
         removeMessage(event.live_chat_message_id);
         break;
-      case "typing":
-        setTypingActors((prev) => {
-          const key = actorKey(event.actor);
-          const withoutActor = prev.filter((item) => actorKey(item) !== key);
-          return event.is_typing ? [...withoutActor, event.actor] : withoutActor;
-        });
-        if (event.is_typing) {
-          scheduleTypingExpiry(event.expires_at);
-        }
-        break;
       case "typing_set":
         setTypingActors(event.actors);
         if (event.actors.length > 0) {
@@ -460,10 +449,8 @@ export default function LiveChatPanel(props: { mode: LiveChatPanelMode }) {
       case "heartbeat_ack":
         break;
       case "error":
-        if (event.code !== "heartbeat_ack") {
-          setError(event.message);
-          setMessages(markPendingMessagesFailed);
-        }
+        setError(event.message);
+        setMessages(markPendingMessagesFailed);
         break;
       case "rtc":
         // Handled by the RTC context; ignored here.
@@ -485,8 +472,6 @@ export default function LiveChatPanel(props: { mode: LiveChatPanelMode }) {
             );
           case "typing":
             return socket.send(encodeTypingFrame(event.is_typing));
-          case "heartbeat":
-            return socket.send(encodePingFrame(parseHeartbeatNonce(event.nonce)));
         }
       }
       return socket.send(JSON.stringify(event));
@@ -499,14 +484,6 @@ export default function LiveChatPanel(props: { mode: LiveChatPanelMode }) {
 
   const sendTyping = (isTyping: boolean) => {
     sendEvent({ type: "typing", is_typing: isTyping });
-  };
-
-  const parseHeartbeatNonce = (nonce: string): bigint => {
-    try {
-      return BigInt(nonce);
-    } catch {
-      return 0n;
-    }
   };
 
   const clearTypingTimers = () => {

@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use axum::extract::ws::Message;
 use jiff::Timestamp;
 use tokio::time::Instant;
@@ -9,7 +7,6 @@ use uuid::Uuid;
 use super::{
     ConnectionContext, LIVE_CHAT_MAX_MESSAGE_CHARS,
     event_budget::{BudgetDecision, ClientEventBudget, PING_FRAME_COST, event_cost},
-    persistence::{persist_live_chat_ban, persist_message},
     protocol::{DecodedLiveChatClientEvent, decode_client_frame, send_error, send_event},
 };
 use crate::features::live_chat::service::cache::{LiveChatServerEvent, MessageRateDecision};
@@ -176,7 +173,7 @@ async fn handle_send_message(
     {
         MessageRateDecision::Allowed => {}
         MessageRateDecision::Abnormal => {
-            if let Some(ban) = persist_live_chat_ban(Arc::clone(service), actor, client_ip).await {
+            if let Some(ban) = service.persist_abuse_ban(actor, client_ip).await {
                 let _ = service.cache.cache_ban(ban).await;
             }
             send_error(
@@ -217,7 +214,7 @@ async fn handle_send_message(
         return FrameOutcome::Continue;
     }
 
-    let persisted = match persist_message(Arc::clone(service), actor, body).await {
+    let persisted = match service.persist_message(actor, body).await {
         Some(message) => message,
         None => {
             send_error(

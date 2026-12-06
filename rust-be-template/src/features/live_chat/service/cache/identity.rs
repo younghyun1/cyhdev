@@ -137,9 +137,6 @@ impl LiveChatCache {
             | LiveChatServerEvent::MessageAck { message, .. } => {
                 self.anonymize_message_if_disabled(message);
             }
-            LiveChatServerEvent::Typing { actor, .. } => {
-                self.anonymize_actor_if_disabled(actor);
-            }
             LiveChatServerEvent::TypingSet { actors, .. } => {
                 for actor in actors {
                     self.anonymize_actor_if_disabled(actor);

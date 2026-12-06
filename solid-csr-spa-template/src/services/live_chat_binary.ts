@@ -14,7 +14,8 @@ export const LIVE_CHAT_BINARY_PROTOCOL = "livechat.bin.v2";
 const CLIENT_SEND_MESSAGE = 0x01;
 const CLIENT_TYPING_START = 0x02;
 const CLIENT_TYPING_STOP = 0x03;
-const CLIENT_PING = 0x04;
+// 0x04 is the heartbeat ping. The server still answers it with SERVER_PONG,
+// but this client relies on WebSocket Ping/Pong and never sends one.
 const CLIENT_RTC = 0x05;
 
 const SERVER_HELLO = 0x81;
@@ -70,13 +71,6 @@ export function encodeSendMessageFrame(
 export function encodeTypingFrame(isTyping: boolean): ArrayBuffer {
   const writer = new BinaryWriter();
   writer.writeU8(isTyping ? CLIENT_TYPING_START : CLIENT_TYPING_STOP);
-  return writer.finish();
-}
-
-export function encodePingFrame(nonce: bigint): ArrayBuffer {
-  const writer = new BinaryWriter();
-  writer.writeU8(CLIENT_PING);
-  writer.writeU64(nonce);
   return writer.finish();
 }
 
@@ -239,12 +233,6 @@ class BinaryWriter {
 
   writeU16(value: number) {
     this.bytes.push((value >> 8) & 0xff, value & 0xff);
-  }
-
-  writeU64(value: bigint) {
-    for (let shift = 56n; shift >= 0n; shift -= 8n) {
-      this.bytes.push(Number((value >> shift) & 0xffn));
-    }
   }
 
   writeUuid(value: string) {

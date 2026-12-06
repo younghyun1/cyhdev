@@ -108,16 +108,6 @@ impl RtcRoom {
         self.removed.load(Ordering::SeqCst)
     }
 
-    /// Number of peers currently registered in the room.
-    pub fn peer_count(&self) -> usize {
-        self.peers.len()
-    }
-
-    /// True when no peers remain registered.
-    pub fn is_empty(&self) -> bool {
-        self.peers.is_empty()
-    }
-
     /// Register a joined peer under its connection id.
     pub async fn register_peer(&self, peer: Arc<RtcPeer>) {
         let _ = self.peers.insert_async(peer.connection_id, peer).await;

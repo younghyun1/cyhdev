@@ -36,14 +36,8 @@ impl RtcCoordinator {
         }
     }
 
-    pub fn enabled(&self) -> bool {
-        self.engine.is_some()
-    }
     pub fn engine(&self) -> Option<Arc<RtcEngine>> {
         self.engine.clone()
-    }
-    pub fn max_participants(&self) -> usize {
-        self.max_participants
     }
 
     pub async fn acquire_room(&self, room_key: &str, user_id: Option<Uuid>) -> RtcRoomAcquire {
