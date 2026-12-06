@@ -4,3 +4,5 @@ pub mod image_upload;
 pub mod object_store;
 pub mod persistence;
 pub mod staged_upload;
+#[cfg(test)]
+pub(crate) mod test_store;
