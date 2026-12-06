@@ -34,105 +34,122 @@ const parseTagsParam = (param: string | string[] | undefined): string[] => {
 
 const normalizeTag = (tag: string): string => tag.trim().toLowerCase();
 
+type SearchType = "title" | "tag";
+
 const PAGE_SIZE = 20;
+const QUERY_DEBOUNCE_MS = 300;
 
 export default function PostsList() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const initialFilters = untrack(() => ({
-    query: getParamString(searchParams.q),
-    type:
-      (getParamString(searchParams.type) as "title" | "tag") || "title",
-    tags: parseTagsParam(searchParams.tags),
-    page: Math.max(
+
+  // The URL owns the filters: the search, its type, the tags, and the page
+  // are read from it and changed only by navigating. A filtered list can be
+  // linked, and Back and Forward restore the list along with the address.
+  const activeQuery = createMemo(() => getParamString(searchParams.q));
+  const searchType = createMemo<SearchType>(() =>
+    getParamString(searchParams.type) === "tag" ? "tag" : "title",
+  );
+  // Parsed from the parameter's text, so the list keeps its identity while
+  // other parameters change.
+  const tagsParam = createMemo(() => getParamString(searchParams.tags));
+  const selectedTags = createMemo(() => parseTagsParam(tagsParam()));
+  const page = createMemo(() =>
+    Math.max(
       1,
       Number.parseInt(getParamString(searchParams.page) || "1", 10) || 1,
     ),
-  }));
-  const [searchQuery, setSearchQuery] = createSignal(initialFilters.query);
-  const [searchType, setSearchType] = createSignal<"title" | "tag">(
-    initialFilters.type,
   );
-  const [debouncedQuery, setDebouncedQuery] = createSignal(initialFilters.query);
+
+  // Only the text being typed is local; it reaches the URL after a pause.
+  const [searchQuery, setSearchQuery] = createSignal(untrack(activeQuery));
   const [tagInput, setTagInput] = createSignal("");
-  const [selectedTags, setSelectedTags] = createSignal<string[]>(
-    initialFilters.tags,
-  );
-  const [page, setPage] = createSignal(initialFilters.page);
   const [availablePages, setAvailablePages] = createSignal(1);
 
-  // Debounce search input
-  let debounceTimer: ReturnType<typeof setTimeout>;
+  // The type is in the URL with a search, and alone only when it is not the
+  // default, so a plain list keeps a plain address.
+  const typeParam = (query: string, type: SearchType) =>
+    query || type === "tag" ? type : undefined;
+
+  // The query this page last put in the URL. A URL query that differs came
+  // from somewhere else (Back, Forward, a link) and replaces the typed text;
+  // one that matches is this page's own write, which the field may already
+  // be ahead of.
+  let writtenQuery = untrack(activeQuery);
+  let debounceTimer: ReturnType<typeof setTimeout> | undefined;
   onCleanup(() => clearTimeout(debounceTimer));
   createEffect(
-    () => ({ query: searchQuery(), type: searchType() }),
-    ({ query, type }) => {
+    () => activeQuery(),
+    (query) => {
+      if (query === writtenQuery) return;
+      writtenQuery = query;
       clearTimeout(debounceTimer);
-      debounceTimer = setTimeout(() => {
-        setDebouncedQuery(query);
-        if (query) {
-          setSearchParams({ q: query, type });
-        } else {
-          setSearchParams({ q: undefined, type: undefined });
-        }
-      }, 300);
+      setSearchQuery(query);
     },
   );
 
-  createEffect(
-    () => selectedTags(),
-    (tags) => {
-      if (tags.length > 0) {
-        setSearchParams({ tags: tags.join(",") });
-      } else {
-        setSearchParams({ tags: undefined });
-      }
-    },
-  );
+  // Typing replaces the current history entry, so a search is one step back
+  // however many letters it took. Every filter change returns to page one in
+  // the same navigation.
+  const writeQuery = (query: string, type: SearchType, replace: boolean) => {
+    clearTimeout(debounceTimer);
+    writtenQuery = query;
+    setSearchParams(
+      { q: query || undefined, type: typeParam(query, type), page: undefined },
+      { replace },
+    );
+  };
 
-  createEffect(
-    () => page(),
-    (currentPage) => {
-      if (currentPage > 1) {
-        setSearchParams({ page: String(currentPage) });
-      } else {
-        setSearchParams({ page: undefined });
-      }
-    },
-  );
+  const typeQuery = (query: string) => {
+    setSearchQuery(query);
+    clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(() => {
+      if (query !== activeQuery()) writeQuery(query, searchType(), true);
+    }, QUERY_DEBOUNCE_MS);
+  };
 
-  let initializedFilters = false;
-  createEffect(
-    () => [debouncedQuery(), searchType(), selectedTags()] as const,
-    () => {
-      if (initializedFilters) {
-        setPage(1);
-        setSearchParams({ page: undefined });
-      } else {
-        initializedFilters = true;
-      }
-    },
-  );
+  // Clearing a search is a step that Back can undo; clearing text that never
+  // reached the URL changes nothing there.
+  const clearQuery = () => {
+    setSearchQuery("");
+    if (activeQuery()) writeQuery("", searchType(), false);
+    else clearTimeout(debounceTimer);
+  };
+
+  const chooseSearchType = (type: SearchType) => {
+    if (type === searchType() && searchQuery() === activeQuery()) return;
+    // Text still waiting for its pause goes along, so it is searched as the
+    // type that was just chosen.
+    writeQuery(searchQuery(), type, true);
+  };
+
+  // Tags and pages are deliberate steps: each adds a history entry.
+  const writeTags = (tags: ReadonlyArray<string>) => {
+    setSearchParams({ tags: tags.join(",") || undefined, page: undefined });
+  };
+
+  const goToPage = (next: number, replace = false) => {
+    setSearchParams({ page: next > 1 ? String(next) : undefined }, { replace });
+  };
 
   const addTag = (tag: string) => {
     const normalized = normalizeTag(tag);
     if (!normalized) return;
-    setSelectedTags((prev) =>
-      prev.includes(normalized) ? prev : [...prev, normalized],
-    );
     setTagInput("");
+    const current = selectedTags();
+    if (!current.includes(normalized)) writeTags([...current, normalized]);
   };
 
   const removeTag = (tag: string) => {
-    setSelectedTags((prev) => prev.filter((t) => t !== tag));
+    writeTags(selectedTags().filter((t) => t !== tag));
   };
 
-  const clearTags = () => setSelectedTags([]);
+  const clearTags = () => writeTags([]);
 
   // Fetch posts or search results based on query. Errors resolve to a marker
   // object (rather than an Errored boundary) so the list UI can keep showing
   // the previous results alongside an inline error message.
   const posts = createMemo(async () => {
-    const query = debouncedQuery();
+    const query = activeQuery();
     const type = searchType();
     const tags = selectedTags();
     const currentPage = page();
@@ -182,8 +199,9 @@ export default function PostsList() {
         const totalPages = Math.max(1, data.available_pages ?? 1);
         setAvailablePages(totalPages);
         // Clamp only against the total returned for this request; the initial
-        // placeholder must not overwrite a page restored from the URL.
-        if (result.currentPage > totalPages) setPage(totalPages);
+        // placeholder must not overwrite a page restored from the URL. The
+        // out-of-range address is replaced, not kept as a step to go back to.
+        if (result.currentPage > totalPages) goToPage(totalPages, true);
       }
     },
   );
@@ -228,17 +246,13 @@ export default function PostsList() {
               type="text"
               placeholder={t("blog.search_placeholder")}
               value={searchQuery()}
-              onInput={(e) => setSearchQuery(e.currentTarget.value)}
+              onInput={(e) => typeQuery(e.currentTarget.value)}
               class={`${pageStyles.input} pe-10`}
               dir="auto"
             />
             <Show when={searchQuery()}>
               <button
-                onClick={() => {
-                  setSearchQuery("");
-                  setDebouncedQuery("");
-                  setSearchParams({ q: undefined, type: undefined });
-                }}
+                onClick={clearQuery}
                 aria-label={t("common.close")}
                 class="blog-field-clear absolute end-2 top-1/2 -translate-y-1/2 text-ink-faint hover:text-ink-muted"
               >
@@ -260,7 +274,7 @@ export default function PostsList() {
           </div>
           <div class="blog-search-type flex rounded-sm border border-line overflow-hidden">
             <button
-              onClick={() => setSearchType("title")}
+              onClick={() => chooseSearchType("title")}
               class={[
                 "blog-search-type-button text-sm font-medium transition-colors",
                 searchType() === "title"
@@ -271,7 +285,7 @@ export default function PostsList() {
               {t("blog.search_title")}
             </button>
             <button
-              onClick={() => setSearchType("tag")}
+              onClick={() => chooseSearchType("tag")}
               class={[
                 "blog-search-type-button text-sm font-medium transition-colors border-s border-line",
                 searchType() === "tag"
@@ -338,10 +352,10 @@ export default function PostsList() {
           </div>
         </div>
 
-        <Show when={debouncedQuery()}>
+        <Show when={activeQuery()}>
           <div class="mb-4 text-sm text-ink-muted">
             {tx("blog.showing_results", {
-              query: debouncedQuery(),
+              query: activeQuery(),
               type:
                 searchType() === "tag"
                   ? t("blog.search_tag").toLowerCase()
@@ -469,7 +483,7 @@ export default function PostsList() {
             <button
               class={pageStyles.buttonSecondary}
               disabled={page() <= 1}
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              onClick={() => goToPage(Math.max(1, page() - 1))}
             >
               {t("blog.prev")}
             </button>
@@ -479,7 +493,7 @@ export default function PostsList() {
             <button
               class={pageStyles.buttonSecondary}
               disabled={page() >= availablePages()}
-              onClick={() => setPage((p) => Math.min(availablePages(), p + 1))}
+              onClick={() => goToPage(Math.min(availablePages(), page() + 1))}
             >
               {t("common.next")}
             </button>

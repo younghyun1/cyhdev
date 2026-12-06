@@ -136,7 +136,7 @@ Paths are normalized from nested definitions in [routes.ts](../../../solid-csr-s
 | `/about-blog` | Public | `pages/about_blog.tsx`; overview and repository source map |
 | `/about-blog/:page` | Public | Same component; `infrastructure`, `backend`, `frontend`, `subsystems`, or `performance` |
 | `/backend-stats` | Public | `pages/backend_stats.tsx` |
-| `/blog` | Public | `pages/posts/List.tsx` |
+| `/blog` | Public | `pages/posts/List.tsx`; the search (`q`, `type`), `tags`, and `page` live in the query string, so a filtered list can be linked and Back restores it |
 | `/blog/new` | Signed in | `pages/posts/New.tsx` |
 | `/blog/:post_id` | Public | `pages/posts/View.tsx`; links may supply a slug; the view remounts for each post |
 | `/blog/:post_id/edit` | Signed in | `pages/posts/Edit.tsx`; write permission still enforced separately |
