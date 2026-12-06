@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { RESULT_WINDOW } from "./constants";
+import { PAGE_SIZE, RESULT_WINDOW } from "./constants";
 import {
   createRequestGate,
   nextOffset,
@@ -9,9 +9,20 @@ import {
   pageReceived,
   pageRequested,
   pagesFor,
+  type LaterPages,
 } from "./sequence";
 
-const item = (id: string) => ({ id });
+interface Row {
+  readonly id: string;
+}
+
+const item = (id: string): Row => ({ id });
+
+/** `count` rows with ids `prefix-0`, `prefix-1`, and so on. */
+const rows = (prefix: string, count: number): Row[] =>
+  Array.from({ length: count }, (_, index) => item(`${prefix}-${index}`));
+
+const empty = (): LaterPages<Row> => noLaterPages<Row>();
 
 describe("request gate", () => {
   it("lets only the newest ticket apply its result", () => {
@@ -33,39 +44,103 @@ describe("request gate", () => {
 
 describe("later result pages", () => {
   it("starts empty for a query it has not seen", () => {
-    const state = pageReceived(noLaterPages<{ id: string }>(), "q=a", [item("1")]);
+    const state = pageReceived(empty(), "q=a", [item("1")]);
     expect(pagesFor(state, "q=a").items).toEqual([item("1")]);
     expect(pagesFor(state, "q=b").items).toEqual([]);
+    expect(pagesFor(state, "q=b").phase).toEqual({ kind: "idle" });
   });
 
   it("appends pages without repeating an article", () => {
-    let state = pageReceived(noLaterPages<{ id: string }>(), "k", [item("1"), item("2")]);
+    let state = pageReceived(empty(), "k", [item("1"), item("2")]);
     state = pageReceived(state, "k", [item("2"), item("3")]);
     expect(state.items.map((entry) => entry.id)).toEqual(["1", "2", "3"]);
-    expect(state.loading).toBe(false);
   });
 
-  it("tracks loading and failure, and clears the failure on the next request", () => {
-    let state = pageRequested(noLaterPages<{ id: string }>(), "k");
-    expect(state.loading).toBe(true);
+  it("goes from idle to loading to failed, and loads again from failed", () => {
+    let state = pageRequested(empty(), "k");
+    expect(state.phase).toEqual({ kind: "loading" });
+    // A second request while one is in flight changes nothing.
+    expect(pageRequested(state, "k")).toBe(state);
     state = pageFailed(state, "k", "network");
-    expect(state).toMatchObject({ loading: false, failure: "network" });
+    expect(state.phase).toEqual({ kind: "failed", failure: "network" });
     state = pageRequested(state, "k");
-    expect(state).toMatchObject({ loading: true, failure: undefined });
+    expect(state.phase).toEqual({ kind: "loading" });
   });
 
   it("drops what belongs to another query when a new one is requested", () => {
-    const state = pageReceived(noLaterPages<{ id: string }>(), "old", [item("1")]);
+    const state = pageReceived(empty(), "old", rows("old", PAGE_SIZE));
     const next = pageRequested(state, "new");
-    expect(next.key).toBe("new");
-    expect(next.items).toEqual([]);
+    expect(next).toEqual({ key: "new", items: [], received: 0, phase: { kind: "loading" } });
+  });
+
+  it("keeps paging after a full page of new rows", () => {
+    const state = pageReceived(pageRequested(empty(), "k"), "k", rows("a", PAGE_SIZE));
+    expect(state.phase).toEqual({ kind: "idle" });
+    expect(nextOffset(state)).toBe(2 * PAGE_SIZE);
+  });
+
+  it("ends paging on an empty page", () => {
+    const loaded = pageReceived(empty(), "k", rows("a", PAGE_SIZE));
+    const state = pageReceived(pageRequested(loaded, "k"), "k", []);
+    expect(state.items).toHaveLength(PAGE_SIZE);
+    expect(state.phase).toEqual({ kind: "exhausted" });
+    expect(nextOffset(state)).toBeUndefined();
+    // Exhausted is final for the query: another request does not start a load.
+    expect(pageRequested(state, "k")).toBe(state);
+  });
+
+  it("ends paging on a short page and keeps its rows", () => {
+    const state = pageReceived(empty(), "k", rows("a", PAGE_SIZE - 1));
+    expect(state.items).toHaveLength(PAGE_SIZE - 1);
+    expect(state.phase).toEqual({ kind: "exhausted" });
+    expect(nextOffset(state)).toBeUndefined();
+  });
+
+  it("ends paging on a page that only repeats rows already shown", () => {
+    const loaded = pageReceived(empty(), "k", rows("a", PAGE_SIZE));
+    // The result set moved under the list, so the next page is the last one again.
+    const state = pageReceived(pageRequested(loaded, "k"), "k", rows("a", PAGE_SIZE));
+    expect(state.items).toHaveLength(PAGE_SIZE);
+    expect(state.phase).toEqual({ kind: "exhausted" });
+    expect(nextOffset(state)).toBeUndefined();
+  });
+
+  it("counts the first page among the rows already shown", () => {
+    const first = rows("a", PAGE_SIZE);
+    // The second page is the first page again: nothing is added and paging ends.
+    const repeated = pageReceived(pageRequested(empty(), "k"), "k", rows("a", PAGE_SIZE), first);
+    expect(repeated.items).toEqual([]);
+    expect(repeated.phase).toEqual({ kind: "exhausted" });
+    // A page that overlaps the first page keeps only its new rows and goes on.
+    const overlapping = [...rows("a", 10), ...rows("b", PAGE_SIZE - 10)];
+    const shifted = pageReceived(pageRequested(empty(), "k"), "k", overlapping, first);
+    expect(shifted.items).toEqual(rows("b", PAGE_SIZE - 10));
+    expect(shifted.phase).toEqual({ kind: "idle" });
+    expect(nextOffset(shifted)).toBe(2 * PAGE_SIZE);
+  });
+
+  it("advances the offset by the rows received, not the rows kept", () => {
+    const loaded = pageReceived(empty(), "k", rows("a", PAGE_SIZE));
+    const overlapping = [...rows("a", 20), ...rows("b", PAGE_SIZE - 20)];
+    const state = pageReceived(loaded, "k", overlapping);
+    expect(state.items).toHaveLength(2 * PAGE_SIZE - 20);
+    expect(state.received).toBe(2 * PAGE_SIZE);
+    expect(state.phase).toEqual({ kind: "idle" });
+    expect(nextOffset(state)).toBe(3 * PAGE_SIZE);
+  });
+
+  it("starts over for a new query after the old one was exhausted", () => {
+    const done = pageReceived(empty(), "old", []);
+    expect(nextOffset(pagesFor(done, "new"))).toBe(PAGE_SIZE);
+    expect(pageRequested(done, "new").phase).toEqual({ kind: "loading" });
   });
 
   it("stops at the server's result window", () => {
-    expect(nextOffset(noLaterPages())).toBe(50);
-    const full = { ...noLaterPages<{ id: string }>(), items: Array.from({ length: RESULT_WINDOW - 50 }, (_, index) => item(String(index))) };
+    expect(nextOffset(empty())).toBe(PAGE_SIZE);
+    const full: LaterPages<Row> = { ...empty(), received: RESULT_WINDOW - PAGE_SIZE };
     expect(nextOffset(full)).toBeUndefined();
-    const nearly = pageReceived({ ...noLaterPages<{ id: string }>(), key: "k", items: full.items.slice(0, RESULT_WINDOW - 60) }, "k", Array.from({ length: 30 }, (_, index) => item(`new-${index}`)));
-    expect(nearly.items.length).toBe(RESULT_WINDOW - 50);
+    const held = rows("held", RESULT_WINDOW - PAGE_SIZE - 10);
+    const nearly = pageReceived({ ...empty(), key: "k", items: held, received: held.length }, "k", rows("new", 30));
+    expect(nearly.items.length).toBe(RESULT_WINDOW - PAGE_SIZE);
   });
 });

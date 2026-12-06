@@ -6,6 +6,7 @@ import {
   archiveAccessBody,
   archiveReader,
   archiveReadersBody,
+  archiveSearchPageBody,
   KCNA_DOCUMENT_ID,
   KCNA_ENGLISH_ID,
   type ArchiveReaderFixture,
@@ -263,6 +264,62 @@ test.describe("search", () => {
     await expect(page.locator(".kcna-parallel-row").first()).toBeVisible();
     await page.keyboard.press("t");
     await expect(page.locator(".kcna-parallel-row")).toHaveCount(0);
+  });
+
+  test("a filter change keeps the open document, and new text reads it again", async ({ page }) => {
+    const documents: string[] = [];
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      if (url.pathname.startsWith("/api/kcna-archive/documents/")) documents.push(url.search);
+    });
+    await visit(page, `${ROOT}?q=bridge&doc=${KCNA_DOCUMENT_ID}`);
+    await expect(page.locator(".kcna-document-title")).toBeVisible();
+    expect(documents).toEqual(["?q=bridge"]);
+
+    // A language filter changes the results. A document request for it would
+    // leave together with the search request, so the search answer is the
+    // point at which none can still be on its way.
+    const filtered = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return url.pathname === "/api/kcna-archive/search" && url.searchParams.get("lang") === "kor";
+    });
+    await page.getByRole("button", { name: /^Korean/ }).click();
+    await filtered;
+    await expect(page).toHaveURL(/lang=kor/);
+    await expect(page.locator(".kcna-document-title")).toBeVisible();
+    expect(documents).toEqual(["?q=bridge"]);
+
+    // New text marks other matches, so the document is read once more with it.
+    const input = page.locator("#kcna-search-input");
+    await input.fill("ceremony");
+    await input.press("Enter");
+    await expect(page).toHaveURL(/q=ceremony/);
+    await expect.poll(() => documents).toEqual(["?q=bridge", "?q=ceremony"]);
+  });
+
+  test("a later page that repeats rows already shown ends paging instead of asking again", async ({ page }) => {
+    const offsets: number[] = [];
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await installApiMocks(page, "superuser");
+    // Every page holds the same 50 articles, as when a reloaded snapshot
+    // moved the result set under a list that was already open.
+    await page.route("**/api/kcna-archive/search**", (route) => {
+      offsets.push(Number(new URL(route.request().url()).searchParams.get("offset") ?? 0));
+      return route.fulfill({ json: archiveSearchPageBody(50) });
+    });
+    await setUiPreferences(page, "en-US", "light");
+    await page.goto(`${ROOT}?q=bridge`);
+    await expect(page.locator(".kcna-row")).toHaveCount(50);
+
+    await page.locator(".kcna-sentinel").scrollIntoViewIfNeeded();
+    await expect.poll(() => offsets).toEqual([0, 50]);
+    // The list ended: nothing is loading and nothing more is offered.
+    await expect(page.locator(".kcna-spinner")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Load more" })).toHaveCount(0);
+    await expect(page.locator(".kcna-row")).toHaveCount(50);
+    // A loop would have asked many times by now.
+    await page.waitForTimeout(300);
+    expect(offsets).toEqual([0, 50]);
   });
 
   test("opening a result beside the list keeps the page where it was", async ({ page }) => {
