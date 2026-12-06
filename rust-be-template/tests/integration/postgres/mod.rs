@@ -2,6 +2,7 @@ mod account_boundaries;
 mod account_http_boundaries;
 mod account_identity;
 mod account_lifecycle;
+mod account_lock_order;
 mod account_migrations;
 mod account_oidc;
 mod account_oidc_reset;

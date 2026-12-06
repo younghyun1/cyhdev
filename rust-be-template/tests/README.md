@@ -4,6 +4,8 @@ Every integration test is a module of one test binary, `tests/integration/main.r
 
 `postgres::minecraft_waypoints` covers public readback, database-current administrator authority, denied mutations after demotion, authority leases held through blocked waypoint commits, UUIDv7 generation, concurrent 256-marker capacity, cross-world moves, and PostgreSQL name/slot constraints. Its guarded rollback/reapply case runs serially through `cargo xtask migration-rollback`; the other cases run through `cargo xtask db-integration`.
 
+`postgres::account_lock_order` holds an owner's content write between its `users` and `user_roles` row locks while a permission change by that owner locks the owner set, and proves that both commit instead of one being aborted as a deadlock. It is included in `cargo xtask db-integration`.
+
 `postgres::account_owner_deletion` proves that final-owner self-deletion preserves identity, authority, and sessions; deletion succeeds with another active owner; and concurrent deletions or deletion racing with owner demotion preserve one active owner through database locking. It is included in `cargo xtask db-integration`.
 
 `postgres::live_chat_moderation` covers database-current superuser authority, content erasure, idempotent deletion, tombstone pagination, demotion, and deleted-account rejection. It is included in `cargo xtask db-integration`.
