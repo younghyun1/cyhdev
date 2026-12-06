@@ -130,7 +130,7 @@ Paths are normalized from nested definitions in [routes.ts](../../../solid-csr-s
 
 | URL pattern | Route access | Page source / behavior |
 | --- | --- | --- |
-| `/` | Public | `pages/home.tsx`; embeds the compact live chat panel beside posts, photographs, and engineering notes, mounted when its slot nears the viewport |
+| `/` | Public | `pages/home.tsx`; embeds the compact live chat panel beside posts and photographs, mounted when its slot nears the viewport |
 | `/about` | Public | `pages/about.tsx`; overview from the active locale's typed content module |
 | `/about/:page` | Public | Same component; `experience`, `projects`, or `background` |
 | `/about-blog` | Public | `pages/about_blog.tsx`; overview and repository source map |

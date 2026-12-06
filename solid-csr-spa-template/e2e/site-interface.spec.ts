@@ -373,7 +373,7 @@ test.describe("appearance controls", () => {
 });
 
 test.describe("home board", () => {
-  test("chat sits left of posts, photographs, and notes on desktop", async ({ page }) => {
+  test("chat sits left of posts with photographs beneath them on desktop", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await installApiMocks(page, "logged-out");
     await mockChat(page);
@@ -387,11 +387,9 @@ test.describe("home board", () => {
     const chat = await box(".home-panel--chat");
     const posts = await box(".home-panel--posts");
     const photos = await box(".home-panel--photos");
-    const notes = await box(".home-panel--notes");
     expect(chat.x + chat.width).toBeLessThanOrEqual(posts.x);
-    expect(posts.x + posts.width).toBeLessThanOrEqual(photos.x);
-    expect(notes.y).toBeGreaterThanOrEqual(posts.y + posts.height);
-    expect(notes.x).toBe(posts.x);
+    expect(photos.y).toBeGreaterThanOrEqual(posts.y + posts.height);
+    expect(photos.x).toBe(posts.x);
     expect(chat.x).toBeLessThan(32);
     await expect(page.locator(".live-chat-composer")).toBeInViewport();
   });
@@ -404,9 +402,10 @@ test.describe("home board", () => {
     [1920, 1080],
     [2560, 1440],
   ] as const) {
-    test(`chat ends level with the notes at ${width}x${height}`, async ({ page }) => {
+    test(`chat ends level with the photographs at ${width}x${height}`, async ({ page }) => {
       await page.setViewportSize({ width, height });
       await installApiMocks(page, "logged-out");
+      await fullBoard(page);
       await mockChat(page);
       await page.goto("/");
       await expect(page.locator(".live-chat-message").first()).toBeAttached();
@@ -418,13 +417,33 @@ test.describe("home board", () => {
         return value.y + value.height;
       };
       await expect
-        .poll(async () => Math.abs((await bottom(".live-chat-panel")) - (await bottom(".home-panel--notes"))))
+        .poll(async () => Math.abs((await bottom(".live-chat-panel")) - (await bottom(".home-panel--photos"))))
         .toBeLessThan(1);
       // Clear of the fixed footer, which wraps taller at some widths.
       const footer = await page.locator('[data-site-bar="bottom"]').boundingBox();
       if (!footer) throw new Error("footer has no box");
       expect(await bottom(".live-chat-composer")).toBeLessThanOrEqual(footer.y);
-      expect(await bottom(".home-panel--notes")).toBeLessThanOrEqual(footer.y);
+      expect(await bottom(".home-panel--photos")).toBeLessThanOrEqual(footer.y);
+    });
+  }
+
+  for (const [width, columns] of [
+    [1024, 3],
+    [1440, 6],
+  ] as const) {
+    test(`photographs sit ${columns} to a row at ${width} pixels`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await installApiMocks(page, "logged-out");
+      await fullBoard(page);
+      await page.goto("/");
+      const photos = page.locator(".home-photo");
+      await expect(photos).toHaveCount(6);
+      const first = await photos.first().boundingBox();
+      if (!first) throw new Error("the first photograph has no box");
+      const boxes = await photos.evaluateAll((elements) =>
+        elements.map((element) => element.getBoundingClientRect().y),
+      );
+      expect(boxes.filter((y) => Math.abs(y - first.y) < 1)).toHaveLength(columns);
     });
   }
 
@@ -436,6 +455,29 @@ test.describe("home board", () => {
       post_created_at: NOW,
       post_is_published: true,
     }));
+
+  const PIXEL = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+  const photographs = (count: number) =>
+    Array.from({ length: count }, (_, index) => ({
+      photograph_id: uuid(300 + index),
+      photograph_link: PIXEL,
+      photograph_thumbnail_link: PIXEL,
+      photograph_comments: `Photograph ${index}`,
+    }));
+
+  /** The board as the site serves it: a full list of posts and every photograph slot. */
+  async function fullBoard(page: Page): Promise<void> {
+    await page.route("**/api/blog/posts?**", (route) =>
+      route.fulfill({
+        json: { success: true, meta: {}, data: { available_pages: 1, posts: blogPosts(5) } },
+      }),
+    );
+    await page.route("**/api/photographs/get?**", (route) =>
+      route.fulfill({
+        json: { success: true, meta: {}, data: { items: photographs(6), pagination: null } },
+      }),
+    );
+  }
 
   async function boardWithPosts(page: Page, count: number): Promise<void> {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -450,24 +492,18 @@ test.describe("home board", () => {
     await page.goto("/");
   }
 
-  test("a lone post stays a thin row in a box that matches the photographs", async ({ page }) => {
-    await boardWithPosts(page, 1);
-    const list = await page.locator(".home-post-list").boundingBox();
-    const row = await page.locator(".home-post").boundingBox();
-    const photos = await page.locator(".home-photo-grid").boundingBox();
-    if (!list || !row || !photos) throw new Error("board panels have no box");
-    expect(row.height).toBeLessThan(56);
-    expect(Math.abs(list.y + list.height - (photos.y + photos.height))).toBeLessThan(1);
-  });
-
-  test("a full list of posts shares the box evenly", async ({ page }) => {
-    await boardWithPosts(page, 5);
-    const rows = page.locator(".home-post");
-    await expect(rows).toHaveCount(5);
-    const list = await page.locator(".home-post-list").boundingBox();
-    const row = await rows.first().boundingBox();
-    if (!list || !row) throw new Error("board panels have no box");
-    expect(row.height).toBeGreaterThan(list.height / 5 - 2);
+  test("posts stay thin rows, whether one or a full list", async ({ page }) => {
+    for (const count of [1, 5]) {
+      await boardWithPosts(page, count);
+      const rows = page.locator(".home-post");
+      await expect(rows).toHaveCount(count);
+      const list = await page.locator(".home-post-list").boundingBox();
+      const row = await rows.first().boundingBox();
+      if (!list || !row) throw new Error("the post list has no box");
+      expect(row.height).toBeLessThan(56);
+      // The list is as tall as its rows: chat's minimum height does not stretch it.
+      expect(list.height).toBeLessThan(count * 56 + 2);
+    }
   });
 
   test("no posts says so instead of showing an empty box", async ({ page }) => {
@@ -486,10 +522,10 @@ test.describe("home board", () => {
     await expect(page.locator(".home-panel--posts .home-empty")).toBeVisible();
     await expect(page.locator(".home-photo-empty")).toBeVisible();
     await expect(page.locator(".home-hero-title")).toBeVisible();
-    await expect(page.locator(".home-showcase-card")).toHaveCount(6);
+    await expect(page.locator(".home-panel--chat")).toBeVisible();
   });
 
-  test("phones stack notes last and defer chat until it is near", async ({ page }) => {
+  test("phones stack chat last and defer it until it is near", async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 568 });
     await installApiMocks(page, "logged-out");
     let opened = false;
@@ -499,10 +535,9 @@ test.describe("home board", () => {
     await page.goto("/");
     const top = async (selector: string) =>
       (await page.locator(selector).boundingBox())?.y ?? Number.NaN;
-    await expect(page.locator(".home-panel--notes")).toBeAttached();
+    await expect(page.locator(".home-panel--chat")).toBeAttached();
     expect(await top(".home-panel--posts")).toBeLessThan(await top(".home-panel--photos"));
     expect(await top(".home-panel--photos")).toBeLessThan(await top(".home-panel--chat"));
-    expect(await top(".home-panel--chat")).toBeLessThan(await top(".home-panel--notes"));
     await page.waitForTimeout(300);
     expect(opened).toBe(false);
     await page.locator(".home-panel--chat").scrollIntoViewIfNeeded();

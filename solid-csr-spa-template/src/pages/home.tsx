@@ -19,16 +19,6 @@ import { locale, t } from "../state/i18n";
 /** Chat and its call code stay out of the initial route graph. */
 const LiveChatPanel = lazy(() => import("../components/LiveChatPanel"));
 
-/** Recent engineering write-ups surfaced on the home page. */
-const SHOWCASE = [
-  { id: "pgo", href: "/about-blog/performance" },
-  { id: "sfu", href: "/about-blog/subsystems#live-chat" },
-  { id: "minecraft", href: "/minecraft" },
-  { id: "geoip", href: "/about-blog/subsystems#geo-ip" },
-  { id: "eu5", href: "/eu5-locations-db" },
-  { id: "photography", href: "/about-blog/subsystems#photography" },
-] as const;
-
 const CONNECT_LINKS = [
   { label: "EMAIL", href: "mailto:younghyun1@gmail.com", external: false },
   { label: "GITHUB", href: "https://github.com/younghyun1", external: true },
@@ -39,19 +29,17 @@ const CONNECT_LINKS = [
   },
 ] as const;
 
-/** home.css shares the list's height among the rows once this many are shown. */
 const POST_COUNT = 5;
 const PHOTO_COUNT = 6;
 
 function SectionHeader(props: {
-  readonly id?: string;
   readonly title: string;
   readonly href: string;
   readonly linkLabel: string;
 }): JSX.Element {
   return (
     <div class="home-section-header">
-      <h2 id={props.id} class="home-section-title">
+      <h2 class="home-section-title">
         <span class="home-section-marker" aria-hidden="true" /> {props.title}
       </h2>
       <a href={props.href} class={`${pageStyles.link} home-section-link`}>
@@ -274,40 +262,6 @@ export default function Home() {
         <aside class="home-panel home-panel--chat" aria-label={t("page.live_chat.title")}>
           <HomeChat />
         </aside>
-
-        <section
-          class="home-panel home-panel--notes"
-          aria-labelledby="home-showcase-title"
-        >
-          <SectionHeader
-            id="home-showcase-title"
-            title={t("home.showcase.title")}
-            href="/about-blog"
-            linkLabel={t("home.showcase.view_all")}
-          />
-          <ul class="home-showcase-grid">
-            <For each={SHOWCASE}>
-              {(item) => (
-                <li class="home-showcase-card">
-                  {/* Readouts such as "+20.1% req/s" or "1.1 GB → 67 MB" carry numbers
-                      and units; isolating them keeps their order in right-to-left text. */}
-                  <p class="home-showcase-kicker">
-                    <bdi dir="auto">{t(`home.showcase.${item.id}.kicker`)}</bdi>
-                  </p>
-                  <h3 class="home-showcase-title">
-                    <a href={item.href} class="home-showcase-link">
-                      {t(`home.showcase.${item.id}.title`)}
-                      <span class="home-showcase-arrow" aria-hidden="true">
-                        →
-                      </span>
-                    </a>
-                  </h3>
-                  <p class="home-showcase-text">{t(`home.showcase.${item.id}.text`)}</p>
-                </li>
-              )}
-            </For>
-          </ul>
-        </section>
       </div>
     </main>
   );

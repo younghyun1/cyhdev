@@ -1,7 +1,7 @@
 /* Home page. The hero carries a static CSS grid with the contour canvas over
-   it; the board below keeps chat in a left column beside posts, photographs,
-   and engineering notes, on narrow gutters so the width goes to content. Chat
-   ends level with the notes. Phones stack the panels with notes last. */
+   it; the board below keeps chat in a left column beside posts and
+   photographs, on narrow gutters so the width goes to content. Chat ends
+   level with the photographs. Phones stack the panels with chat last. */
 .home-page {
   --home-gutter: clamp(0.75rem, 1.4vw, 1.5rem);
   --home-max: 128rem;
@@ -178,8 +178,7 @@
   grid-template-areas:
     "posts"
     "photos"
-    "chat"
-    "notes";
+    "chat";
   gap: 1.25rem;
   width: 100%;
   max-width: var(--home-max);
@@ -192,12 +191,12 @@
 }
 
 .home-panel--posts { grid-area: posts; }
-.home-panel--photos { grid-area: photos; }
-.home-panel--chat { grid-area: chat; }
-.home-panel--notes {
-  grid-area: notes;
+/* A container, so the photo grid can follow the panel's width, not the screen's. */
+.home-panel--photos {
+  grid-area: photos;
   container-type: inline-size;
 }
+.home-panel--chat { grid-area: chat; }
 
 .home-chat-slot {
   display: flex;
@@ -212,15 +211,18 @@
 @media (min-width: 768px) {
   .home-board {
     grid-template-columns: minmax(17rem, 21rem) minmax(0, 1fr);
+    /* The last row takes whatever chat's minimum height needs beyond the
+       panels, so a short list of posts is not spread apart. */
+    grid-template-rows: auto 1fr;
     grid-template-areas:
       "chat posts"
-      "chat photos"
-      "chat notes";
+      "chat photos";
     align-items: start;
   }
 
   /* The column takes its height from the other panels and ends level with the
-     notes. Size containment keeps a long conversation from growing the rows. */
+     photographs. Size containment keeps a long conversation from growing the
+     rows. */
   .home-panel--chat {
     align-self: stretch;
     min-height: 24rem;
@@ -250,33 +252,7 @@
 
 @media (min-width: 1200px) {
   .home-board {
-    grid-template-columns: minmax(19rem, 24rem) minmax(0, 1.15fr) minmax(0, 1fr);
-    grid-template-rows: auto 1fr;
-    grid-template-areas:
-      "chat posts photos"
-      "chat notes notes";
-  }
-
-  /* The list matches the photo grid's height. A full list of POST_COUNT rows
-     shares that height evenly; a shorter one keeps thin rows at the top. */
-  .home-panel--posts {
-    display: flex;
-    align-self: stretch;
-    flex-direction: column;
-  }
-
-  .home-post-list {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-  }
-
-  .home-post-list:has(> :nth-child(5)) > * {
-    flex: 1;
-  }
-
-  .home-post {
-    align-items: center;
+    grid-template-columns: minmax(19rem, 24rem) minmax(0, 1fr);
   }
 }
 
@@ -415,11 +391,17 @@
   text-transform: uppercase;
 }
 
-/* Photographs */
+/* Photographs: three across, or the six in one row where the panel is wide. */
 .home-photo-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0.375rem;
+}
+
+@container (min-width: 44rem) {
+  .home-photo-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
 }
 
 .home-photo-empty {
@@ -464,138 +446,13 @@
   border-color: var(--accent);
 }
 
-/* Engineering notes: one, two, or three full columns by available width, so no
-   empty cell shows the hairline ground. */
-.home-showcase-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 1px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  border: 1px solid var(--line);
-  background: var(--line);
-}
-
-@container (min-width: 34rem) {
-  .home-showcase-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@container (min-width: 54rem) {
-  .home-showcase-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
-.home-showcase-card {
-  position: relative;
-  isolation: isolate;
-  overflow: hidden;
-  padding: 0.875rem 1rem 1rem;
-  background: var(--surface);
-  transition: background-color 0.2s ease;
-}
-
-/* Accent sweep along the top edge on hover or keyboard focus. */
-.home-showcase-card::before {
-  content: "";
-  position: absolute;
-  inset: 0 0 auto;
-  height: 2px;
-  background: linear-gradient(90deg, var(--accent), transparent);
-  transform: scaleX(0);
-  transform-origin: left;
-  transition: transform 0.45s cubic-bezier(0.2, 0.75, 0.2, 1);
-}
-
-.home-showcase-card:hover,
-.home-showcase-card:focus-within {
-  background: color-mix(in oklab, var(--accent-soft) 35%, var(--surface));
-}
-
-.home-showcase-card:hover::before,
-.home-showcase-card:focus-within::before {
-  transform: scaleX(1);
-}
-
-.home-showcase-kicker {
-  margin: 0 0 0.375rem;
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  color: var(--accent);
-}
-
-.home-showcase-title {
-  margin: 0;
-  font-size: 1rem;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-}
-
-.home-showcase-link {
-  color: var(--ink);
-  text-decoration: none;
-}
-
-.home-showcase-link::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-}
-
-.home-showcase-link:focus-visible {
-  outline: none;
-}
-
-.home-showcase-card:has(.home-showcase-link:focus-visible) {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-
-.home-showcase-arrow {
-  display: inline-block;
-  margin-inline-start: 0.375rem;
-  color: var(--accent);
-  transition: transform 0.2s ease;
-}
-
-.home-showcase-card:hover .home-showcase-arrow {
-  transform: translateX(4px);
-}
-
-/* The arrow points along the reading direction, and its sweep and nudge follow. */
-:root[dir="rtl"] .home-showcase-arrow {
-  transform: scaleX(-1);
-}
-
-:root[dir="rtl"] .home-showcase-card:hover .home-showcase-arrow {
-  transform: scaleX(-1) translateX(4px);
-}
-
-:root[dir="rtl"] .home-showcase-card::before {
-  inset-inline: 0;
-  background: linear-gradient(270deg, var(--accent), transparent);
-  transform-origin: right;
-}
-
-/* Post titles and engineering notes are text; the bar of the actions row is
-   not, so the call-to-action buttons keep a fixed height and line height. */
+/* Post titles are text; the bar of the actions row is not, so the
+   call-to-action buttons keep a fixed height and line height. */
 .home-actions > a {
   line-height: 1.1;
   /* Room for a two-line label in any language; the size never follows the text. */
   inline-size: 12rem;
   block-size: 3rem;
-}
-
-.home-showcase-text {
-  margin: 0.375rem 0 0;
-  font-size: 0.8125rem;
-  line-height: 1.55;
-  color: var(--ink-muted);
 }
 
 @media (max-width: 767px) {
