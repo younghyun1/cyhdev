@@ -16,6 +16,7 @@ import {
   toggleInlineMarker,
   toggleLinePrefix,
 } from "../components/markdown/formatting";
+import { renderMarkdownPreview } from "../utils/markdownPreview";
 
 /** Runs a command on text where [ and ] mark the selection, returning the result marked the same way. */
 function apply(command: StateCommand, marked: string): string {
@@ -46,7 +47,29 @@ describe("Markdown formatting commands", () => {
   });
 
   it("puts the cursor inside an empty pair when nothing is selected", () => {
-    expect(apply(toggleInlineMarker(ITALIC_MARKER), "a []b")).toBe("a _[]_b");
+    expect(apply(toggleInlineMarker(ITALIC_MARKER), "a []b")).toBe("a *[]*b");
+  });
+
+  it("italicizes part of a word so that it renders as emphasis", () => {
+    const marked = apply(toggleInlineMarker(ITALIC_MARKER), "foo[bar]baz");
+    expect(marked).toBe("foo*[bar]*baz");
+    expect(renderMarkdownPreview(marked.replace("[", "").replace("]", ""))).toBe(
+      "<p>foo<em>bar</em>baz</p>\n",
+    );
+  });
+
+  it("tells italic and bold apart within a run of asterisks", () => {
+    const italic = toggleInlineMarker(ITALIC_MARKER);
+    const bold = toggleInlineMarker(BOLD_MARKER);
+    // Bold text is not italic, so italic is added rather than half the bold removed.
+    expect(apply(italic, "**[b]**")).toBe("***[b]***");
+    expect(apply(italic, "[**b**]")).toBe("*[**b**]*");
+    // Three asterisks are both; each toggle takes off only its own marker.
+    expect(apply(italic, "***[b]***")).toBe("**[b]**");
+    expect(apply(bold, "***[b]***")).toBe("*[b]*");
+    expect(apply(italic, "*[b]*")).toBe("[b]");
+    expect(apply(italic, "[*b*]")).toBe("[b]");
+    expect(apply(bold, "*[b]*")).toBe("***[b]***");
   });
 
   it("adds and removes a heading marker on the current line", () => {

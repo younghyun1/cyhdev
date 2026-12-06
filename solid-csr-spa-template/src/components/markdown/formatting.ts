@@ -22,26 +22,76 @@ export interface UploadedImage {
 const FORMAT_EVENT = "input.format";
 
 export const BOLD_MARKER = "**";
-// Underscores rather than single asterisks, so italic never reads as half of a
-// bold marker when the two are toggled on the same text.
-export const ITALIC_MARKER = "_";
+// An asterisk rather than an underscore: Markdown does not read underscores
+// inside a word as emphasis, so italicizing part of a word needs asterisks.
+export const ITALIC_MARKER = "*";
 const CODE_MARKER = "`";
 const FENCE = "```";
 /** Placeholder target that a new link selects, so typing replaces it. */
 export const LINK_PLACEHOLDER = "https://";
 const TABLE_TEMPLATE = "|  |  |\n| --- | --- |\n|  |  |";
 
+/** How many `character`s directly precede `position`. */
+function runBefore(state: EditorState, position: number, character: string): number {
+  let count = 0;
+  while (position - count > 0 && state.sliceDoc(position - count - 1, position - count) === character) {
+    count += 1;
+  }
+  return count;
+}
+
+/** How many `character`s directly follow `position`. */
+function runAfter(state: EditorState, position: number, character: string): number {
+  let count = 0;
+  while (
+    position + count < state.doc.length &&
+    state.sliceDoc(position + count, position + count + 1) === character
+  ) {
+    count += 1;
+  }
+  return count;
+}
+
+/** How many `character`s `text` starts with. */
+function leadingRun(text: string, character: string): number {
+  let count = 0;
+  while (count < text.length && text[count] === character) count += 1;
+  return count;
+}
+
+/** How many `character`s `text` ends with. */
+function trailingRun(text: string, character: string): number {
+  let count = 0;
+  while (count < text.length && text[text.length - 1 - count] === character) count += 1;
+  return count;
+}
+
+/**
+ * Whether marker runs of `run` characters on both sides of some text hold a
+ * marker of `size` characters. Emphasis markers nest, so one asterisk is
+ * italic, two bold, and three both: a one-character marker is in an odd run,
+ * and a longer one in any run at least as long as itself.
+ */
+function holdsMarker(run: number, size: number): boolean {
+  return run >= size && (size > 1 || run % 2 === 1);
+}
+
 /**
  * Wraps each selection in a marker pair, or removes the pair when the selection
  * already starts and ends with it or sits directly between two markers. An
- * empty selection gets an empty pair with the cursor inside.
+ * empty selection gets an empty pair with the cursor inside. The marker is one
+ * character repeated, such as `*`, `**`, or a backtick, and runs of that
+ * character are read as nested markers, so italic and bold tell each other apart.
  */
 export function toggleInlineMarker(marker: string): StateCommand {
   const size = marker.length;
+  const character = marker.charAt(0);
   return ({ state, dispatch }) => {
     const transaction = state.changeByRange((range) => {
       const text = state.sliceDoc(range.from, range.to);
-      if (text.length >= size * 2 && text.startsWith(marker) && text.endsWith(marker)) {
+      const lead = leadingRun(text, character);
+      const trail = trailingRun(text, character);
+      if (lead < text.length && holdsMarker(Math.min(lead, trail), size)) {
         return {
           changes: [
             { from: range.from, to: range.from + size },
@@ -50,9 +100,11 @@ export function toggleInlineMarker(marker: string): StateCommand {
           range: EditorSelection.range(range.from, range.to - size * 2),
         };
       }
-      const before = state.sliceDoc(Math.max(0, range.from - size), range.from);
-      const after = state.sliceDoc(range.to, Math.min(state.doc.length, range.to + size));
-      if (before === marker && after === marker) {
+      const around = Math.min(
+        runBefore(state, range.from, character),
+        runAfter(state, range.to, character),
+      );
+      if (holdsMarker(around, size)) {
         return {
           changes: [
             { from: range.from - size, to: range.from },
