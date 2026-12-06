@@ -30,7 +30,9 @@ pub enum AuthStatus {
 pub struct AuthSession {
     pub user_id: Uuid,
     pub role_type: RoleType,
-    pub user_name: String,
+    /// Shared with the session entry, so publishing this value on the request and again on
+    /// the response copies a pointer instead of the name.
+    pub user_name: Arc<str>,
     pub user_country: i32,
 }
 
@@ -39,7 +41,7 @@ impl From<&Session> for AuthSession {
         Self {
             user_id: session.get_user_id(),
             role_type: session.get_role_type(),
-            user_name: session.get_user_name().to_string(),
+            user_name: Arc::clone(&session.user_name),
             user_country: session.get_user_country(),
         }
     }

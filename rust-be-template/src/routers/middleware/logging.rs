@@ -32,7 +32,7 @@ pub struct RequestLogContext {
 #[derive(Debug, Clone)]
 struct RequestActor {
     user_id: Uuid,
-    user_name: String,
+    user_name: Arc<str>,
     role_type: crate::features::accounts::domain::role::RoleType,
 }
 
@@ -40,7 +40,7 @@ impl From<&AuthSession> for RequestActor {
     fn from(auth_session: &AuthSession) -> Self {
         Self {
             user_id: auth_session.user_id,
-            user_name: auth_session.user_name.clone(),
+            user_name: Arc::clone(&auth_session.user_name),
             role_type: auth_session.role_type,
         }
     }
@@ -60,11 +60,11 @@ struct CompletedRequestLog<'a> {
 macro_rules! log_request_completion {
     ($level:expr_2021, request_id = $request_id:expr_2021, method = $method:expr_2021, path = $path:expr_2021, client_ip = $client_ip:expr_2021, actor = $actor:expr_2021, status_code = $status_code:expr_2021, duration = $duration:expr_2021, error_code = $error_code:expr_2021, message = $message:expr_2021, detail = $detail:expr_2021) => {
         match $level {
-            Level::ERROR => tracing::error!(event = "request_completed", request_id = %$request_id, method = %$method, path = %$path, client_ip = ?$client_ip, user_id = ?$actor.as_ref().map(|actor| actor.user_id), user_name = ?$actor.as_ref().map(|actor| actor.user_name.as_str()), role_type = ?$actor.as_ref().map(|actor| actor.role_type), status_code = %$status_code, duration = %$duration, error_code = ?$error_code, message = ?$message, detail = ?$detail),
-            Level::WARN => tracing::warn!(event = "request_completed", request_id = %$request_id, method = %$method, path = %$path, client_ip = ?$client_ip, user_id = ?$actor.as_ref().map(|actor| actor.user_id), user_name = ?$actor.as_ref().map(|actor| actor.user_name.as_str()), role_type = ?$actor.as_ref().map(|actor| actor.role_type), status_code = %$status_code, duration = %$duration, error_code = ?$error_code, message = ?$message, detail = ?$detail),
-            Level::INFO => tracing::info!(event = "request_completed", request_id = %$request_id, method = %$method, path = %$path, client_ip = ?$client_ip, user_id = ?$actor.as_ref().map(|actor| actor.user_id), user_name = ?$actor.as_ref().map(|actor| actor.user_name.as_str()), role_type = ?$actor.as_ref().map(|actor| actor.role_type), status_code = %$status_code, duration = %$duration, error_code = ?$error_code, message = ?$message, detail = ?$detail),
-            Level::DEBUG => tracing::debug!(event = "request_completed", request_id = %$request_id, method = %$method, path = %$path, client_ip = ?$client_ip, user_id = ?$actor.as_ref().map(|actor| actor.user_id), user_name = ?$actor.as_ref().map(|actor| actor.user_name.as_str()), role_type = ?$actor.as_ref().map(|actor| actor.role_type), status_code = %$status_code, duration = %$duration, error_code = ?$error_code, message = ?$message, detail = ?$detail),
-            Level::TRACE => tracing::trace!(event = "request_completed", request_id = %$request_id, method = %$method, path = %$path, client_ip = ?$client_ip, user_id = ?$actor.as_ref().map(|actor| actor.user_id), user_name = ?$actor.as_ref().map(|actor| actor.user_name.as_str()), role_type = ?$actor.as_ref().map(|actor| actor.role_type), status_code = %$status_code, duration = %$duration, error_code = ?$error_code, message = ?$message, detail = ?$detail),
+            Level::ERROR => tracing::error!(event = "request_completed", request_id = %$request_id, method = %$method, path = %$path, client_ip = ?$client_ip, user_id = ?$actor.as_ref().map(|actor| actor.user_id), user_name = ?$actor.as_ref().map(|actor| &*actor.user_name), role_type = ?$actor.as_ref().map(|actor| actor.role_type), status_code = %$status_code, duration = %$duration, error_code = ?$error_code, message = ?$message, detail = ?$detail),
+            Level::WARN => tracing::warn!(event = "request_completed", request_id = %$request_id, method = %$method, path = %$path, client_ip = ?$client_ip, user_id = ?$actor.as_ref().map(|actor| actor.user_id), user_name = ?$actor.as_ref().map(|actor| &*actor.user_name), role_type = ?$actor.as_ref().map(|actor| actor.role_type), status_code = %$status_code, duration = %$duration, error_code = ?$error_code, message = ?$message, detail = ?$detail),
+            Level::INFO => tracing::info!(event = "request_completed", request_id = %$request_id, method = %$method, path = %$path, client_ip = ?$client_ip, user_id = ?$actor.as_ref().map(|actor| actor.user_id), user_name = ?$actor.as_ref().map(|actor| &*actor.user_name), role_type = ?$actor.as_ref().map(|actor| actor.role_type), status_code = %$status_code, duration = %$duration, error_code = ?$error_code, message = ?$message, detail = ?$detail),
+            Level::DEBUG => tracing::debug!(event = "request_completed", request_id = %$request_id, method = %$method, path = %$path, client_ip = ?$client_ip, user_id = ?$actor.as_ref().map(|actor| actor.user_id), user_name = ?$actor.as_ref().map(|actor| &*actor.user_name), role_type = ?$actor.as_ref().map(|actor| actor.role_type), status_code = %$status_code, duration = %$duration, error_code = ?$error_code, message = ?$message, detail = ?$detail),
+            Level::TRACE => tracing::trace!(event = "request_completed", request_id = %$request_id, method = %$method, path = %$path, client_ip = ?$client_ip, user_id = ?$actor.as_ref().map(|actor| actor.user_id), user_name = ?$actor.as_ref().map(|actor| &*actor.user_name), role_type = ?$actor.as_ref().map(|actor| actor.role_type), status_code = %$status_code, duration = %$duration, error_code = ?$error_code, message = ?$message, detail = ?$detail),
         }
     };
 }

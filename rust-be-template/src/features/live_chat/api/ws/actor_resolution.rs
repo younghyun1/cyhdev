@@ -17,8 +17,11 @@ pub(super) async fn resolve_actor(
     match auth_status {
         AuthStatus::LoggedIn(user_id) => match auth_session {
             Some(session) if session.user_id == user_id => {
+                // A connection keeps its display name for its lifetime, so this is the one
+                // place the shared session name is copied into an owned value.
+                let display_name = String::from(&*session.user_name);
                 match service
-                    .user_actor(user_id, session.user_name, session.user_country)
+                    .user_actor(user_id, display_name, session.user_country)
                     .await
                 {
                     Ok(actor) => actor,
