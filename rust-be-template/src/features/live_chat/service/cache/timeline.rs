@@ -67,11 +67,15 @@ impl LiveChatCache {
                 })
                 .await
             {
-                let _ = self.timeline.remove_async(&eviction_key.timeline_key).await;
+                // The mark rises before the index entry goes. A history read that
+                // scans past the missing entry then loads the raised mark and
+                // declines its page; in the other order it could load the old mark
+                // and serve a page with this message silently left out.
                 self.evicted_through_micros.fetch_max(
                     eviction_key.timeline_key.message_created_at_micros,
                     Ordering::SeqCst,
                 );
+                let _ = self.timeline.remove_async(&eviction_key.timeline_key).await;
                 self.total_bytes
                     .fetch_sub(removed.estimated_bytes(), Ordering::SeqCst);
                 self.message_count.fetch_sub(1, Ordering::SeqCst);
