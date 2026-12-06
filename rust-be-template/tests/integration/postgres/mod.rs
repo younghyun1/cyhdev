@@ -32,3 +32,4 @@ mod read_visibility;
 mod retention_notifications;
 mod runtime_bounds;
 mod wasm;
+mod wasm_writes;

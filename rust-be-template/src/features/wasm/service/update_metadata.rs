@@ -5,7 +5,10 @@ use tracing::info;
 use uuid::Uuid;
 
 use super::super::{
-    domain::module::{WasmMetadataUpdate, WasmModuleMetadata},
+    domain::{
+        metadata::ModuleTextField,
+        module::{WasmMetadataUpdate, WasmModuleMetadata},
+    },
     error::WasmError,
 };
 use super::wasm_service::WasmService;
@@ -18,6 +21,8 @@ impl WasmService {
         title: Option<String>,
         description: Option<String>,
     ) -> Result<WasmModuleMetadata, WasmError> {
+        let title = ModuleTextField::Title.replacement(title)?;
+        let description = ModuleTextField::Description.replacement(description)?;
         let updated = self
             .repository
             .update_metadata_authorized(

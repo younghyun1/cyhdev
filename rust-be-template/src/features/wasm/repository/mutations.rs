@@ -15,15 +15,12 @@ use crate::{
 };
 
 use super::super::{
-    domain::module::{
-        NewWasmModule, WasmAssetUpdate, WasmMetadataUpdate, WasmModule, WasmModuleMetadata,
-    },
+    domain::module::{NewWasmModule, WasmAssetUpdate, WasmMetadataUpdate, WasmModuleMetadata},
     error::WasmError,
 };
 use super::{
     records::{
         NewWasmModuleRecord, WasmAssetChangeset, WasmMetadataChangeset, WasmModuleMetadataRecord,
-        WasmModuleRecord,
     },
     wasm_repository::WasmRepository,
 };
@@ -33,17 +30,17 @@ impl WasmRepository {
         &self,
         actor_user_id: Uuid,
         module: NewWasmModule,
-    ) -> Result<WasmModule, WasmError> {
+    ) -> Result<WasmModuleMetadata, WasmError> {
         let mut connection = self.connection().await?;
         connection
-            .transaction::<WasmModule, WasmError, _>(async move |connection| {
+            .transaction::<WasmModuleMetadata, WasmError, _>(async move |connection| {
                 lock_active_superuser(connection, actor_user_id).await?;
                 diesel::insert_into(wasm_module::table)
-                    .values(NewWasmModuleRecord::from(module))
-                    .returning(WasmModuleRecord::as_returning())
-                    .get_result::<WasmModuleRecord>(&mut *connection)
+                    .values(NewWasmModuleRecord::from(&module))
+                    .returning(WasmModuleMetadataRecord::as_returning())
+                    .get_result::<WasmModuleMetadataRecord>(&mut *connection)
                     .await
-                    .map(WasmModule::from)
+                    .map(WasmModuleMetadata::from)
                     .map_err(WasmError::Database)
             })
             .await
@@ -77,10 +74,10 @@ impl WasmRepository {
         module_id: Uuid,
         update: WasmAssetUpdate,
         thumbnail_changed: bool,
-    ) -> Result<(WasmModule, EnqueuedMediaCleanup), WasmError> {
+    ) -> Result<(WasmModuleMetadata, EnqueuedMediaCleanup), WasmError> {
         let mut connection = self.connection().await?;
         connection
-            .transaction::<(WasmModule, EnqueuedMediaCleanup), WasmError, _>(
+            .transaction::<(WasmModuleMetadata, EnqueuedMediaCleanup), WasmError, _>(
                 async move |connection| {
                     lock_active_superuser(connection, actor_user_id).await?;
                     let old_thumbnail = wasm_module::table
@@ -108,12 +105,12 @@ impl WasmRepository {
                         }
                     };
                     let updated = diesel::update(wasm_module::table.find(module_id))
-                        .set(WasmAssetChangeset::from(update))
-                        .returning(WasmModuleRecord::as_returning())
-                        .get_result::<WasmModuleRecord>(&mut *connection)
+                        .set(WasmAssetChangeset::from(&update))
+                        .returning(WasmModuleMetadataRecord::as_returning())
+                        .get_result::<WasmModuleMetadataRecord>(&mut *connection)
                         .await
                         .optional()?
-                        .map(WasmModule::from)
+                        .map(WasmModuleMetadata::from)
                         .ok_or(WasmError::NotFound)?;
                     Ok((updated, cleanup))
                 },

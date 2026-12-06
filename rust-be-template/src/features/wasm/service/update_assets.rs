@@ -9,7 +9,10 @@ use uuid::Uuid;
 use crate::util::media::persistence::{MediaWriteError, PersistedMedia, persist_media_objects};
 
 use super::super::{
-    domain::module::{WasmAssetUpdate, WasmModuleMetadata},
+    domain::{
+        metadata::ModuleTextField,
+        module::{WasmAssetUpdate, WasmModuleMetadata},
+    },
     error::WasmError,
 };
 use super::{
@@ -25,14 +28,17 @@ impl WasmService {
         module_id: Uuid,
         assets: StagedWasmAssets,
     ) -> Result<WasmModuleMetadata, WasmError> {
-        let title = nonempty(assets.title);
-        let description = nonempty(assets.description);
+        let title = ModuleTextField::Title.replacement(sent(assets.title))?;
+        let description = ModuleTextField::Description.replacement(sent(assets.description))?;
         let normalized = match assets.bundle {
             Some(bundle) => Some(prepare_bundle(bundle).await?),
             None => None,
         };
-        let new_kind = normalized.as_ref().map(|bundle| bundle.kind);
-        let bundle_changed = new_kind.is_some();
+        let bundle_changed = normalized.is_some();
+        // Shared with the cache entry published after the commit.
+        let new_bundle = normalized
+            .as_ref()
+            .map(|bundle| Arc::clone(&bundle.gz_bytes));
         let prepared_thumbnail = match assets.thumbnail {
             Some(thumbnail) => Some(
                 prepare_thumbnail(module_id, thumbnail, self.object_store_region.as_ref()).await?,
@@ -47,7 +53,6 @@ impl WasmService {
         let new_thumbnail_url = prepared_thumbnail
             .as_ref()
             .map(|thumbnail| thumbnail.url.clone());
-        let new_bundle = normalized.map(|bundle| bundle.gz_bytes);
         let repository = self.repository.clone();
         let cache = self.cache.clone();
         let coordination = Arc::clone(&self.coordination);
@@ -82,7 +87,7 @@ impl WasmService {
         .await;
         drop(prepared_thumbnail);
 
-        let (mut updated, cleanup, publication) = match result {
+        let (updated, cleanup, publication) = match result {
             Ok(success) => {
                 if success.value.1.unresolved_count > 0 {
                     warn!(
@@ -112,18 +117,20 @@ impl WasmService {
                 return Err(source);
             }
         };
-        if let Some(kind) = new_kind {
-            let gz_bytes = std::mem::take(&mut updated.wasm_module_bundle_gz);
-            self.cache_bundle(module_id, gz_bytes, kind).await;
+        if let Some(bundle) = normalized {
+            self.cache_bundle(module_id, bundle.gz_bytes, bundle.kind)
+                .await;
         }
         drop(publication);
         if !cleanup.resolved.is_empty() || cleanup.unresolved_count > 0 {
             let _ = self.settle_cleanup(module_id, cleanup).await;
         }
-        Ok(WasmModuleMetadata::from(updated))
+        Ok(updated)
     }
 }
 
-fn nonempty(value: Option<String>) -> Option<String> {
+/// The edit form posts both text fields every time; one left empty was not
+/// filled in, so it counts as not sent and the stored text is kept.
+fn sent(value: Option<String>) -> Option<String> {
     value.filter(|value| !value.trim().is_empty())
 }

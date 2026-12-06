@@ -14,14 +14,15 @@ use crate::{
     },
 };
 
-use super::super::service::{
-    asset_inputs::{StagedBundleUpload, StagedWasmAssets},
-    bundle_processing::MAX_BUNDLE_SIZE_BYTES,
+use super::super::{
+    domain::metadata::ModuleTextField,
+    service::{
+        asset_inputs::{StagedBundleUpload, StagedWasmAssets},
+        bundle_processing::MAX_BUNDLE_SIZE_BYTES,
+    },
 };
 
 const MAX_THUMBNAIL_SIZE_BYTES: u64 = 10 * 1024 * 1024;
-const MAX_TITLE_BYTES: usize = 512;
-const MAX_DESCRIPTION_BYTES: usize = 64 * 1024;
 
 pub async fn read_assets(multipart: &mut Multipart) -> HandlerResponse<StagedWasmAssets> {
     let mut result = StagedWasmAssets {
@@ -64,7 +65,7 @@ pub async fn read_assets(multipart: &mut Multipart) -> HandlerResponse<StagedWas
                     return Err(duplicate_field("title"));
                 }
                 result.title = Some(
-                    read_bounded_text_field(field, MAX_TITLE_BYTES)
+                    read_bounded_text_field(field, ModuleTextField::Title.max_bytes())
                         .await
                         .map_err(map_stage_error)?,
                 );
@@ -74,7 +75,7 @@ pub async fn read_assets(multipart: &mut Multipart) -> HandlerResponse<StagedWas
                     return Err(duplicate_field("description"));
                 }
                 result.description = Some(
-                    read_bounded_text_field(field, MAX_DESCRIPTION_BYTES)
+                    read_bounded_text_field(field, ModuleTextField::Description.max_bytes())
                         .await
                         .map_err(map_stage_error)?,
                 );

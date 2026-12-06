@@ -4,6 +4,7 @@ use std::{
     fs::File,
     io::{BufReader, Read, Write},
     path::Path,
+    sync::Arc,
 };
 
 use anyhow::anyhow;
@@ -105,7 +106,10 @@ fn normalize_reader(
             "Normalized bundle exceeds {max_encoded_size} bytes"
         ));
     }
-    Ok(NormalizedWasmBundle { gz_bytes, kind })
+    Ok(NormalizedWasmBundle {
+        gz_bytes: Arc::from(gz_bytes),
+        kind,
+    })
 }
 
 fn validate_prefix(prefix: &[u8], kind: WasmBundleKind) -> anyhow::Result<()> {

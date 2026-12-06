@@ -148,7 +148,7 @@ impl WasmService {
     pub(super) async fn cache_bundle(
         &self,
         module_id: Uuid,
-        gz_bytes: Vec<u8>,
+        gz_bytes: Arc<[u8]>,
         kind: super::super::domain::bundle::WasmBundleKind,
     ) {
         // Hashing up to 50 MiB is blocking work; a failed task only skips
@@ -156,7 +156,7 @@ impl WasmService {
         let bundle = match tokio::task::spawn_blocking(move || {
             let digest = Arc::from(bundle_digest(&gz_bytes));
             CachedWasmBundle {
-                bytes: Arc::from(gz_bytes.into_boxed_slice()),
+                bytes: gz_bytes,
                 is_gzipped: true,
                 kind,
                 digest,

@@ -20,8 +20,10 @@ impl WasmBundleKind {
     }
 }
 
+/// A validated bundle, gzip-compressed once. The bytes are shared so the
+/// database write and the cache entry use one allocation.
 pub struct NormalizedWasmBundle {
-    pub gz_bytes: Vec<u8>,
+    pub gz_bytes: Arc<[u8]>,
     pub kind: WasmBundleKind,
 }
 

@@ -15,6 +15,8 @@ pub enum WasmError {
     NotFound,
     #[error("WebAssembly bundle is invalid")]
     Bundle(#[source] anyhow::Error),
+    #[error("WebAssembly module title or description is invalid")]
+    InvalidMetadata(#[from] super::domain::metadata::ModuleTextError),
     #[error("WebAssembly bundle task failed")]
     Task(#[from] tokio::task::JoinError),
     #[error("WebAssembly thumbnail processing failed")]
