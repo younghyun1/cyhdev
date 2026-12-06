@@ -69,38 +69,60 @@ pub(super) async fn generate(
         minecraft_seed::Error::Busy => MapError::Busy,
         _ => MapError::Unavailable,
     })?;
-    if output.cells.len() != ((end_x - first_x) * (end_z - first_z)) as usize
+    place(&mut tile, output, profile, first_x..end_x, first_z..end_z)?;
+    Ok(tile)
+}
+
+/// Copy the generator's row-major grid into its cropped rectangle of the tile.
+///
+/// The generator is a linked library, but its output is still checked as a boundary:
+/// the grid must have the requested shape and preset, every palette entry must be a
+/// distinct valid identifier, and every index must name a palette entry.
+fn place(
+    tile: &mut Tile,
+    output: minecraft_seed::PredictionGrid,
+    profile: &Profile,
+    columns: std::ops::Range<u32>,
+    rows: std::ops::Range<u32>,
+) -> Result<(), MapError> {
+    let width = (columns.end - columns.start) as usize;
+    let height = (rows.end - rows.start) as usize;
+    let distinct = output
+        .palette
+        .iter()
+        .collect::<std::collections::BTreeSet<_>>()
+        .len();
+    if columns.end as usize > SIDE
+        || rows.end as usize > SIDE
+        || output.indices.len() != width * height
         || output.large_biomes != (profile.preset == Preset::LargeBiomes)
         || output.generator_revision != minecraft_seed::GENERATOR_REVISION
+        || output.palette.len() > 256
+        || distinct != output.palette.len()
+        || !output
+            .palette
+            .iter()
+            .all(|biome| crate::features::minecraft::domain::map_query::identifier(biome))
+        || output
+            .indices
+            .iter()
+            .any(|index| usize::from(*index) >= output.palette.len())
     {
         return Err(MapError::Unavailable);
     }
-    for cell in output.cells {
-        let x = i64::from(cell.x) - i64::from(min_x);
-        let z = i64::from(cell.z) - i64::from(min_z);
-        if x < 0
-            || z < 0
-            || x % i64::from(step) != 0
-            || z % i64::from(step) != 0
-            || !(i64::from(first_x)..i64::from(end_x)).contains(&(x / i64::from(step)))
-            || !(i64::from(first_z)..i64::from(end_z)).contains(&(z / i64::from(step)))
-            || !crate::features::minecraft::domain::map_query::identifier(&cell.biome)
-        {
+    for (row, samples) in output.indices.chunks_exact(width).enumerate() {
+        let start = (rows.start as usize + row) * SIDE + columns.start as usize;
+        let Some(cells) = tile.indices.get_mut(start..start + width) else {
             return Err(MapError::Unavailable);
-        }
-        let index = (z / i64::from(step)) as usize * SIDE + (x / i64::from(step)) as usize;
-        if tile.indices[index].is_some() {
-            return Err(MapError::Unavailable);
-        }
-        let palette = match tile.palette.iter().position(|biome| biome == &cell.biome) {
-            Some(index) => index,
-            None if tile.palette.len() < 256 => {
-                tile.palette.push(cell.biome);
-                tile.palette.len() - 1
-            }
-            None => return Err(MapError::Unavailable),
         };
-        tile.indices[index] = Some(palette as u16);
+        for (cell, sample) in cells.iter_mut().zip(samples) {
+            *cell = Some(*sample);
+        }
     }
-    Ok(tile)
+    tile.palette = output.palette;
+    Ok(())
 }
+
+#[cfg(test)]
+#[path = "seed_tile_generate_tests.rs"]
+mod tests;

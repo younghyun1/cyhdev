@@ -146,7 +146,8 @@ async fn surface_fallback_and_fixed_cave_slice_survive_worker_mode_switches()
                 step: 4,
             })
             .await?;
-        assert_eq!(response.cells[0].biome, format!("minecraft:{expected}"));
+        assert_eq!(response.indices, [0]);
+        assert_eq!(response.palette, [format!("minecraft:{expected}")]);
     }
     Ok(())
 }
@@ -177,7 +178,8 @@ fn surface_volume_matches_scalar_at_negative_and_unaligned_coordinates()
                 height: 8,
                 step,
             };
-            for cell in sample(&request, &mut sampler, || false)?.cells {
+            let grid = sample(&request, &mut sampler, || false)?;
+            for cell in grid.into_response(&request)?.cells {
                 let point = scalar.sample(cell.x >> 2, 0, cell.z >> 2).convert_to_list();
                 let expected = crate::surface_biome::get(&point)?.registry_id;
                 assert_eq!(cell.biome, format!("minecraft:{expected}"));

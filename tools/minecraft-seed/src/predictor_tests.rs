@@ -32,11 +32,23 @@ async fn persistent_sampler_matches_fresh_sampling_across_tiles_and_presets() ->
         (true, 768, -1536, 4, Some(64)),
         (false, 0, 0, 64, None),
     ] {
-        let mut input = request(large, x, z, step);
-        input.y = y;
-        let expected = crate::predict(&input)?;
-        let actual = predictor.predict(input).await?;
-        assert_eq!(actual.cells.len(), 4096);
+        let input = || {
+            let mut input = request(large, x, z, step);
+            input.y = y;
+            input
+        };
+        let expected = crate::predict(&input())?;
+        let grid = predictor.predict(input()).await?;
+        assert_eq!(grid.indices.len(), 4096);
+        // Every palette entry is distinct and used, in order of first appearance.
+        let mut seen = Vec::new();
+        for index in &grid.indices {
+            if !seen.contains(index) {
+                seen.push(*index);
+            }
+        }
+        assert_eq!(seen, (0..grid.palette.len() as u16).collect::<Vec<_>>());
+        let actual = grid.into_response(&input())?;
         for (actual, expected) in actual.cells.iter().zip(expected.cells) {
             assert_eq!(
                 (actual.x, actual.z, &actual.biome),
@@ -58,11 +70,14 @@ async fn persistent_sampler_rebuilds_when_dimensions_or_seed_change() -> Result<
         (Dimension::End, 1),
         (Dimension::Nether, 1),
     ] {
-        let mut input = request(false, -4096, -4096, 128);
-        input.dimension = dimension;
-        input.seed = seed;
-        let expected = crate::predict(&input)?;
-        let actual = predictor.predict(input).await?;
+        let input = || {
+            let mut input = request(false, -4096, -4096, 128);
+            input.dimension = dimension;
+            input.seed = seed;
+            input
+        };
+        let expected = crate::predict(&input())?;
+        let actual = predictor.predict(input()).await?.into_response(&input())?;
         assert_eq!(
             actual
                 .cells
@@ -163,7 +178,7 @@ async fn measure_surface_and_slice_tiles() -> Result<(), Error> {
                     input.y = y;
                     let start = Instant::now();
                     let result = predictor.predict(input).await?;
-                    assert_eq!(result.cells.len(), 4096);
+                    assert_eq!(result.indices.len(), 4096);
                     if i > 0 {
                         elapsed.push(start.elapsed());
                     }
@@ -184,7 +199,7 @@ async fn measure_surface_and_slice_tiles() -> Result<(), Error> {
             input.y = y;
             let start = Instant::now();
             let result = predictor.predict(input).await?;
-            assert_eq!(result.cells.len(), 4096);
+            assert_eq!(result.indices.len(), 4096);
             if i > 0 {
                 elapsed.push(start.elapsed());
             }
@@ -214,13 +229,33 @@ async fn measure_persistent_tiles() -> Result<(), Error> {
             let mut input = request(large, i * 256, -1024, 4);
             input.dimension = dimension;
             let result = predictor.predict(input).await?;
-            assert_eq!(result.cells.len(), 4096);
+            assert_eq!(result.indices.len(), 4096);
             elapsed.push(start.elapsed());
         }
         let cold = elapsed.remove(0);
         elapsed.sort();
         println!(
             "dimension={dimension:?} large_biomes={large} cold={cold:?} warm_median={:?} warm_max={:?} samples=4096",
+            elapsed[elapsed.len() / 2],
+            elapsed.last()
+        );
+    }
+    // From step 16 every End sample lies in a different chunk, so the per-chunk
+    // cache never hits and the island search dominates; track it by step.
+    for step in [16, 64, 128, 256] {
+        let mut elapsed = Vec::new();
+        for i in 0..9 {
+            let start = Instant::now();
+            let mut input = request(false, i * 64 * step as i32, -1024, step);
+            input.dimension = Dimension::End;
+            let result = predictor.predict(input).await?;
+            assert_eq!(result.indices.len(), 4096);
+            elapsed.push(start.elapsed());
+        }
+        let cold = elapsed.remove(0);
+        elapsed.sort();
+        println!(
+            "dimension=End step={step} cold={cold:?} warm_median={:?} warm_max={:?} samples=4096",
             elapsed[elapsed.len() / 2],
             elapsed.last()
         );

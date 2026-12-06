@@ -2,6 +2,7 @@
 
 mod end_sampler;
 mod generator;
+mod grid;
 mod nether_router;
 mod predictor;
 mod request;
@@ -12,6 +13,7 @@ mod wire;
 mod dimension_tests;
 
 pub use generator::{GENERATOR_REVISION, predict};
+pub use grid::PredictionGrid;
 pub use predictor::Predictor;
 pub use request::{Cell, Dimension, PredictionRequest, PredictionResponse};
 pub use wire::run;

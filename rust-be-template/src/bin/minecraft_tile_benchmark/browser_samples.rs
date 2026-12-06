@@ -7,7 +7,7 @@ use rust_be_template::features::minecraft::api::{
     seed_tile_dto::{MinecraftSeedPreset, MinecraftSeedTile},
     seed_tile_png,
 };
-use std::{collections::BTreeMap, path::Path};
+use std::path::Path;
 
 /// Export a fixed location grid rather than selecting coordinates for either codec.
 pub async fn export(directory: &Path, samples: &[Sample]) -> Result<()> {
@@ -52,18 +52,10 @@ pub async fn export(directory: &Path, samples: &[Sample]) -> Result<()> {
                             step,
                         })
                         .await?;
-                    let mut lookup = BTreeMap::new();
-                    let mut palette = Vec::new();
-                    let mut indices = Vec::with_capacity(4096);
-                    for cell in generated.cells {
-                        let next = palette.len() as u16;
-                        indices.push(Some(*lookup.entry(cell.biome.clone()).or_insert_with(
-                            || {
-                                palette.push(cell.biome);
-                                next
-                            },
-                        )));
-                    }
+                    // An unmasked tile shows every sample, so the generator's palette
+                    // and indices are already the tile's own.
+                    let indices = generated.indices.iter().copied().map(Some).collect();
+                    let palette = generated.palette;
                     let sample = Sample {
                         name: format!("grid/{label}/level{level}/{tile_x},{tile_z}/full"),
                         tile: MinecraftSeedTile {
