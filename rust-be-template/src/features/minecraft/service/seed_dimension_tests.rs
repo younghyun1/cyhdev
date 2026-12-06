@@ -72,7 +72,11 @@ async fn profiles_and_cached_tiles_remain_independent_across_dimensions() -> any
     let mut epochs = Vec::new();
     for dimension in worlds {
         // Advance only the fixture's observation gate; production retains its cooldown.
-        *backend.world.gate.lock().await = tokio::time::Instant::now();
+        backend
+            .world
+            .gate
+            .set_phase(super::super::observation_gate::Phase::Idle)
+            .await;
         let mut request = query();
         request.world = dimension.world().into();
         let tile = backend.tile(request).await?;

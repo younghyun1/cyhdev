@@ -1,5 +1,39 @@
+use super::super::observation_gate::Phase;
 use super::*;
+use crate::features::minecraft::domain::map_query::Region;
 use serde_json::json;
+
+fn area_query() -> MapQuery {
+    MapQuery::Area {
+        world: "minecraft:overworld".into(),
+        region: Region {
+            chunk_x: 0,
+            chunk_z: 0,
+            width: 1,
+            height: 1,
+        },
+        y: None,
+    }
+}
+
+/// Answer each accepted connection with one catalog and report how many were served.
+async fn serve_catalogs(
+    listener: tokio::net::UnixListener,
+    connections: usize,
+) -> anyhow::Result<usize> {
+    let mut served = 0;
+    for _ in 0..connections {
+        let (mut stream, _) = listener.accept().await?;
+        let mut request = vec![0u8; b"{\"kind\":\"catalog\"}\n".len()];
+        stream.read_exact(&mut request).await?;
+        assert_eq!(request, b"{\"kind\":\"catalog\"}\n");
+        let mut reply = serde_json::to_vec(&catalog())?;
+        reply.push(b'\n');
+        stream.write_all(&reply).await?;
+        served += 1;
+    }
+    Ok(served)
+}
 
 fn catalog() -> serde_json::Value {
     json!({"kind":"catalog", "world":null, "sampled_at_ms":1, "scanned_chunks":0,"missing_chunks":0,"truncated":false,"worlds":[{"id":"minecraft:overworld","name":"World","map_id":"minecraft_overworld","min_y":-64,"max_y":319}],"blocks":["minecraft:stone"],"cells":[],"structures":[],"matches":[]})
@@ -43,39 +77,65 @@ async fn socket_roundtrip_is_bounded_and_requests_cool_down() -> anyhow::Result<
     let path = std::env::temp_dir().join(format!("cyhdev-world-{}.sock", uuid::Uuid::new_v4()));
     let listener = tokio::net::UnixListener::bind(&path)?;
     let service = WorldQueryService::from_path(Some(path.clone()))?;
-    let server = tokio::spawn(async move {
-        let (mut stream, _) = listener.accept().await?;
-        let mut request = vec![0u8; b"{\"kind\":\"catalog\"}\n".len()];
-        stream.read_exact(&mut request).await?;
-        assert_eq!(request, b"{\"kind\":\"catalog\"}\n");
-        let mut reply = serde_json::to_vec(&catalog())?;
-        reply.push(b'\n');
-        stream.write_all(&reply).await?;
-        Ok::<_, anyhow::Error>(())
-    });
+    let server = tokio::spawn(serve_catalogs(listener, 1));
     assert_eq!(service.query(MapQuery::Catalog).await?.worlds.len(), 1);
+    // The listener is gone once its one connection was served, so any further socket use
+    // would fail; the cooldown still refuses terrain reads.
+    assert_eq!(server.await??, 1);
+    assert!(matches!(
+        service.query(area_query()).await,
+        Err(MapError::Busy)
+    ));
+    tokio::fs::remove_file(&path).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn catalog_is_served_from_memory_until_it_expires() -> anyhow::Result<()> {
+    let path = std::env::temp_dir().join(format!("cyhdev-world-{}.sock", uuid::Uuid::new_v4()));
+    let listener = tokio::net::UnixListener::bind(&path)?;
+    let service = WorldQueryService::from_path(Some(path.clone()))?;
+    let server = tokio::spawn(serve_catalogs(listener, 2));
+    let first = service.query(MapQuery::Catalog).await?;
+    // A repeat inside the cooldown is answered without the slot or the socket, and keeps
+    // the time at which Paper was actually sampled.
+    let repeat = service.query(MapQuery::Catalog).await?;
+    assert_eq!(repeat.sampled_at_ms, first.sampled_at_ms);
+    assert_eq!(repeat.blocks, first.blocks);
+    assert!(matches!(
+        service.gate.phase(),
+        Some(Phase::CoolingDown { .. })
+    ));
+    assert!(matches!(
+        service.query(area_query()).await,
+        Err(MapError::Busy)
+    ));
+    // Age the entry past its lifetime instead of waiting half a minute.
+    {
+        let mut cached = service.catalog.write().await;
+        let Some((stored, _)) = cached.as_mut() else {
+            anyhow::bail!("the first catalog was not retained");
+        };
+        let Some(expired) = Instant::now().checked_sub(CATALOG_TTL) else {
+            anyhow::bail!("the monotonic clock is younger than the catalog lifetime");
+        };
+        *stored = expired;
+    }
+    // The expired entry needs Paper again, so the cooldown applies once more.
     assert!(matches!(
         service.query(MapQuery::Catalog).await,
         Err(MapError::Busy)
     ));
-    server.await??;
+    service.gate.set_phase(Phase::Idle).await;
+    assert_eq!(service.query(MapQuery::Catalog).await?.worlds.len(), 1);
+    assert_eq!(server.await??, 2);
     tokio::fs::remove_file(&path).await?;
     Ok(())
 }
 
 #[test]
 fn area_completeness_and_positions_are_validated() -> anyhow::Result<()> {
-    use crate::features::minecraft::domain::map_query::Region;
-    let query = MapQuery::Area {
-        world: "minecraft:overworld".into(),
-        region: Region {
-            chunk_x: 0,
-            chunk_z: 0,
-            width: 1,
-            height: 1,
-        },
-        y: None,
-    };
+    let query = area_query();
     let mut value = catalog();
     value["kind"] = json!("area");
     value["world"] = json!("minecraft:overworld");
@@ -139,39 +199,63 @@ async fn socket_rejects_oversized_unterminated_and_disconnected_replies() -> any
 }
 
 #[tokio::test]
-async fn cancelled_query_preserves_the_full_operation_budget() -> anyhow::Result<()> {
+async fn cancelled_query_holds_the_slot_until_the_peer_replies() -> anyhow::Result<()> {
     let path = std::env::temp_dir().join(format!("cyhdev-world-{}.sock", uuid::Uuid::new_v4()));
     let listener = tokio::net::UnixListener::bind(&path)?;
     let service = WorldQueryService::from_path(Some(path.clone()))?;
     let (received_tx, received_rx) = tokio::sync::oneshot::channel();
+    let (finish_tx, finish_rx) = tokio::sync::oneshot::channel::<()>();
     let server = tokio::spawn(async move {
         let (mut stream, _) = listener.accept().await?;
         let mut request = vec![0u8; b"{\"kind\":\"catalog\"}\n".len()];
         stream.read_exact(&mut request).await?;
         let _ = received_tx.send(());
-        std::future::pending::<()>().await;
-        Ok::<_, anyhow::Error>(())
+        finish_rx.await?;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let mut reply = serde_json::to_vec(&catalog())?;
+        reply.push(b'\n');
+        stream.write_all(&reply).await?;
+        drop(stream);
+        // The abandoned reply was never cached, so the next catalog asks again.
+        serve_catalogs(listener, 1).await
     });
     let mut query = Box::pin(service.query(MapQuery::Catalog));
     tokio::select! {
         result = &mut query => { result?; anyhow::bail!("query completed before a response"); }
         received = received_rx => { received?; }
     }
-    assert!(matches!(
-        service.query(MapQuery::Catalog).await,
-        Err(MapError::Busy)
-    ));
-    // Dropping the suspended read frees the operation slot but retains its deadline.
+    // The caller goes away while the peer is still working: the slot stays held.
     drop(query);
-    {
-        let gate = service.gate.try_lock()?;
-        assert!(gate.saturating_duration_since(Instant::now()) > Duration::from_secs(19));
-    }
+    assert_eq!(service.gate.phase(), None);
     assert!(matches!(
         service.query(MapQuery::Catalog).await,
         Err(MapError::Busy)
     ));
-    server.abort();
+    let released = Instant::now();
+    finish_tx
+        .send(())
+        .map_err(|()| anyhow::anyhow!("the peer stopped before replying"))?;
+    assert_eq!(service.gate.phase(), None);
+    // The reply ends the exchange and starts the ordinary cooldown, not a full reservation.
+    let until = loop {
+        match service.gate.phase() {
+            Some(Phase::CoolingDown { until }) => break until,
+            Some(phase) => anyhow::bail!("unexpected phase after the reply: {phase:?}"),
+            None if released.elapsed() > Duration::from_secs(5) => {
+                anyhow::bail!("the slot was not released after the reply")
+            }
+            None => tokio::time::sleep(Duration::from_millis(10)).await,
+        }
+    };
+    assert!(until >= released + Duration::from_millis(200) + COOLDOWN);
+    assert!(until <= Instant::now() + COOLDOWN);
+    assert!(matches!(
+        service.query(MapQuery::Catalog).await,
+        Err(MapError::Busy)
+    ));
+    tokio::time::sleep_until(until).await;
+    assert_eq!(service.query(MapQuery::Catalog).await?.worlds.len(), 1);
+    assert_eq!(server.await??, 1);
     tokio::fs::remove_file(&path).await?;
     Ok(())
 }

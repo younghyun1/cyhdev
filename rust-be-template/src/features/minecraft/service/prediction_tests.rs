@@ -1,7 +1,10 @@
+use super::super::observation_gate::Phase;
 use super::*;
 use crate::features::minecraft::domain::prediction::GENERATOR_REVISION;
 use serde_json::{Value, json};
+use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::time::Instant;
 
 fn query() -> PredictionQuery {
     PredictionQuery {
@@ -136,12 +139,8 @@ fn worker_output_requires_exact_grid_and_matching_engine_and_preset() -> anyhow:
 async fn all_generated_preview_skips_worker_and_never_serializes_seed() -> anyhow::Result<()> {
     let path = std::env::temp_dir().join(format!("cyhdev-pred-{}.sock", uuid::Uuid::new_v4()));
     let listener = tokio::net::UnixListener::bind(&path)?;
-    let service = WorldQueryService {
-        path: Some(path.clone()),
-        predictor: Some("/nonexistent/worker".into()),
-        prediction_cache: super::super::prediction_cache::PredictionCache::new(),
-        gate: tokio::sync::Mutex::new(Instant::now()),
-    };
+    let mut service = WorldQueryService::from_path(Some(path.clone()))?;
+    service.predictor = Some("/nonexistent/worker".into());
     let server = tokio::spawn(async move {
         for _ in 0..2 {
             let (stream, _) = listener.accept().await?;
@@ -182,12 +181,8 @@ async fn all_generated_preview_skips_worker_and_never_serializes_seed() -> anyho
 async fn cancelled_preview_preserves_shared_reservation() -> anyhow::Result<()> {
     let path = std::env::temp_dir().join(format!("cyhdev-pred-{}.sock", uuid::Uuid::new_v4()));
     let listener = tokio::net::UnixListener::bind(&path)?;
-    let service = WorldQueryService {
-        path: Some(path.clone()),
-        predictor: Some("/unused".into()),
-        prediction_cache: super::super::prediction_cache::PredictionCache::new(),
-        gate: tokio::sync::Mutex::new(Instant::now()),
-    };
+    let mut service = WorldQueryService::from_path(Some(path.clone()))?;
+    service.predictor = Some("/unused".into());
     let (sent, received) = tokio::sync::oneshot::channel();
     let server = tokio::spawn(async move {
         let (stream, _) = listener.accept().await?;
@@ -204,13 +199,10 @@ async fn cancelled_preview_preserves_shared_reservation() -> anyhow::Result<()> 
         result = received => { result?; }
     }
     drop(operation);
-    assert!(
-        service
-            .gate
-            .try_lock()?
-            .saturating_duration_since(Instant::now())
-            > Duration::from_secs(19)
-    );
+    let Some(Phase::Reserved { until }) = service.gate.phase() else {
+        anyhow::bail!("a cancelled preview must leave its reservation in place");
+    };
+    assert!(until.saturating_duration_since(Instant::now()) > Duration::from_secs(19));
     assert!(matches!(
         service
             .query(crate::features::minecraft::domain::map_query::MapQuery::Catalog)

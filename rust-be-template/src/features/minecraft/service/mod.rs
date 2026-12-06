@@ -1,5 +1,6 @@
 pub mod management;
 pub mod map_control;
+mod observation_gate;
 mod prediction;
 mod prediction_budget;
 mod prediction_cache;

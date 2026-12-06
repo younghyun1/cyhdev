@@ -1,6 +1,7 @@
 //! A single retained refresh finishes even when its triggering viewport tile is cancelled.
 
 use super::{
+    observation_gate::COOLDOWN,
     seed_profile::Profile,
     seed_tile::{ActiveProfile, now_ms},
     world_query::{WorldQueryService, exchange},
@@ -27,6 +28,12 @@ impl From<Failure> for MapError {
     }
 }
 
+/// Paper answers a profile request within one tick or two; this only bounds a stall.
+const REFRESH_DEADLINE: Duration = Duration::from_secs(16);
+/// How long a refresh waits for a running observation and its cooldown. It stays below
+/// the browser's ten-second tile abort, so a waiting tile still gets its answer.
+pub(super) const GATE_WAIT: Duration = Duration::from_secs(8);
+
 pub(super) type Receiver = watch::Receiver<Option<Result<Arc<ActiveProfile>, Failure>>>;
 
 pub(super) async fn refresh(
@@ -34,20 +41,21 @@ pub(super) async fn refresh(
     cached: &RwLock<Option<Arc<ActiveProfile>>>,
     dimension: SeedDimension,
 ) -> Result<Arc<ActiveProfile>, Failure> {
-    let path = world.path.as_ref().ok_or(Failure::Disabled)?;
-    let mut gate = world.gate.try_lock().map_err(|_| Failure::Busy)?;
-    let now = tokio::time::Instant::now();
-    if now < *gate {
+    let Some(path) = world.path.as_ref() else {
+        return Err(Failure::Disabled);
+    };
+    // Hover reads and surveys hold or cool the shared slot most of the time. Refreshes
+    // are already coalesced to one task per dimension, so waiting here cannot queue, and
+    // failing instead would turn every tile behind this refresh into a 429.
+    let Ok(reservation) = world.gate.begin_within(GATE_WAIT, REFRESH_DEADLINE).await else {
         return Err(Failure::Busy);
-    }
-    *gate = now + Duration::from_secs(21);
+    };
     let request = format!(
         "{{\"kind\":\"seed_profile\",\"world\":\"{}\"}}\n",
         dimension.world()
     );
-    let result =
-        tokio::time::timeout(Duration::from_secs(16), exchange(path, request.as_bytes())).await;
-    *gate = tokio::time::Instant::now() + Duration::from_secs(1);
+    let result = tokio::time::timeout(REFRESH_DEADLINE, exchange(path, request.as_bytes())).await;
+    reservation.finish(COOLDOWN);
     let bytes = match result {
         Ok(Ok(bytes)) => bytes,
         _ => return Err(Failure::Unavailable),

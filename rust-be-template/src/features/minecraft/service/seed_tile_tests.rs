@@ -1,4 +1,4 @@
-use super::super::{prediction_cache::PredictionCache, seed_tile_cache::Tile};
+use super::super::seed_tile_cache::Tile;
 use super::*;
 use serde_json::json;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -24,12 +24,7 @@ pub(super) fn profile(value: &serde_json::Value, now: i64) -> anyhow::Result<Pro
 }
 
 pub(super) fn service(path: std::path::PathBuf) -> anyhow::Result<SeedTileService> {
-    SeedTileService::new(Arc::new(WorldQueryService {
-        path: Some(path),
-        predictor: None,
-        prediction_cache: PredictionCache::new(),
-        gate: Mutex::new(tokio::time::Instant::now()),
-    }))
+    SeedTileService::new(Arc::new(WorldQueryService::from_path(Some(path))?))
 }
 
 #[test]

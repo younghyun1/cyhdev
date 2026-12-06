@@ -218,3 +218,7 @@ mod concurrency_tests;
 #[cfg(test)]
 #[path = "seed_dimension_tests.rs"]
 mod dimension_tests;
+
+#[cfg(test)]
+#[path = "seed_tile_gate_tests.rs"]
+mod gate_tests;
