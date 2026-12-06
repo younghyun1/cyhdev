@@ -46,12 +46,14 @@ impl CodeError {
         message: "User not found!",
         log_level: Level::INFO,
     };
+    /// Argon2 verification itself failed (an unparseable stored hash or a failed blocking
+    /// task). This is a server fault, not a wrong password.
     pub const COULD_NOT_VERIFY_PW: CodeError = CodeError {
         success: false,
         error_code: 16,
         http_status_code: StatusCode::INTERNAL_SERVER_ERROR,
-        message: "Wrong password!",
-        log_level: Level::INFO,
+        message: "Could not verify the password!",
+        log_level: Level::ERROR,
     };
     pub const UNAUTHORIZED_ACCESS: CodeError = CodeError {
         success: false,

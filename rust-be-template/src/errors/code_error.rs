@@ -138,3 +138,84 @@ impl IntoResponse for CodeError {
         resp.into_response()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    /// Every file that declares `CodeError` constants. The browser switches on these
+    /// numbers and they are assigned by hand, so a file added under `code_error/` must be
+    /// listed here; `every_catalog_file_is_checked` fails until it is.
+    const CATALOG_FILES: [(&str, &str); 9] = [
+        (
+            "account_and_authorization",
+            include_str!("code_error/account_and_authorization.rs"),
+        ),
+        (
+            "authentication",
+            include_str!("code_error/authentication.rs"),
+        ),
+        (
+            "content_and_media",
+            include_str!("code_error/content_and_media.rs"),
+        ),
+        ("forum", include_str!("code_error/forum.rs")),
+        ("kcna_archive", include_str!("code_error/kcna_archive.rs")),
+        ("minecraft", include_str!("code_error/minecraft.rs")),
+        (
+            "reference_data",
+            include_str!("code_error/reference_data.rs"),
+        ),
+        (
+            "runtime_and_request",
+            include_str!("code_error/runtime_and_request.rs"),
+        ),
+        ("wasm", include_str!("code_error/wasm.rs")),
+    ];
+
+    fn declared_codes(source: &str) -> Vec<u8> {
+        source
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("error_code: "))
+            .filter_map(|value| value.trim_end_matches(',').parse::<u8>().ok())
+            .collect()
+    }
+
+    #[test]
+    fn error_codes_are_unique_across_the_catalog() {
+        let mut owners: HashMap<u8, &str> = HashMap::new();
+        let mut total = 0_usize;
+        for (file, source) in CATALOG_FILES {
+            let codes = declared_codes(source);
+            assert!(!codes.is_empty(), "{file} declared no error codes");
+            // Each constant carries exactly one numeric code, so a line the parser missed
+            // would show up as a count mismatch instead of passing unnoticed.
+            assert_eq!(
+                codes.len(),
+                source.matches("pub const ").count(),
+                "{file} has an error code this test could not read"
+            );
+            for code in codes {
+                total += 1;
+                let previous = owners.insert(code, file);
+                assert_eq!(
+                    previous, None,
+                    "error code {code} is declared in {file} and again elsewhere"
+                );
+            }
+        }
+        assert_eq!(owners.len(), total);
+    }
+
+    #[test]
+    fn every_catalog_file_is_checked() {
+        let declared: Vec<&str> = include_str!("code_error.rs")
+            .lines()
+            .take_while(|line| !line.contains("cfg(test)"))
+            .filter_map(|line| line.strip_prefix("mod "))
+            .filter_map(|line| line.strip_suffix(';'))
+            .collect();
+        let checked: Vec<&str> = CATALOG_FILES.iter().map(|(file, _)| *file).collect();
+        assert_eq!(declared, checked);
+    }
+}

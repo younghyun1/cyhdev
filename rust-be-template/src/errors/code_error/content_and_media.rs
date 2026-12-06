@@ -25,13 +25,6 @@ impl CodeError {
         message: "Comment not found or access denied!",
         log_level: Level::INFO,
     };
-    pub const UPVOTE_MUST_BE_UNIQUE: CodeError = CodeError {
-        success: false,
-        error_code: 29,
-        http_status_code: StatusCode::BAD_REQUEST,
-        message: "Upvote must be unique!",
-        log_level: Level::INFO,
-    };
     pub const UPVOTE_DOES_NOT_EXIST: CodeError = CodeError {
         success: false,
         error_code: 31,
@@ -58,20 +51,6 @@ impl CodeError {
         error_code: 34,
         http_status_code: StatusCode::INTERNAL_SERVER_ERROR,
         message: "Could not process the uploaded image!",
-        log_level: Level::ERROR,
-    };
-    pub const POST_NOT_FOUND_IN_CACHE: CodeError = CodeError {
-        success: false,
-        error_code: 43,
-        http_status_code: StatusCode::NOT_FOUND,
-        message: "Post not found in RAM cache!",
-        log_level: Level::INFO,
-    };
-    pub const POST_CACHE_INSERTION_ERROR: CodeError = CodeError {
-        success: false,
-        error_code: 44,
-        http_status_code: StatusCode::INTERNAL_SERVER_ERROR,
-        message: "Post cache insertion failed!",
         log_level: Level::ERROR,
     };
     pub const BATCH_NOT_FOUND: CodeError = CodeError {
