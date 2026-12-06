@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use super::kcna_archive::{push_command, snapshot_command, validate_destination};
+use super::kcna_archive::{RemoteDirectory, push_command, snapshot_command, validate_destination};
 
 fn arguments(command: &std::process::Command) -> Vec<String> {
     command
@@ -64,7 +64,10 @@ fn destinations_that_rsync_or_a_shell_could_misread_are_rejected() {
         "user@host.example:~/dist/data/kcna_archive/",
         "/srv/site/data/kcna_archive/",
     ] {
-        assert!(validate_destination(accepted).is_ok(), "{accepted}");
+        assert!(
+            validate_destination(accepted, RemoteDirectory::Snapshot).is_ok(),
+            "{accepted}"
+        );
     }
     for rejected in [
         "",
@@ -74,6 +77,58 @@ fn destinations_that_rsync_or_a_shell_could_misread_are_rejected() {
         "host:dist/a b/",
         "host:dist/;rm/",
     ] {
-        assert!(validate_destination(rejected).is_err(), "{rejected}");
+        for directory in [RemoteDirectory::Snapshot, RemoteDirectory::Any] {
+            assert!(
+                validate_destination(rejected, directory).is_err(),
+                "{rejected}"
+            );
+        }
+    }
+}
+
+/// The push deletes whatever the snapshot does not contain, so a destination
+/// one path segment short must not reach rsync.
+#[test]
+fn destinations_outside_a_snapshot_directory_need_the_explicit_override() {
+    for misdirected in [
+        "host:dist/",
+        "/srv/site/",
+        "host:dist/data/kcna_archive_old/",
+        "kcna_archive:dist/",
+    ] {
+        let refusal = match validate_destination(misdirected, RemoteDirectory::Snapshot) {
+            Ok(()) => String::new(),
+            Err(error) => error.to_string(),
+        };
+        assert!(refusal.contains("--any-directory"), "{misdirected}");
+        assert!(
+            validate_destination(misdirected, RemoteDirectory::Any).is_ok(),
+            "{misdirected}"
+        );
+    }
+    // No override reaches a root, a home directory or a parent.
+    for unsafe_anywhere in [
+        "host:~/",
+        "host:/",
+        "/",
+        "host:dist/data/kcna_archive/../",
+        "host:./",
+    ] {
+        for directory in [RemoteDirectory::Snapshot, RemoteDirectory::Any] {
+            assert!(
+                validate_destination(unsafe_anywhere, directory).is_err(),
+                "{unsafe_anywhere}"
+            );
+        }
+    }
+    for accepted in [
+        "host:kcna_archive/",
+        "kcna_archive/",
+        "host:data/kcna_archive//",
+    ] {
+        assert!(
+            validate_destination(accepted, RemoteDirectory::Snapshot).is_ok(),
+            "{accepted}"
+        );
     }
 }
