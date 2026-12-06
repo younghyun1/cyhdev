@@ -1,71 +1,93 @@
-import {
-  Show,
-  createMemo,
-  createSignal,
-  onCleanup,
-  onSettled,
-} from "solid-js";
-import type {
-  DeleteProfilePictureResponse,
-  ProfilePictureHistoryItem,
-} from "../../generated";
+import { Show, createMemo, createSignal, onCleanup, onSettled } from "solid-js";
+import type { DeleteProfilePictureResponse } from "../../generated";
 import { authApi, userApi } from "../../services/all_api";
 import { uploadWithProgress } from "../../services/upload_with_progress";
 import { sessionUserUpdated, user } from "../../state/auth";
 import { t } from "../../state/i18n";
 import { pageStyles } from "../../styles/pageStyles";
 import ProfilePictureHistory from "./ProfilePictureHistory";
+import {
+  ALLOWED_PROFILE_PICTURE_TYPES,
+  type HistoryState,
+  IDLE_UPLOAD,
+  INITIAL_HISTORY,
+  type UploadState,
+  fileChosen,
+  fileRejected,
+  historyFailed,
+  historyLoaded,
+  historyReloading,
+  profilePictureProblem,
+  uploadFailed,
+  uploadPreviewUrl,
+  uploadProgressed,
+  uploadStarted,
+  uploadSucceeded,
+} from "./profilePictureState";
 
-const MAX_PROFILE_PICTURE_BYTES = 10 * 1024 * 1024;
-const MAX_PROFILE_PICTURE_HISTORY = 8;
-// Mirrors the server's image upload allowlist; each type selects one decoder.
-const ALLOWED_MIME_TYPES = new Set([
-  "image/png",
-  "image/jpeg",
-  "image/gif",
-  "image/webp",
-  "image/tiff",
-  "image/bmp",
-]);
+/** The file picker offers only what the server decodes. */
+const ACCEPTED_TYPES = ALLOWED_PROFILE_PICTURE_TYPES.join(",");
 
 export default function ProfilePicturePanel() {
-  const [profileImage, setProfileImage] = createSignal<File | null>(null);
-  const [uploading, setUploading] = createSignal(false);
-  const [uploadError, setUploadError] = createSignal<string | null>(null);
-  const [uploadSucceeded, setUploadSucceeded] = createSignal(false);
-  const [progress, setProgress] = createSignal(0);
-  const [profilePictureUrl, setProfilePictureUrl] = createSignal<string | null>(
-    user()?.user_profile_picture?.user_profile_picture_link ?? null,
-  );
-  const [previewUrl, setPreviewUrl] = createSignal<string | null>(null);
-  const [history, setHistory] = createSignal<
-    ReadonlyArray<ProfilePictureHistoryItem>
-  >([]);
-  const [maximumHistory, setMaximumHistory] = createSignal(
-    MAX_PROFILE_PICTURE_HISTORY,
-  );
-  const [historyLoading, setHistoryLoading] = createSignal(true);
-  const [historyError, setHistoryError] = createSignal<string | null>(null);
+  // Each state is also kept in a plain variable: a signal write becomes
+  // readable only after the next flush, and a transition must start from the
+  // latest state.
+  let currentUpload: UploadState = IDLE_UPLOAD;
+  const [upload, setUploadSignal] = createSignal<UploadState>(currentUpload);
+  let currentHistory: HistoryState = INITIAL_HISTORY;
+  const [history, setHistorySignal] = createSignal<HistoryState>(currentHistory);
+  let refreshGeneration = 0;
   let fileInput: HTMLInputElement | undefined;
 
-  const activeHistoryUrl = createMemo(
-    () => history().find((item) => item.is_active)?.object_url ?? null,
-  );
-  const replacePreview = (next: string | null) => {
-    setPreviewUrl((current) => {
-      if (current !== null) URL.revokeObjectURL(current);
-      return next;
-    });
+  // The only place the preview's object URL is released: whenever the upload
+  // state stops holding it, and when the panel goes away.
+  const setUpload = (next: UploadState) => {
+    if (next === currentUpload) return;
+    const previous = uploadPreviewUrl(currentUpload);
+    if (previous !== null && previous !== uploadPreviewUrl(next)) {
+      URL.revokeObjectURL(previous);
+    }
+    currentUpload = next;
+    setUploadSignal(() => next);
+  };
+  const setHistory = (next: HistoryState) => {
+    currentHistory = next;
+    setHistorySignal(() => next);
   };
 
   onCleanup(() => {
-    const current = previewUrl();
-    if (current !== null) URL.revokeObjectURL(current);
+    const preview = uploadPreviewUrl(currentUpload);
+    if (preview !== null) URL.revokeObjectURL(preview);
   });
 
-  const refreshProfileState = async () => {
-    setHistoryLoading(true);
-    setHistoryError(null);
+  const previewUrl = () => uploadPreviewUrl(upload());
+  const uploading = () => upload().kind === "uploading";
+  const progress = () => {
+    const state = upload();
+    return state.kind === "uploading" ? state.progress : 0;
+  };
+  const uploadError = () => {
+    const state = upload();
+    if (state.kind === "rejected") return state.message;
+    return state.kind === "selected" ? state.error : null;
+  };
+  const historyError = () => {
+    const state = history();
+    return state.kind === "failed" ? state.message : null;
+  };
+  const activeHistoryUrl = createMemo(
+    () => history().items.find((item) => item.is_active)?.object_url ?? null,
+  );
+
+  /**
+   * Reloads the stored pictures and the account. A failure is recorded in the
+   * history state and never thrown: the callers have already changed something
+   * on the server, and a failed reload must not be reported as a failed upload,
+   * selection, or deletion.
+   */
+  const refreshProfileState = async (): Promise<void> => {
+    const generation = ++refreshGeneration;
+    setHistory(historyReloading(currentHistory));
     try {
       const [historyResponse, meResponse] = await Promise.all([
         userApi.profilePictures(),
@@ -74,90 +96,87 @@ export default function ProfilePicturePanel() {
       if (!historyResponse.success || !meResponse.success || !meResponse.data) {
         throw new Error(t("profile.picture_history.load_failed"));
       }
-      setHistory(historyResponse.data.profile_pictures);
-      setMaximumHistory(
-        Math.min(
-          MAX_PROFILE_PICTURE_HISTORY,
+      // A later reload has started; its answer is the one to show.
+      if (generation !== refreshGeneration) return;
+      setHistory(
+        historyLoaded(
+          historyResponse.data.profile_pictures,
           historyResponse.data.maximum_profile_pictures,
         ),
       );
       sessionUserUpdated(meResponse.data);
-      setProfilePictureUrl(
-        meResponse.data.user_profile_picture?.user_profile_picture_link ?? null,
-      );
     } catch (caught: unknown) {
-      setHistoryError(
-        caught instanceof Error
-          ? caught.message
-          : t("profile.picture_history.load_failed"),
+      if (generation !== refreshGeneration) return;
+      setHistory(
+        historyFailed(
+          currentHistory,
+          caught instanceof Error
+            ? caught.message
+            : t("profile.picture_history.load_failed"),
+        ),
       );
-      throw caught;
-    } finally {
-      setHistoryLoading(false);
     }
   };
 
   onSettled(() => {
-    refreshProfileState().catch(() => {});
+    void refreshProfileState();
   });
 
   const handleFileChange = (event: Event) => {
     const target = event.currentTarget as HTMLInputElement;
     const file = target.files?.[0];
-    if (file === undefined) return;
-    setUploadError(null);
-    setUploadSucceeded(false);
-    if (file.size > MAX_PROFILE_PICTURE_BYTES) {
-      setProfileImage(null);
-      replacePreview(null);
-      setUploadError(t("profile.file_too_big"));
+    // Cleared so that choosing the same file again still fires a change event.
+    target.value = "";
+    if (file === undefined || currentUpload.kind === "uploading") return;
+    const problem = profilePictureProblem(file);
+    if (problem !== null) {
+      setUpload(
+        fileRejected(
+          currentUpload,
+          t(
+            problem === "too_big"
+              ? "profile.file_too_big"
+              : "profile.unsupported_image",
+          ),
+        ),
+      );
       return;
     }
-    if (!ALLOWED_MIME_TYPES.has(file.type)) {
-      setProfileImage(null);
-      replacePreview(null);
-      setUploadError(t("profile.unsupported_image"));
-      return;
-    }
-    setProfileImage(file);
-    replacePreview(URL.createObjectURL(file));
+    setUpload(fileChosen(currentUpload, file, URL.createObjectURL(file)));
   };
 
   const handleUpload = async () => {
-    const image = profileImage();
-    if (image === null) {
-      setUploadError(t("profile.select_image"));
-      return;
-    }
-    setUploading(true);
-    setUploadError(null);
-    setUploadSucceeded(false);
-    setProgress(0);
+    const started = uploadStarted(currentUpload);
+    if (started === currentUpload || started.kind !== "uploading") return;
+    setUpload(started);
     const formData = new FormData();
-    formData.append("profile_picture", image);
+    formData.append("profile_picture", started.file);
     try {
       const response = await uploadWithProgress<null>({
         url: "/api/user/upload-profile-picture",
         formData,
-        onProgress: setProgress,
+        onProgress: (percentage) =>
+          setUpload(uploadProgressed(currentUpload, percentage)),
       });
       if (!response.success) {
-        setUploadError(t("profile.upload_failed"));
+        setUpload(uploadFailed(currentUpload, t("profile.upload_failed")));
         return;
       }
-      await refreshProfileState();
-      setProfileImage(null);
-      replacePreview(null);
-      setUploadSucceeded(true);
     } catch (caught: unknown) {
-      setUploadError(
-        caught instanceof Error
-          ? caught.message
-          : t("profile.upload_unknown_error"),
+      setUpload(
+        uploadFailed(
+          currentUpload,
+          caught instanceof Error
+            ? caught.message
+            : t("profile.upload_unknown_error"),
+        ),
       );
-    } finally {
-      setUploading(false);
+      return;
     }
+    // The picture is stored. The preview stays until the reload has had its
+    // chance to supply the new active picture, so the old one does not flash.
+    await refreshProfileState();
+    setUpload(uploadSucceeded(currentUpload));
   };
 
   const selectProfilePicture = async (profilePictureId: string) => {
@@ -189,7 +208,7 @@ export default function ProfilePicturePanel() {
             src={
               previewUrl() ??
               activeHistoryUrl() ??
-              profilePictureUrl() ??
+              user()?.user_profile_picture?.user_profile_picture_link ??
               "/default-profile.png"
             }
             alt={t("profile.picture_alt")}
@@ -200,7 +219,7 @@ export default function ProfilePicturePanel() {
           <input
             ref={fileInput}
             type="file"
-            accept="image/*"
+            accept={ACCEPTED_TYPES}
             onChange={handleFileChange}
             class="hidden"
           />
@@ -215,8 +234,8 @@ export default function ProfilePicturePanel() {
             </button>
             <button
               type="button"
-              onClick={handleUpload}
-              disabled={uploading() || profileImage() === null}
+              onClick={() => void handleUpload()}
+              disabled={upload().kind !== "selected"}
               class={pageStyles.buttonPrimary}
             >
               {uploading() ? t("common.uploading") : t("common.upload")}
@@ -235,11 +254,13 @@ export default function ProfilePicturePanel() {
             </div>
           </Show>
           <Show when={uploadError()}>
-            <div class={`${pageStyles.alertError} mt-3`} role="alert">
-              {uploadError()}
-            </div>
+            {(message) => (
+              <div class={`${pageStyles.alertError} mt-3`} role="alert">
+                {message()}
+              </div>
+            )}
           </Show>
-          <Show when={uploadSucceeded()}>
+          <Show when={upload().kind === "uploaded"}>
             <div class={`${pageStyles.alertSuccess} mt-3`} aria-live="polite">
               {t("profile.upload_success")}
             </div>
@@ -247,9 +268,9 @@ export default function ProfilePicturePanel() {
         </div>
       </div>
       <ProfilePictureHistory
-        items={history()}
-        maximum={maximumHistory()}
-        loading={historyLoading()}
+        items={history().items}
+        maximum={history().maximum}
+        loading={history().kind === "loading"}
         loadError={historyError()}
         onSelect={selectProfilePicture}
         onDelete={deleteProfilePicture}
