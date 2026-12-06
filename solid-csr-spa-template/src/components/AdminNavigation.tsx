@@ -4,7 +4,7 @@ import {
   ADMIN_DEFAULT_HREF,
   ADMIN_TOP_BAR_ACTIVE_HREFS,
 } from "./admin/navigation";
-import { isAuthenticated, isSuperuser } from "../state/auth";
+import { latestAuthenticated, latestSuperuser } from "../state/auth";
 import { t } from "../state/i18n";
 
 type AdminNavigationProps = {
@@ -14,7 +14,7 @@ type AdminNavigationProps = {
 };
 
 export const canViewAdminNavigation = (): boolean =>
-  isAuthenticated() === true && isSuperuser() === true;
+  latestAuthenticated() === true && latestSuperuser() === true;
 
 const AdminNavigation: Component<AdminNavigationProps> = (props) => {
   const active = (): boolean =>

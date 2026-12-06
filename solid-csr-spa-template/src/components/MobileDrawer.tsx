@@ -1,5 +1,5 @@
 import { Show, type ParentComponent } from "solid-js";
-import { isAuthenticated, user } from "../state/auth";
+import { latestAuthenticated, latestUser } from "../state/auth";
 import { t } from "../state/i18n";
 import LanguageSelect from "./LanguageSelect";
 import { MobileDialog } from "./MobileDialog";
@@ -83,7 +83,7 @@ const MobileDrawer: ParentComponent<MobileDrawerProps> = (props) => (
       </section>
       <section class="mobile-drawer-section">
         <Show
-          when={isAuthenticated()}
+          when={latestAuthenticated()}
           fallback={
             <a
               class="mobile-drawer-action"
@@ -97,7 +97,7 @@ const MobileDrawer: ParentComponent<MobileDrawerProps> = (props) => (
           <div class="mobile-drawer-identity">
             <img
               src={
-                user()?.user_profile_picture?.user_profile_picture_link ||
+                latestUser()?.user_profile_picture?.user_profile_picture_link ||
                 "/default-profile.png"
               }
               alt={t("profile.picture_alt")}
@@ -105,8 +105,8 @@ const MobileDrawer: ParentComponent<MobileDrawerProps> = (props) => (
               height="40"
             />
             <span class="min-w-0">
-              <strong dir="auto">{user()?.user_info?.user_name}</strong>
-              <small dir="ltr">{user()?.user_info?.user_email}</small>
+              <strong dir="auto">{latestUser()?.user_info?.user_name}</strong>
+              <small dir="ltr">{latestUser()?.user_info?.user_email}</small>
             </span>
           </div>
           <a
