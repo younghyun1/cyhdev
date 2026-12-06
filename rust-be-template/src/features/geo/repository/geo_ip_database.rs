@@ -113,3 +113,7 @@ fn load_database(path: &Path) -> anyhow::Result<BTreeMap<IpRangeKey, IpEntry>> {
         })
         .collect())
 }
+
+#[cfg(test)]
+#[path = "geo_ip_database_layout_tests.rs"]
+mod layout_report;
