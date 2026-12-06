@@ -1,6 +1,4 @@
 use crate::errors::code_error::{CodeError, CodeErrorResp, code_err};
-use axum::http::StatusCode;
-use tracing::Level;
 
 use super::super::error::BlogError;
 
@@ -13,14 +11,6 @@ pub enum BlogOperation {
     VoteRescind,
 }
 
-const BLOG_VOTE_NOT_FOUND: CodeError = CodeError {
-    success: false,
-    error_code: 31,
-    http_status_code: StatusCode::NOT_FOUND,
-    message: "Blog vote does not exist!",
-    log_level: Level::INFO,
-};
-
 pub fn map_blog_error(error: BlogError, operation: BlogOperation) -> CodeErrorResp {
     let code = match &error {
         BlogError::Pool(_) => CodeError::POOL_ERROR,
@@ -29,7 +19,7 @@ pub fn map_blog_error(error: BlogError, operation: BlogOperation) -> CodeErrorRe
         BlogError::DuplicateTitle => CodeError::POST_TITLE_NOT_UNIQUE,
         BlogError::PostNotFound => CodeError::POST_NOT_FOUND,
         BlogError::CommentNotFound => CodeError::COMMENT_NOT_FOUND,
-        BlogError::VoteNotFound => BLOG_VOTE_NOT_FOUND,
+        BlogError::VoteNotFound => CodeError::BLOG_VOTE_NOT_FOUND,
         BlogError::InvalidInput => CodeError::INVALID_REQUEST,
         BlogError::Search(_) | BlogError::Task(_) => CodeError::DB_QUERY_ERROR,
         BlogError::WriteThrottled { .. } => CodeError::CONTENT_WRITE_THROTTLED,

@@ -81,4 +81,12 @@ impl CodeError {
         message: "Invalid request!",
         log_level: Level::INFO,
     };
+    /// A JSON body over its route's byte ceiling (`util::extract::bounded_json`).
+    pub const REQUEST_BODY_TOO_LARGE: CodeError = CodeError {
+        success: false,
+        error_code: 123,
+        http_status_code: StatusCode::PAYLOAD_TOO_LARGE,
+        message: "Request body is too large!",
+        log_level: Level::INFO,
+    };
 }
