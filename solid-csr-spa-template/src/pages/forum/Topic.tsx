@@ -1,4 +1,4 @@
-import { For, Show, createSignal, onSettled } from "solid-js";
+import { For, Show, createSignal, onSettled, untrack } from "solid-js";
 import { useParams } from "@solidjs/router";
 
 import ForumReplyComposer, {
@@ -24,8 +24,22 @@ import { createReplyFragmentFollower } from "./replyFragment";
 const REPLY_PAGE_SIZE = 50;
 const MAX_LOCAL_REPLIES = 500;
 
+/**
+ * One mount per topic. The router keeps this route's component when only the
+ * topic parameter changes, while the thread loads once per mount and every
+ * mutation names its topic. Keying on the parameter keeps the topic on screen
+ * and the topic a mutation is sent to the same one.
+ */
 export default function ForumTopicPage() {
   const params = useParams();
+  return (
+    <Show when={params.topic_id} keyed>
+      {(topicId) => <TopicThread topicId={topicId} />}
+    </Show>
+  );
+}
+
+function TopicThread(props: { readonly topicId: string }) {
   const [topic, setTopic] = createSignal<ForumTopic | null>(null);
   const [replies, setReplies] = createSignal<ReadonlyArray<ForumReply>>([]);
   const [replyCursor, setReplyCursor] = createSignal<ForumReplyCursor | null>(null);
@@ -36,7 +50,9 @@ export default function ForumTopicPage() {
   const [error, setError] = createSignal<string | null>(null);
   const [draft, setDraft] = createSignal("");
   let loadInFlight = false;
-  const topicId = () => params.topic_id ?? "";
+  // Fixed for this mount; the page remounts the thread for another topic.
+  const mountedTopicId = untrack(() => props.topicId);
+  const topicId = () => mountedTopicId;
   const own = (authorId: string) =>
     authorId !== "00000000-0000-0000-0000-000000000000" &&
     authorId === user()?.user_info?.user_id;

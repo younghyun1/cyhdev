@@ -97,17 +97,34 @@ function applyBlockDirections(root: HTMLElement): void {
     });
 }
 
+/**
+ * One mount per post. The router keeps this route's component when only the
+ * post parameter changes (a link from one post to another, Back and Forward),
+ * so the view is keyed on the parameter: votes, drafts, and comments written
+ * on one post are disposed with it and can neither show under the next post
+ * nor be sent to it.
+ */
 export default function PostViewPage() {
   const params = useParams();
+  return (
+    <Show when={params.post_id} keyed>
+      {(postKey) => <PostView postKey={postKey} />}
+    </Show>
+  );
+}
+
+function PostView(props: { readonly postKey: string }) {
   const navigate = useNavigate();
   // Route param: either a slug or a UUID. Used only to fetch the post; the
-  // read endpoint resolves both. Do not use this for mutations.
-  const routeKey = () => params.post_id;
+  // read endpoint resolves both. Do not use this for mutations. It is fixed
+  // for this mount; reading the live route parameter here would fetch the
+  // next post from the view that is about to be disposed.
+  const routeKey = () => props.postKey;
   // Canonical post UUID, resolved from the loaded post. All mutations (votes,
   // comments, delete) must use this: the comment/vote/delete endpoints parse
   // post_id strictly as a UUID and reject slugs. Falls back to the route key
   // before the post loads, but mutation UI is only reachable after load.
-  const postId = () => postResource()?.post.post_id ?? params.post_id;
+  const postId = () => postResource()?.post.post_id ?? props.postKey;
   const [postLoadError, setPostLoadError] = createSignal<string | null>(null);
   const [commentValue, setCommentValue] = createSignal("");
   const [commentLoading, setCommentLoading] = createSignal(false);

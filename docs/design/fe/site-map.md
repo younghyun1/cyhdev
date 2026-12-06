@@ -138,7 +138,7 @@ Paths are normalized from nested definitions in [routes.ts](../../../solid-csr-s
 | `/backend-stats` | Public | `pages/backend_stats.tsx` |
 | `/blog` | Public | `pages/posts/List.tsx` |
 | `/blog/new` | Signed in | `pages/posts/New.tsx` |
-| `/blog/:post_id` | Public | `pages/posts/View.tsx`; links may supply a slug |
+| `/blog/:post_id` | Public | `pages/posts/View.tsx`; links may supply a slug; the view remounts for each post |
 | `/blog/:post_id/edit` | Signed in | `pages/posts/Edit.tsx`; write permission still enforced separately |
 | `/forum` | Public | `pages/forum/List.tsx`; the active search is the `q` URL parameter |
 | `/forum/new` | Signed in | `pages/forum/New.tsx` |
