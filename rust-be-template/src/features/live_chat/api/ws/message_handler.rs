@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use super::{
     ConnectionContext, LIVE_CHAT_MAX_MESSAGE_CHARS,
-    event_budget::{BudgetDecision, ClientEventBudget, PING_FRAME_COST, event_cost},
+    event_budget::{BudgetDecision, ClientEventBudget, control_frame_cost, event_cost},
     protocol::{DecodedLiveChatClientEvent, decode_client_frame, send_error, send_event},
 };
 use crate::features::live_chat::service::cache::{LiveChatServerEvent, MessageRateDecision};
@@ -78,18 +78,19 @@ pub(super) async fn handle_client_frame(
     guard: &mut FrameGuard,
     message: Message,
 ) -> FrameOutcome {
-    match &message {
-        Message::Close(_) => return FrameOutcome::Close,
-        // Liveness only: the reader already moved the idle deadline.
-        Message::Pong(_) => return FrameOutcome::Continue,
-        // tungstenite queues the Pong reply itself; only meter the request.
-        Message::Ping(_) => {
-            return match guard.admit(context, PING_FRAME_COST).await {
-                Admission::Close => FrameOutcome::Close,
-                Admission::Admitted | Admission::Dropped => FrameOutcome::Continue,
-            };
-        }
-        Message::Text(_) | Message::Binary(_) => {}
+    if matches!(message, Message::Close(_)) {
+        return FrameOutcome::Close;
+    }
+    // Control frames need no handling here: tungstenite queues the Pong reply
+    // to a Ping, and the reader already moved the idle deadline for either
+    // one, so a Pong counts as liveness even when its budget is spent. They
+    // are only metered, which bounds the one frame type that would otherwise
+    // be read at wire speed without limit.
+    if let Some(cost) = control_frame_cost(&message) {
+        return match guard.admit(context, cost).await {
+            Admission::Close => FrameOutcome::Close,
+            Admission::Admitted | Admission::Dropped => FrameOutcome::Continue,
+        };
     }
     if let Some(user_id) = context.actor.user_id
         && context.service.cache.is_connected_user_disabled(user_id)
