@@ -98,6 +98,8 @@ cargo xtask backend                       # the development backend loads the sn
 cargo xtask kcna-snapshot-push host:dist/data/kcna_archive/
 ```
 
+The push deletes whatever the destination holds that is not part of the snapshot, so it refuses a destination whose last directory is not named `kcna_archive`. A server that keeps the snapshot under another name needs `--any-directory` after the destination.
+
 `verify` loads the snapshot the way the server does and logs its size, load time, and the timing of a fixed set of requests; it needs no database. After a push, a running server keeps its loaded copy until it restarts or an administrator presses Reload snapshot on the status page. A full rebuild of the 400,000-article corpus takes under a minute and an unchanged corpus a fraction of a second, so the snapshot can be refreshed after every collection.
 
 The section is one search over the whole archive. A query combines text, languages, sources, a date range, a category, and a sort order, and lives in the URL, so every view is a link. Without text it browses. A histogram shows matching documents per month and narrows the date range when dragged across. Results carry highlighted snippets and name every source that holds the article; the reader opens another language edition side by side and links the article at its source. Trends compares up to four terms over time and Status summarizes the corpus and the loaded snapshot. Result sets export as CSV or JSON Lines.
