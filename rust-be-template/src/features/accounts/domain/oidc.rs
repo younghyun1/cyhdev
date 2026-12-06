@@ -1,9 +1,8 @@
 //! Persistence-independent OpenID Connect account values.
 
 use uuid::Uuid;
-use zeroize::Zeroizing;
 
-use super::{account::SessionPrincipal, session::SessionToken};
+use super::{account::SessionPrincipal, role::RoleType, session::SessionToken};
 
 pub const MAX_OIDC_ISSUER_BYTES: usize = 1_024;
 pub const MAX_OIDC_SUBJECT_BYTES: usize = 255;
@@ -35,6 +34,9 @@ pub struct OidcAccount {
     pub is_email_verified: bool,
     pub country: i32,
     pub language: i32,
+    /// Read in the transaction that resolved the account; absent only for legacy rows
+    /// without a role assignment.
+    pub role: Option<RoleType>,
 }
 
 impl From<OidcAccount> for SessionPrincipal {
@@ -49,17 +51,21 @@ impl From<OidcAccount> for SessionPrincipal {
     }
 }
 
-/// Committed link with what the owner notice needs.
+/// Committed link with what the owner notice and the rotated session need.
 pub struct OidcLinkReceipt {
     pub principal: SessionPrincipal,
+    /// Read under the same account-row lock; absent only for legacy rows without a role.
+    pub role: Option<RoleType>,
     pub owner_email: String,
     /// False when the same issuer and subject were already linked and only refreshed.
     pub newly_linked: bool,
 }
 
-/// Credential snapshot used to confirm an unlink transaction.
-pub struct OidcUnlinkCandidate {
-    pub password_hash: Zeroizing<String>,
+/// Committed unlink with the authority for the rotated session.
+pub struct OidcUnlinkReceipt {
+    pub principal: SessionPrincipal,
+    /// Read under the same account-row lock; absent only for legacy rows without a role.
+    pub role: Option<RoleType>,
 }
 
 /// A successful OIDC account operation with a rotated browser session.

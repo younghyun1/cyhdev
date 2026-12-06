@@ -25,46 +25,11 @@ impl CodeError {
         message: "Failed to hash the password!",
         log_level: Level::ERROR,
     };
-    pub const EMAIL_MUST_BE_UNIQUE: CodeError = CodeError {
-        success: false,
-        error_code: 6,
-        http_status_code: StatusCode::BAD_REQUEST,
-        message: "Email address already exists!",
-        log_level: Level::INFO,
-    };
     pub const INVALID_EMAIL_VERIFICATION_TOKEN: CodeError = CodeError {
         success: false,
         error_code: 8,
         http_status_code: StatusCode::BAD_REQUEST,
         message: "Invalid email verification token!",
-        log_level: Level::INFO,
-    };
-    pub const EMAIL_VERIFICATION_TOKEN_EXPIRED: CodeError = CodeError {
-        success: false,
-        error_code: 9,
-        http_status_code: StatusCode::BAD_REQUEST,
-        message: "Email verification token has expired!",
-        log_level: Level::INFO,
-    };
-    pub const EMAIL_VERIFICATION_TOKEN_FABRICATED: CodeError = CodeError {
-        success: false,
-        error_code: 10,
-        http_status_code: StatusCode::BAD_REQUEST,
-        message: "Email verification token was fabricated; created_at was in the future!",
-        log_level: Level::ERROR,
-    };
-    pub const EMAIL_VERIFICATION_TOKEN_ALREADY_USED: CodeError = CodeError {
-        success: false,
-        error_code: 11,
-        http_status_code: StatusCode::BAD_REQUEST,
-        message: "Email verification token has already been used!",
-        log_level: Level::INFO,
-    };
-    pub const USER_EMAIL_ALREADY_VERIFIED: CodeError = CodeError {
-        success: false,
-        error_code: 12,
-        http_status_code: StatusCode::BAD_REQUEST,
-        message: "User email is already verified!",
         log_level: Level::INFO,
     };
     pub const PASSWORD_INVALID: CodeError = CodeError {
@@ -81,39 +46,11 @@ impl CodeError {
         message: "User not found!",
         log_level: Level::INFO,
     };
-    pub const WRONG_PW: CodeError = CodeError {
-        success: false,
-        error_code: 15,
-        http_status_code: StatusCode::UNAUTHORIZED,
-        message: "Incorrect password!",
-        log_level: Level::INFO,
-    };
     pub const COULD_NOT_VERIFY_PW: CodeError = CodeError {
         success: false,
         error_code: 16,
         http_status_code: StatusCode::INTERNAL_SERVER_ERROR,
         message: "Wrong password!",
-        log_level: Level::INFO,
-    };
-    pub const PASSWORD_RESET_TOKEN_FABRICATED: CodeError = CodeError {
-        success: false,
-        error_code: 19,
-        http_status_code: StatusCode::BAD_REQUEST,
-        message: "Password reset token was fabricated; created_at was in the future!",
-        log_level: Level::ERROR,
-    };
-    pub const PASSWORD_RESET_TOKEN_ALREADY_USED: CodeError = CodeError {
-        success: false,
-        error_code: 20,
-        http_status_code: StatusCode::BAD_REQUEST,
-        message: "Password reset token has already been used!",
-        log_level: Level::INFO,
-    };
-    pub const PASSWORD_RESET_TOKEN_EXPIRED: CodeError = CodeError {
-        success: false,
-        error_code: 21,
-        http_status_code: StatusCode::BAD_REQUEST,
-        message: "Password reset token has expired!",
         log_level: Level::INFO,
     };
     pub const UNAUTHORIZED_ACCESS: CodeError = CodeError {

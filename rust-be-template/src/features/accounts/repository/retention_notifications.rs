@@ -17,7 +17,8 @@ use crate::{
         },
         error::AccountError,
         repository::{
-            account_repository::AccountRepository, sql_enums::StoredRetentionNotificationStage,
+            account_repository::AccountRepository, lifecycle_state::retained_at,
+            sql_enums::StoredRetentionNotificationStage,
         },
     },
     schema::{account_retention_notifications, deleted_account_retention, users},
@@ -118,9 +119,7 @@ impl AccountRepository {
                                 .or(account_retention_notifications::account_retention_notification_claim_expires_at
                                     .le(now.to_diesel())),
                         )
-                        .filter(users::user_deleted_at.is_not_null())
-                        .filter(users::user_hard_purged_at.is_null())
-                        .filter(users::user_purge_after.gt(now.to_diesel()))
+                        .filter(retained_at(now.to_diesel()))
                         .select((
                             account_retention_notifications::account_retention_notification_id,
                             account_retention_notifications::account_retention_notification_stage,
@@ -235,9 +234,7 @@ impl AccountRepository {
                 account_retention_notifications::account_retention_notification_cancelled_at
                     .is_null(),
             )
-            .filter(users::user_deleted_at.is_not_null())
-            .filter(users::user_hard_purged_at.is_null())
-            .filter(users::user_purge_after.gt(now.to_diesel()))
+            .filter(retained_at(now.to_diesel()))
             .select((
                 account_retention_notifications::account_retention_notification_id,
                 account_retention_notifications::account_retention_notification_stage,

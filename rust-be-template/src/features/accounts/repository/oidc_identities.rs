@@ -10,13 +10,14 @@ use zeroize::Zeroizing;
 use crate::{
     features::accounts::{
         domain::{
-            account::SessionPrincipal,
-            oidc::{OidcAccount, OidcIdentityClaims, OidcLinkReceipt, OidcUnlinkCandidate},
+            account::PasswordSnapshot,
+            oidc::{OidcAccount, OidcIdentityClaims, OidcLinkReceipt, OidcUnlinkReceipt},
         },
         error::AccountError,
         repository::{
             account_repository::AccountRepository,
             oidc_records::{NewOidcIdentityRecord, OidcAccountRecord, OidcLoginRecord},
+            roles::assigned_role,
         },
     },
     schema::{account_oidc_identities, users},
@@ -38,6 +39,9 @@ impl AccountRepository {
     }
 
     /// Resolves login authority only by the provider's stable issuer and subject pair.
+    ///
+    /// The role is read under the account-row lock this transaction already holds, so the
+    /// service needs no second locking transaction before it creates the session.
     pub async fn oidc_account_for_login(
         &self,
         identity: &OidcIdentityClaims,
@@ -86,7 +90,8 @@ impl AccountRepository {
                 ))
                 .execute(&mut *connection)
                 .await?;
-                Ok(Some(record.into()))
+                let role = assigned_role(connection, record.user_id()).await?;
+                Ok(Some(record.into_account(role)))
             })
             .await
     }
@@ -101,6 +106,7 @@ impl AccountRepository {
         connection
             .transaction::<OidcLinkReceipt, AccountError, _>(async move |connection| {
                 let account = lock_verified_account(connection, user_id).await?;
+                let role = assigned_role(connection, user_id).await?;
                 let owner_email = account.user_email.clone();
                 let existing = account_oidc_identities::table
                     .filter(account_oidc_identities::account_oidc_identity_user_id.eq(user_id))
@@ -133,6 +139,7 @@ impl AccountRepository {
                     .await?;
                     return Ok(OidcLinkReceipt {
                         principal: account.into(),
+                        role,
                         owner_email,
                         newly_linked: false,
                     });
@@ -152,6 +159,7 @@ impl AccountRepository {
                 match result {
                     Ok(_) => Ok(OidcLinkReceipt {
                         principal: account.into(),
+                        role,
                         owner_email,
                         newly_linked: true,
                     }),
@@ -161,11 +169,13 @@ impl AccountRepository {
             .await
     }
 
+    /// Loads the password hash to confirm before an unlink, only when the link exists and
+    /// a local password remains as another way to sign in.
     pub async fn oidc_unlink_candidate(
         &self,
         user_id: Uuid,
         issuer: &str,
-    ) -> Result<OidcUnlinkCandidate, AccountError> {
+    ) -> Result<PasswordSnapshot, AccountError> {
         let mut connection = self.connection().await?;
         let password_hash = users::table
             .inner_join(account_oidc_identities::table)
@@ -182,7 +192,7 @@ impl AccountRepository {
         if password_hash.is_empty() {
             return Err(AccountError::OidcAnotherLoginRequired);
         }
-        Ok(OidcUnlinkCandidate {
+        Ok(PasswordSnapshot {
             password_hash: Zeroizing::new(password_hash),
         })
     }
@@ -192,10 +202,10 @@ impl AccountRepository {
         user_id: Uuid,
         issuer: &str,
         expected_password_hash: &str,
-    ) -> Result<SessionPrincipal, AccountError> {
+    ) -> Result<OidcUnlinkReceipt, AccountError> {
         let mut connection = self.connection().await?;
         connection
-            .transaction::<SessionPrincipal, AccountError, _>(async move |connection| {
+            .transaction::<OidcUnlinkReceipt, AccountError, _>(async move |connection| {
                 let account = lock_verified_account(connection, user_id).await?;
                 if account.user_password_hash.is_empty() {
                     return Err(AccountError::OidcAnotherLoginRequired);
@@ -213,7 +223,11 @@ impl AccountRepository {
                 if deleted == 0 {
                     return Err(AccountError::OidcIdentityNotFound);
                 }
-                Ok(account.into())
+                let role = assigned_role(connection, user_id).await?;
+                Ok(OidcUnlinkReceipt {
+                    principal: account.into(),
+                    role,
+                })
             })
             .await
     }

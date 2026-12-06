@@ -81,7 +81,7 @@ pub async fn oidc_callback(
         Err(error) => {
             tracing::warn!(
                 event = "oidc_callback_rejected",
-                error = %error,
+                error = %error.diagnostic(),
                 "OpenID Connect callback rejected"
             );
             return Ok(failure_redirect(public_origin.as_str(), None));
@@ -98,7 +98,7 @@ pub async fn oidc_callback(
                 Err(error) => {
                     tracing::warn!(
                         event = "oidc_login_rejected",
-                        error = %error,
+                        error = %error.diagnostic(),
                         "OpenID Connect login rejected"
                     );
                     return Ok(failure_redirect(public_origin.as_str(), None));

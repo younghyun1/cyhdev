@@ -7,7 +7,9 @@
 use std::fmt;
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use jiff::Timestamp;
 use sha2::{Digest, Sha256};
+use uuid::Uuid;
 use zeroize::Zeroizing;
 
 pub const CAPABILITY_SECRET_BYTES: usize = 32;
@@ -76,6 +78,62 @@ impl fmt::Debug for CapabilityDigest {
     }
 }
 
+/// Stored state of one emailed capability, read before it is consumed.
+///
+/// Password-reset and email-verification rows have the same shape and the same validity
+/// rules, so both flows read this value and ask it one question.
+#[derive(Debug, Clone)]
+pub struct CapabilityTokenState {
+    pub token_id: Uuid,
+    pub user_id: Uuid,
+    pub created_at: Timestamp,
+    pub expires_at: Timestamp,
+    pub used_at: Option<Timestamp>,
+}
+
+impl CapabilityTokenState {
+    /// Why this capability cannot be consumed at `now`, or `None` when it can.
+    ///
+    /// Prior use is reported before the time window, so a consumed token reads the same
+    /// before and after it expires.
+    pub fn rejection_at(&self, now: Timestamp) -> Option<CapabilityRejection> {
+        if self.used_at.is_some() {
+            Some(CapabilityRejection::AlreadyUsed)
+        } else if self.created_at > now {
+            Some(CapabilityRejection::NotYetValid)
+        } else if self.expires_at < now {
+            Some(CapabilityRejection::Expired)
+        } else {
+            None
+        }
+    }
+}
+
+/// Why a submitted capability was refused.
+///
+/// The reason is for logs and tests. Every reason maps to the same public response, because
+/// telling a caller which one applied would reveal whether a guessed token ever existed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CapabilityRejection {
+    /// Malformed, unknown, or replaced by a newer capability.
+    NotFound,
+    AlreadyUsed,
+    /// The stored creation time is in the future, which no issued capability has.
+    NotYetValid,
+    Expired,
+}
+
+impl fmt::Display for CapabilityRejection {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::NotFound => "not found",
+            Self::AlreadyUsed => "already used",
+            Self::NotYetValid => "creation time is in the future",
+            Self::Expired => "expired",
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -105,6 +163,43 @@ mod tests {
         let mut noncanonical = "A".repeat(CAPABILITY_TOKEN_LENGTH - 1);
         noncanonical.push('B');
         assert!(CapabilityDigest::from_submitted(&noncanonical).is_none());
+    }
+
+    fn state(created_at: Timestamp, expires_at: Timestamp, used: bool) -> CapabilityTokenState {
+        CapabilityTokenState {
+            token_id: Uuid::from_u128(1),
+            user_id: Uuid::from_u128(2),
+            created_at,
+            expires_at,
+            used_at: used.then_some(created_at),
+        }
+    }
+
+    #[test]
+    fn rejection_follows_use_then_the_validity_window() {
+        let now = Timestamp::UNIX_EPOCH + jiff::SignedDuration::from_hours(48);
+        let hour = jiff::SignedDuration::from_hours(1);
+        let live = state(now - hour, now + hour, false);
+        assert_eq!(live.rejection_at(now), None);
+        // The window is inclusive at both ends.
+        assert_eq!(state(now, now, false).rejection_at(now), None);
+        assert_eq!(
+            state(now - hour, now + hour, true).rejection_at(now),
+            Some(CapabilityRejection::AlreadyUsed)
+        );
+        assert_eq!(
+            state(now + hour, now + hour * 2, false).rejection_at(now),
+            Some(CapabilityRejection::NotYetValid)
+        );
+        assert_eq!(
+            state(now - hour * 2, now - hour, false).rejection_at(now),
+            Some(CapabilityRejection::Expired)
+        );
+        // A consumed token stays "already used" after it also expires.
+        assert_eq!(
+            state(now - hour * 2, now - hour, true).rejection_at(now),
+            Some(CapabilityRejection::AlreadyUsed)
+        );
     }
 
     #[test]

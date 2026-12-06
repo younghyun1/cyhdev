@@ -5,7 +5,10 @@ use diesel_async::RunQueryDsl;
 use uuid::Uuid;
 
 use crate::{
-    features::accounts::{authorization_error::AuthorizationError, domain::role::RoleType},
+    features::accounts::{
+        authorization_error::AuthorizationError, domain::role::RoleType,
+        repository::lifecycle_state::not_deleted,
+    },
     schema::{user_roles, users},
 };
 
@@ -22,8 +25,7 @@ pub(super) async fn ensure_current_younghyun(
         .inner_join(users::table)
         .filter(user_roles::user_id.eq(actor_user_id))
         .filter(user_roles::role_id.eq(RoleType::Younghyun.id()))
-        .filter(users::user_deleted_at.is_null())
-        .filter(users::user_hard_purged_at.is_null());
+        .filter(not_deleted());
     let allowed = diesel::select(exists(current))
         .get_result::<bool>(&mut *connection)
         .await?;
@@ -58,8 +60,7 @@ pub(super) async fn lock_active_younghyun_assignments(
     user_roles::table
         .inner_join(users::table)
         .filter(user_roles::role_id.eq(RoleType::Younghyun.id()))
-        .filter(users::user_deleted_at.is_null())
-        .filter(users::user_hard_purged_at.is_null())
+        .filter(not_deleted())
         .order(user_roles::user_id.asc())
         .select(user_roles::user_id)
         .for_update()

@@ -9,7 +9,7 @@ use rust_be_template::{
     features::accounts::{
         domain::{
             account::{SessionPrincipal, SignupOutcome},
-            capability_token::CapabilityDigest,
+            capability_token::{CapabilityDigest, CapabilityRejection},
             role::RoleType,
             session::SessionToken,
         },
@@ -61,7 +61,7 @@ fn email_verification_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
             .verify_email(&consumed.verification_token)
             .await
         {
-            Err(AccountError::EmailVerificationTokenAlreadyUsed) => {}
+            Err(AccountError::EmailVerificationRejected(CapabilityRejection::AlreadyUsed)) => {}
             Err(error) => return Err(Box::new(error) as BoxError),
             Ok(_) => return require(false, "consumed verification token was accepted twice"),
         }
@@ -102,7 +102,7 @@ fn email_verification_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
             .verify_email(&expired.verification_token)
             .await
         {
-            Err(AccountError::EmailVerificationTokenExpired) => {}
+            Err(AccountError::EmailVerificationRejected(CapabilityRejection::Expired)) => {}
             Err(error) => return Err(Box::new(error) as BoxError),
             Ok(_) => return require(false, "expired verification token was accepted"),
         }
@@ -111,7 +111,9 @@ fn email_verification_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
             .verify_email(&fabricated.verification_token)
             .await
         {
-            Err(AccountError::EmailVerificationTokenFabricated) => Ok(()),
+            Err(AccountError::EmailVerificationRejected(CapabilityRejection::NotYetValid)) => {
+                Ok(())
+            }
             Err(error) => Err(Box::new(error) as BoxError),
             Ok(_) => require(false, "future-created verification token was accepted"),
         }
@@ -123,7 +125,9 @@ fn digest_of(token: &str) -> TestResult<CapabilityDigest> {
         Some(digest) => Ok(digest),
         None => {
             require(false, "fixture issued a non-canonical verification token")?;
-            Err(Box::new(AccountError::EmailVerificationTokenNotFound) as BoxError)
+            Err(Box::new(AccountError::EmailVerificationRejected(
+                CapabilityRejection::NotFound,
+            )) as BoxError)
         }
     }
 }
@@ -157,7 +161,7 @@ fn duplicate_signup_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
             "replacing the unverified account left its session alive",
         )?;
         match context.accounts.verify_email(&squatter_token).await {
-            Err(AccountError::EmailVerificationTokenNotFound) => {}
+            Err(AccountError::EmailVerificationRejected(CapabilityRejection::NotFound)) => {}
             Err(error) => return Err(Box::new(error) as BoxError),
             Ok(_) => return require(false, "replaced verification token still verified"),
         }

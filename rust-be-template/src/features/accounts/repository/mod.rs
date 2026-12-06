@@ -9,6 +9,7 @@ pub mod forum_authority;
 mod geography;
 pub mod hard_purge;
 pub mod lifecycle;
+mod lifecycle_state;
 pub mod media_cleanup;
 pub mod media_cleanup_ledger;
 mod media_cleanup_records;

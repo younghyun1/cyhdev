@@ -9,10 +9,9 @@ use uuid::Uuid;
 use crate::{
     features::accounts::{
         domain::account::{
-            EmailVerificationReceipt, EmailVerificationToken, PasswordResetReceipt,
-            PasswordResetRequestReceipt, PasswordResetToken,
+            EmailVerificationReceipt, PasswordResetReceipt, PasswordResetRequestReceipt,
         },
-        domain::capability_token::CapabilityDigest,
+        domain::capability_token::{CapabilityDigest, CapabilityTokenState},
         error::AccountError,
         repository::{
             account_repository::AccountRepository,
@@ -80,7 +79,7 @@ impl AccountRepository {
     pub async fn password_reset_token(
         &self,
         digest: &CapabilityDigest,
-    ) -> Result<Option<PasswordResetToken>, AccountError> {
+    ) -> Result<Option<CapabilityTokenState>, AccountError> {
         let mut connection = self.connection().await?;
         password_reset_tokens::table
             .filter(password_reset_tokens::password_reset_token_hash.eq(digest.as_bytes()))
@@ -94,7 +93,7 @@ impl AccountRepository {
 
     pub async fn consume_password_reset_token(
         &self,
-        token: &PasswordResetToken,
+        token: &CapabilityTokenState,
         consumed_at: Timestamp,
         password_hash: &str,
     ) -> Result<PasswordResetReceipt, AccountError> {
@@ -156,7 +155,7 @@ impl AccountRepository {
     pub async fn email_verification_token(
         &self,
         digest: &CapabilityDigest,
-    ) -> Result<Option<EmailVerificationToken>, AccountError> {
+    ) -> Result<Option<CapabilityTokenState>, AccountError> {
         let mut connection = self.connection().await?;
         email_verification_tokens::table
             .filter(email_verification_tokens::email_verification_token_hash.eq(digest.as_bytes()))
@@ -170,7 +169,7 @@ impl AccountRepository {
 
     pub async fn consume_email_verification_token(
         &self,
-        token: &EmailVerificationToken,
+        token: &CapabilityTokenState,
         verified_at: Timestamp,
     ) -> Result<EmailVerificationReceipt, AccountError> {
         let mut connection = self.connection().await?;

@@ -83,12 +83,11 @@ pub async fn verify_user_email(
     }
 }
 
+/// Maps every refused verification capability to one public response; the reason stays
+/// in the log.
 fn map_verification_error(error: AccountError) -> CodeErrorResp {
     match error {
-        AccountError::EmailVerificationTokenNotFound
-        | AccountError::EmailVerificationTokenExpired
-        | AccountError::EmailVerificationTokenFabricated
-        | AccountError::EmailVerificationTokenAlreadyUsed
+        AccountError::EmailVerificationRejected(_)
         | AccountError::TokenAlreadyConsumed
         | AccountError::EmailAlreadyVerified => {
             code_err(CodeError::INVALID_EMAIL_VERIFICATION_TOKEN, error)
@@ -102,19 +101,25 @@ mod tests {
     use axum::http::StatusCode;
 
     use super::map_verification_error;
-    use crate::{errors::code_error::CodeError, features::accounts::error::AccountError};
+    use crate::{
+        errors::code_error::CodeError,
+        features::accounts::{domain::capability_token::CapabilityRejection, error::AccountError},
+    };
 
     #[test]
     fn public_token_failures_share_one_response_contract() {
         for error in [
-            AccountError::EmailVerificationTokenNotFound,
-            AccountError::EmailVerificationTokenExpired,
-            AccountError::EmailVerificationTokenFabricated,
-            AccountError::EmailVerificationTokenAlreadyUsed,
+            AccountError::EmailVerificationRejected(CapabilityRejection::NotFound),
+            AccountError::EmailVerificationRejected(CapabilityRejection::Expired),
+            AccountError::EmailVerificationRejected(CapabilityRejection::NotYetValid),
+            AccountError::EmailVerificationRejected(CapabilityRejection::AlreadyUsed),
             AccountError::TokenAlreadyConsumed,
             AccountError::EmailAlreadyVerified,
         ] {
+            let reason = error.to_string();
             let response = map_verification_error(error);
+            // The reason is kept for the log and never reaches the response body.
+            assert_eq!(response.error_message, reason);
             assert_eq!(
                 response.error_code,
                 CodeError::INVALID_EMAIL_VERIFICATION_TOKEN.error_code

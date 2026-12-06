@@ -1,18 +1,17 @@
 //! Transactional account tombstoning and retained-identity purge.
 
-use diesel::{ExpressionMethods, OptionalExtension, QueryDsl};
+use diesel::{ExpressionMethods, OptionalExtension, QueryDsl, SelectableHelper};
 use diesel_async::{AsyncConnection, RunQueryDsl};
 use jiff::Timestamp;
 use jiff_diesel::ToDiesel;
 use uuid::Uuid;
-use zeroize::Zeroizing;
 
 use crate::{
     features::accounts::{
         domain::{
             account::DELETED_USER_DISPLAY_NAME,
             lifecycle::{
-                AccountDeletionCandidate, RetainedAccountIdentity, SYSTEM_ACTOR_USER_ID,
+                AccountLifecycle, RetainedAccountIdentity, SYSTEM_ACTOR_USER_ID,
                 SoftDeleteAccountReceipt, TombstoneIdentity,
             },
             retention_notifications::RetentionNotificationSchedule,
@@ -21,6 +20,7 @@ use crate::{
         repository::{
             account_repository::AccountRepository,
             authorization_guard::lock_active_younghyun_assignments,
+            lifecycle_state::AccountLifecycleRecord,
             retention_notifications::insert_retention_notification_schedule,
         },
     },
@@ -32,42 +32,8 @@ use crate::{
 };
 
 impl AccountRepository {
-    /// Loads active credential state for self-service deletion confirmation.
-    pub async fn account_deletion_candidate(
-        &self,
-        user_id: Uuid,
-    ) -> Result<AccountDeletionCandidate, AccountError> {
-        let mut connection = self.connection().await?;
-        let record = users::table
-            .filter(users::user_id.eq(user_id))
-            .select((
-                users::user_password_hash,
-                users::user_is_system_actor,
-                users::user_deleted_at,
-            ))
-            .first::<(String, bool, Option<jiff_diesel::Timestamp>)>(&mut connection)
-            .await
-            .optional()
-            .map_err(AccountError::Query)?;
-        let (password_hash, is_system_actor, deleted_at) = match record {
-            Some(record) => record,
-            None => return Err(AccountError::AccountNotFound),
-        };
-        if is_system_actor {
-            return Err(AccountError::SystemActorProtected);
-        }
-        if deleted_at.is_some() {
-            return Err(AccountError::AccountAlreadyDeleted);
-        }
-
-        Ok(AccountDeletionCandidate {
-            user_id,
-            password_hash: Zeroizing::new(password_hash),
-            is_system_actor,
-        })
-    }
-
-    /// Retains private identity and anonymizes the live account row atomically.
+    /// Moves an `Active` account to `Retained`: private identity is copied aside and the
+    /// live row is anonymized, atomically.
     pub async fn soft_delete_account(
         &self,
         user_id: Uuid,
@@ -86,45 +52,38 @@ impl AccountRepository {
                 let locked_identity = users::table
                     .filter(users::user_id.eq(user_id))
                     .select((
-                        users::user_name,
-                        users::user_email,
-                        users::user_country,
-                        users::user_language,
-                        users::user_subdivision,
-                        users::user_password_hash,
-                        users::user_is_system_actor,
-                        users::user_deleted_at,
+                        (
+                            users::user_name,
+                            users::user_email,
+                            users::user_country,
+                            users::user_language,
+                            users::user_subdivision,
+                            users::user_password_hash,
+                        ),
+                        AccountLifecycleRecord::as_select(),
                     ))
                     .for_update()
                     .first::<(
-                        String,
-                        String,
-                        i32,
-                        i32,
-                        Option<i32>,
-                        String,
-                        bool,
-                        Option<jiff_diesel::Timestamp>,
+                        (String, String, i32, i32, Option<i32>, String),
+                        AccountLifecycleRecord,
                     )>(&mut *connection)
                     .await
-                    .optional()?
-                    .ok_or(AccountError::AccountNotFound)?;
-                let (
-                    user_name,
-                    email,
-                    country,
-                    language,
-                    subdivision,
-                    stored_password_hash,
-                    is_system_actor,
-                    existing_deleted_at,
-                ) = locked_identity;
-                if is_system_actor {
-                    return Err(AccountError::SystemActorProtected);
+                    .optional()?;
+                let (identity, lifecycle) = match locked_identity {
+                    Some(locked_identity) => locked_identity,
+                    None => return Err(AccountError::AccountNotFound),
+                };
+                match lifecycle.decode()? {
+                    AccountLifecycle::Active => {}
+                    AccountLifecycle::SystemActor => {
+                        return Err(AccountError::SystemActorProtected);
+                    }
+                    AccountLifecycle::Retained { .. } | AccountLifecycle::HardPurged { .. } => {
+                        return Err(AccountError::AccountAlreadyDeleted);
+                    }
                 }
-                if existing_deleted_at.is_some() {
-                    return Err(AccountError::AccountAlreadyDeleted);
-                }
+                let (user_name, email, country, language, subdivision, stored_password_hash) =
+                    identity;
                 if stored_password_hash != expected_password_hash {
                     return Err(AccountError::AccountChanged);
                 }
@@ -173,7 +132,7 @@ impl AccountRepository {
                 anonymize_photograph_locations(connection, user_id).await?;
 
                 let tombstone = TombstoneIdentity::for_retention_id(retention_id);
-                let (persisted_deleted_at, persisted_purge_after) =
+                let persisted_lifecycle =
                     diesel::update(users::table.filter(users::user_id.eq(user_id)))
                         .set((
                             users::user_name.eq(tombstone.user_name),
@@ -188,18 +147,22 @@ impl AccountRepository {
                             users::user_purge_after.eq(purge_after.to_diesel()),
                             users::user_hard_purged_at.eq(Option::<Timestamp>::None.to_diesel()),
                         ))
-                        .returning((users::user_deleted_at, users::user_purge_after))
-                        .get_result::<(
-                            jiff_diesel::NullableTimestamp,
-                            jiff_diesel::NullableTimestamp,
-                        )>(&mut *connection)
+                        .returning(AccountLifecycleRecord::as_returning())
+                        .get_result::<AccountLifecycleRecord>(&mut *connection)
                         .await?;
-                let persisted_deleted_at = persisted_deleted_at
-                    .to_jiff()
-                    .ok_or(AccountError::AccountChanged)?;
-                let persisted_purge_after = persisted_purge_after
-                    .to_jiff()
-                    .ok_or(AccountError::AccountChanged)?;
+                // The receipt reports what the row now holds, which must be `Retained`.
+                let (persisted_deleted_at, persisted_purge_after) =
+                    match persisted_lifecycle.decode()? {
+                        AccountLifecycle::Retained {
+                            deleted_at,
+                            purge_after,
+                        } => (deleted_at, purge_after),
+                        AccountLifecycle::SystemActor
+                        | AccountLifecycle::Active
+                        | AccountLifecycle::HardPurged { .. } => {
+                            return Err(AccountError::AccountChanged);
+                        }
+                    };
 
                 insert_retention_notification_schedule(
                     connection,

@@ -13,6 +13,11 @@ pub(super) enum AccountMutation {
 }
 
 /// Converts an account boundary error into the public HTTP error envelope.
+///
+/// This is the fallback for every handler, so each arm must be safe for any route: token
+/// state, email existence, and a wrong confirmation password map to the same generic
+/// responses their dedicated mappers use. The log detail carries the cause chain; it is
+/// never serialized.
 pub(super) fn map_account_error(error: AccountError, mutation: AccountMutation) -> CodeErrorResp {
     let code = match &error {
         AccountError::Pool(_) => CodeError::POOL_ERROR,
@@ -21,7 +26,7 @@ pub(super) fn map_account_error(error: AccountError, mutation: AccountMutation) 
             AccountMutation::Insert => CodeError::DB_INSERTION_ERROR,
             AccountMutation::Update => CodeError::DB_UPDATE_ERROR,
         },
-        AccountError::DuplicateEmail(_) => CodeError::EMAIL_MUST_BE_UNIQUE,
+        AccountError::DuplicateEmail(_) => CodeError::ACCOUNT_IDENTITY_UNAVAILABLE,
         AccountError::DuplicateUserName(_) | AccountError::UserNameUnavailable => {
             CodeError::USER_NAME_INVALID
         }
@@ -47,30 +52,22 @@ pub(super) fn map_account_error(error: AccountError, mutation: AccountMutation) 
         AccountError::SystemActorMissing
         | AccountError::RetainedIdentityMissing
         | AccountError::RetentionScheduleOverflow
+        | AccountError::InvalidLifecycleState
         | AccountError::ProfileCleanupCountOverflow => CodeError::DB_QUERY_ERROR,
-        AccountError::EmailVerificationTokenNotFound => CodeError::INVALID_EMAIL_VERIFICATION_TOKEN,
-        AccountError::PasswordResetTokenNotFound => CodeError::DB_QUERY_ERROR,
+        AccountError::EmailVerificationRejected(_) | AccountError::EmailAlreadyVerified => {
+            CodeError::INVALID_EMAIL_VERIFICATION_TOKEN
+        }
+        AccountError::PasswordResetRejected(_) => CodeError::PASSWORD_RESET_REJECTED,
         AccountError::TokenAlreadyConsumed => CodeError::INVALID_REQUEST,
         AccountError::CapabilityEntropy(_) => CodeError::DB_INSERTION_ERROR,
-        AccountError::EmailAlreadyVerified => CodeError::USER_EMAIL_ALREADY_VERIFIED,
         AccountError::InvalidEmail => CodeError::EMAIL_INVALID,
         AccountError::InvalidUserName => CodeError::USER_NAME_INVALID,
         AccountError::InvalidAccountGeography => CodeError::INVALID_REQUEST,
         AccountError::InvalidPassword => CodeError::PASSWORD_INVALID,
-        AccountError::WrongPassword => CodeError::WRONG_PW,
+        AccountError::WrongPassword => CodeError::ACCOUNT_PASSWORD_CONFIRMATION_FAILED,
         AccountError::PasswordWorkSaturated { .. } => CodeError::AUTH_THROTTLED,
         AccountError::PasswordHash(_) => CodeError::COULD_NOT_HASH_PW,
         AccountError::PasswordVerification(_) => CodeError::COULD_NOT_VERIFY_PW,
-        AccountError::EmailVerificationTokenExpired => CodeError::EMAIL_VERIFICATION_TOKEN_EXPIRED,
-        AccountError::EmailVerificationTokenFabricated => {
-            CodeError::EMAIL_VERIFICATION_TOKEN_FABRICATED
-        }
-        AccountError::EmailVerificationTokenAlreadyUsed => {
-            CodeError::EMAIL_VERIFICATION_TOKEN_ALREADY_USED
-        }
-        AccountError::PasswordResetTokenExpired => CodeError::PASSWORD_RESET_TOKEN_EXPIRED,
-        AccountError::PasswordResetTokenFabricated => CodeError::PASSWORD_RESET_TOKEN_FABRICATED,
-        AccountError::PasswordResetTokenAlreadyUsed => CodeError::PASSWORD_RESET_TOKEN_ALREADY_USED,
         AccountError::SessionEntropy(_) | AccountError::SessionTokenCollision => {
             CodeError::SESSION_CREATION_FAILED
         }
@@ -91,7 +88,7 @@ pub(super) fn map_account_error(error: AccountError, mutation: AccountMutation) 
         | AccountError::OidcAnotherLoginRequired => CodeError::OIDC_IDENTITY_CONFLICT,
     };
 
-    let response = code_err(code, &error);
+    let response = code_err(code, error.diagnostic());
     match error {
         AccountError::PasswordWorkSaturated { max_jobs } => {
             tracing::warn!(
@@ -131,16 +128,12 @@ pub(super) fn map_signup_error(error: AccountError) -> CodeErrorResp {
     }
 }
 
+/// Maps every refused reset capability to one public response; the reason stays in the log.
 pub(super) fn map_password_reset_error(error: AccountError) -> CodeErrorResp {
     match error {
-        AccountError::PasswordResetTokenNotFound
-        | AccountError::PasswordResetTokenExpired
-        | AccountError::PasswordResetTokenFabricated
-        | AccountError::PasswordResetTokenAlreadyUsed
-        | AccountError::TokenAlreadyConsumed => code_err(
-            CodeError::PASSWORD_RESET_REJECTED,
-            "password reset capability was not accepted",
-        ),
+        AccountError::PasswordResetRejected(_) | AccountError::TokenAlreadyConsumed => {
+            code_err(CodeError::PASSWORD_RESET_REJECTED, error)
+        }
         error => map_account_error(error, AccountMutation::Update),
     }
 }
@@ -149,8 +142,109 @@ pub(super) fn map_password_reset_error(error: AccountError) -> CodeErrorResp {
 mod tests {
     use axum::http::StatusCode;
 
-    use super::{AccountMutation, map_account_error};
-    use crate::{errors::code_error::CodeError, features::accounts::error::AccountError};
+    use super::{AccountMutation, map_account_error, map_password_reset_error};
+    use crate::{
+        errors::code_error::CodeError,
+        features::accounts::{domain::capability_token::CapabilityRejection, error::AccountError},
+    };
+
+    const REJECTIONS: [CapabilityRejection; 4] = [
+        CapabilityRejection::NotFound,
+        CapabilityRejection::AlreadyUsed,
+        CapabilityRejection::NotYetValid,
+        CapabilityRejection::Expired,
+    ];
+
+    #[test]
+    fn refused_reset_capabilities_share_one_response_contract() {
+        let errors = REJECTIONS
+            .into_iter()
+            .map(AccountError::PasswordResetRejected)
+            .chain([AccountError::TokenAlreadyConsumed]);
+        for error in errors {
+            let reason = error.to_string();
+            let response = map_password_reset_error(error);
+            assert_eq!(
+                response.error_code,
+                CodeError::PASSWORD_RESET_REJECTED.error_code
+            );
+            assert_eq!(response.http_status_code, StatusCode::BAD_REQUEST);
+            assert_eq!(response.message, CodeError::PASSWORD_RESET_REJECTED.message);
+            // The reason is kept for the log and never reaches the response body.
+            assert_eq!(response.error_message, reason);
+        }
+    }
+
+    #[test]
+    fn the_fallback_mapper_hides_token_state_and_identity_existence() {
+        for rejection in REJECTIONS {
+            let reset = map_account_error(
+                AccountError::PasswordResetRejected(rejection),
+                AccountMutation::Update,
+            );
+            assert_eq!(
+                reset.error_code,
+                CodeError::PASSWORD_RESET_REJECTED.error_code
+            );
+            let verification = map_account_error(
+                AccountError::EmailVerificationRejected(rejection),
+                AccountMutation::Update,
+            );
+            assert_eq!(
+                verification.error_code,
+                CodeError::INVALID_EMAIL_VERIFICATION_TOKEN.error_code
+            );
+        }
+        let already_verified =
+            map_account_error(AccountError::EmailAlreadyVerified, AccountMutation::Update);
+        assert_eq!(
+            already_verified.error_code,
+            CodeError::INVALID_EMAIL_VERIFICATION_TOKEN.error_code
+        );
+        let duplicate_email = map_account_error(
+            AccountError::DuplicateEmail(diesel::result::Error::NotFound),
+            AccountMutation::Insert,
+        );
+        assert_eq!(
+            duplicate_email.error_code,
+            CodeError::ACCOUNT_IDENTITY_UNAVAILABLE.error_code
+        );
+        let wrong_password =
+            map_account_error(AccountError::WrongPassword, AccountMutation::Update);
+        assert_eq!(
+            wrong_password.error_code,
+            CodeError::ACCOUNT_PASSWORD_CONFIRMATION_FAILED.error_code
+        );
+    }
+
+    #[test]
+    fn the_log_detail_keeps_the_cause_the_message_omits() {
+        let response = map_account_error(
+            AccountError::Query(diesel::result::Error::NotFound),
+            AccountMutation::Update,
+        );
+        assert_eq!(response.message, CodeError::DB_QUERY_ERROR.message);
+        assert!(response.error_message.starts_with("account query failed: "));
+        assert!(response.error_message.contains("Record not found"));
+    }
+
+    #[test]
+    fn a_failed_token_exchange_is_logged_without_its_cause() {
+        let response = map_account_error(
+            AccountError::OidcTokenExchange(anyhow::anyhow!("provider said: secret-code")),
+            AccountMutation::Update,
+        );
+        assert!(!response.error_message.contains("secret-code"));
+        let validation = map_account_error(
+            AccountError::OidcTokenValidation(anyhow::anyhow!("issuer or audience mismatch")),
+            AccountMutation::Update,
+        );
+        assert!(
+            validation
+                .error_message
+                .contains("issuer or audience mismatch")
+        );
+    }
 
     #[test]
     fn final_owner_deletion_uses_the_existing_lifecycle_conflict() {

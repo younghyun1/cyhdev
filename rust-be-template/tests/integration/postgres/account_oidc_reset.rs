@@ -6,7 +6,10 @@ use zeroize::Zeroizing;
 
 use rust_be_template::{
     features::accounts::{
-        domain::{capability_token::CapabilityToken, oidc::OidcIdentityClaims},
+        domain::{
+            capability_token::{CapabilityRejection, CapabilityToken},
+            oidc::OidcIdentityClaims,
+        },
         error::AccountError,
     },
     schema::password_reset_tokens,
@@ -92,7 +95,7 @@ fn reset_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
             .reset_password(&reset_token, Zeroizing::new(NEW_PASSWORD.to_owned()))
             .await
         {
-            Err(AccountError::PasswordResetTokenAlreadyUsed) => {}
+            Err(AccountError::PasswordResetRejected(CapabilityRejection::AlreadyUsed)) => {}
             Err(error) => return Err(Box::new(error) as BoxError),
             Ok(_) => return require(false, "a reset token was accepted twice"),
         }

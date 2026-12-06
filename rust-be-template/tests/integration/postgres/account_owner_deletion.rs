@@ -115,11 +115,8 @@ fn concurrent_deletion_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
     Box::pin(async move {
         let context = account_test_context(database)?;
         let (first, second) = two_owners(&context).await?;
-        let first_candidate = context.repository.account_deletion_candidate(first).await?;
-        let second_candidate = context
-            .repository
-            .account_deletion_candidate(second)
-            .await?;
+        let first_candidate = context.repository.password_snapshot(first).await?;
+        let second_candidate = context.repository.password_snapshot(second).await?;
         // Repository calls exercise independent transactions without the service's
         // process-local authority gate hiding a database ordering regression.
         let (first_result, second_result) = tokio::join!(
@@ -148,7 +145,7 @@ fn deletion_and_demotion_case(database: &TestDatabase) -> DatabaseTestFuture<'_>
     Box::pin(async move {
         let context = account_test_context(database)?;
         let (first, second) = two_owners(&context).await?;
-        let candidate = context.repository.account_deletion_candidate(first).await?;
+        let candidate = context.repository.password_snapshot(first).await?;
         let reason = AuthorizationReason::try_new("Concurrent owner deletion and demotion")?;
         let (deletion, demotion) = tokio::join!(
             delete_via_repository(&context, first, &candidate.password_hash),

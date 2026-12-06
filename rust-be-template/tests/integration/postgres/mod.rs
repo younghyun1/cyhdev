@@ -6,6 +6,7 @@ mod account_migrations;
 mod account_oidc;
 mod account_oidc_reset;
 mod account_owner_deletion;
+mod account_session_refresh;
 mod account_verification;
 mod authorization_admin;
 mod authorization_search;

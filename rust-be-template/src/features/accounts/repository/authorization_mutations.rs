@@ -11,15 +11,17 @@ use crate::{
                 AuthorizationAuditKind, AuthorizationReason, PermissionName, RoleAssignmentReceipt,
                 RolePermissionReceipt,
             },
+            lifecycle::AccountLifecycle,
             role::RoleType,
         },
         repository::{
             account_repository::AccountRepository,
             authorization_guard::{LockedYounghyun, lock_active_younghyun_authority},
             authorization_records::NewAuthorizationAuditEventRecord,
+            lifecycle_state::lock_lifecycle_record,
         },
     },
-    schema::{authorization_audit_events, permissions, role_permissions, roles, user_roles, users},
+    schema::{authorization_audit_events, permissions, role_permissions, roles, user_roles},
 };
 
 impl AccountRepository {
@@ -178,27 +180,17 @@ async fn lock_role_target(
     connection: &mut diesel_async::AsyncPgConnection,
     user_id: Uuid,
 ) -> Result<LockedRoleTarget, AuthorizationError> {
-    let user = users::table
-        .filter(users::user_id.eq(user_id))
-        .select((
-            users::user_is_system_actor,
-            users::user_deleted_at,
-            users::user_hard_purged_at,
-        ))
-        .for_update()
-        .first::<(
-            bool,
-            Option<jiff_diesel::Timestamp>,
-            Option<jiff_diesel::Timestamp>,
-        )>(&mut *connection)
-        .await
-        .optional()?
-        .ok_or(AuthorizationError::AccountNotFound)?;
-    if user.0 {
-        return Err(AuthorizationError::SystemActorProtected);
-    }
-    if user.1.is_some() || user.2.is_some() {
-        return Err(AuthorizationError::AccountNotFound);
+    let lifecycle = match lock_lifecycle_record(connection, user_id).await? {
+        Some(record) => record.decode()?,
+        None => return Err(AuthorizationError::AccountNotFound),
+    };
+    // Only an active account holds a login role; a tombstone reads as absent.
+    match lifecycle {
+        AccountLifecycle::Active => {}
+        AccountLifecycle::SystemActor => return Err(AuthorizationError::SystemActorProtected),
+        AccountLifecycle::Retained { .. } | AccountLifecycle::HardPurged { .. } => {
+            return Err(AuthorizationError::AccountNotFound);
+        }
     }
     let role_id = user_roles::table
         .filter(user_roles::user_id.eq(user_id))

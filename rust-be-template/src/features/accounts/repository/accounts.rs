@@ -6,19 +6,25 @@ use diesel::{
 };
 use diesel_async::RunQueryDsl;
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 use crate::{
     features::accounts::{
         domain::{
-            account::{CurrentAccount, LoginCandidate, PublicAccount, SessionAccount},
+            account::{
+                CurrentAccount, LoginCandidate, PasswordSnapshot, PublicAccount, SessionAccount,
+            },
+            lifecycle::AccountLifecycle,
             role::RoleType,
         },
         error::AccountError,
         repository::{
             account_repository::AccountRepository,
+            lifecycle_state::AccountLifecycleRecord,
             records::{
                 AccountProfileRecord, AccountRecord, ProfilePictureRecord, PublicAccountRecord,
             },
+            roles::known_role,
             sql_functions::lower,
         },
     },
@@ -58,32 +64,68 @@ impl AccountRepository {
             Some(record) => record,
             None => return Ok(None),
         };
-        let role = match role_id {
-            Some(role_id) => {
-                Some(RoleType::from_uuid(role_id).ok_or(AccountError::InvalidRoleId(role_id))?)
-            }
-            None => None,
-        };
         Ok(Some(LoginCandidate {
             account: record.into_login_account(),
-            role,
+            role: known_role(role_id)?,
         }))
     }
 
+    /// Reads the session fields and the role of an active account in one statement.
+    ///
+    /// The caller refreshes sessions while it holds the session-consistency write lock,
+    /// which every role and account mutation of this process also takes. Nothing can change
+    /// either fact meanwhile, so the read needs neither a row lock nor a transaction, and
+    /// one statement reads both from one snapshot. The role is absent only for a legacy
+    /// row without an assignment.
     pub async fn session_account(
         &self,
         user_id: Uuid,
-    ) -> Result<Option<SessionAccount>, AccountError> {
+    ) -> Result<Option<(SessionAccount, Option<RoleType>)>, AccountError> {
         let mut connection = self.connection().await?;
-        users::table
+        let record = users::table
+            .left_join(user_roles::table)
             .filter(users::user_id.eq(user_id))
             .filter(users::user_deleted_at.is_null())
-            .select(AccountProfileRecord::as_select())
-            .first::<AccountProfileRecord>(&mut connection)
+            .select((
+                AccountProfileRecord::as_select(),
+                user_roles::role_id.nullable(),
+            ))
+            .first::<(AccountProfileRecord, Option<Uuid>)>(&mut connection)
             .await
             .optional()
-            .map(|record| record.map(SessionAccount::from))
-            .map_err(AccountError::Query)
+            .map_err(AccountError::Query)?;
+        match record {
+            Some((account, role_id)) => Ok(Some((account.into(), known_role(role_id)?))),
+            None => Ok(None),
+        }
+    }
+
+    /// Loads the stored password hash of an active account for a current-password check.
+    pub async fn password_snapshot(&self, user_id: Uuid) -> Result<PasswordSnapshot, AccountError> {
+        let mut connection = self.connection().await?;
+        let record = users::table
+            .filter(users::user_id.eq(user_id))
+            .select((
+                users::user_password_hash,
+                AccountLifecycleRecord::as_select(),
+            ))
+            .first::<(String, AccountLifecycleRecord)>(&mut connection)
+            .await
+            .optional()
+            .map_err(AccountError::Query)?;
+        let (password_hash, lifecycle) = match record {
+            Some(record) => record,
+            None => return Err(AccountError::AccountNotFound),
+        };
+        // Held in a zeroizing buffer before any refusal below can drop it.
+        let password_hash = Zeroizing::new(password_hash);
+        match lifecycle.decode()? {
+            AccountLifecycle::Active => Ok(PasswordSnapshot { password_hash }),
+            AccountLifecycle::SystemActor => Err(AccountError::SystemActorProtected),
+            AccountLifecycle::Retained { .. } | AccountLifecycle::HardPurged { .. } => {
+                Err(AccountError::AccountAlreadyDeleted)
+            }
+        }
     }
 
     /// Reads the profile and its active picture in one statement. The partial

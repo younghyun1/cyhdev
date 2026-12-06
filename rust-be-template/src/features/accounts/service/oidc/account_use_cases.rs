@@ -9,14 +9,9 @@ use crate::{
         domain::{
             account::SessionPrincipal,
             oidc::{OidcIdentityClaims, OidcSessionReceipt},
-            role::RoleType,
         },
         error::AccountError,
-        service::{
-            account_service::{AccountService, MAX_EMAIL_JOBS},
-            authentication::password_within_auth_bound,
-            password_work::PasswordBudget,
-        },
+        service::account_service::{AccountService, MAX_EMAIL_JOBS},
     },
     util::email::sign_in_method_linked::SignInMethodLinkedEmail,
 };
@@ -33,16 +28,13 @@ impl AccountService {
         previous_session_token: Option<&str>,
     ) -> Result<OidcSessionReceipt, AccountError> {
         let _session_consistency = self.session_consistency.read().await;
-        let account = self
-            .repository
-            .oidc_account_for_login(identity)
-            .await?
-            .ok_or(AccountError::OidcIdentityNotLinked)?;
+        let account = match self.repository.oidc_account_for_login(identity).await? {
+            Some(account) => account,
+            None => return Err(AccountError::OidcIdentityNotLinked),
+        };
+        let stored_role = account.role;
         let principal: SessionPrincipal = account.into();
-        let role = self
-            .repository
-            .role_for_user_or_insert_default(principal.user_id, RoleType::User)
-            .await?;
+        let role = self.session_role(principal.user_id, stored_role).await?;
         let session_token = self
             .sessions
             .create_principal(&principal, role, previous_session_token, None)
@@ -63,24 +55,20 @@ impl AccountService {
         user_id: Uuid,
         current_password: &str,
     ) -> Result<(), AccountError> {
-        if !password_within_auth_bound(current_password) {
-            return Err(AccountError::InvalidPassword);
-        }
-        let candidate = self.repository.account_deletion_candidate(user_id).await?;
-        if candidate.password_hash.is_empty() {
-            return Err(AccountError::OidcAnotherLoginRequired);
-        }
-        let password_matches = self
-            .verify_password(
-                PasswordBudget::Confirmation,
-                current_password,
-                &candidate.password_hash,
-            )
-            .await?;
-        if password_matches {
-            Ok(())
-        } else {
-            Err(AccountError::WrongPassword)
+        let snapshot = async {
+            let snapshot = self.repository.password_snapshot(user_id).await?;
+            if snapshot.password_hash.is_empty() {
+                Err(AccountError::OidcAnotherLoginRequired)
+            } else {
+                Ok(snapshot)
+            }
+        };
+        match self
+            .confirm_password_against(current_password, snapshot)
+            .await
+        {
+            Ok(_confirmed_hash) => Ok(()),
+            Err(error) => Err(error),
         }
     }
 
@@ -105,10 +93,7 @@ impl AccountService {
             self.send_sign_in_method_linked_email(linked.owner_email, provider_name);
         }
         let principal = linked.principal;
-        let role = self
-            .repository
-            .role_for_user_or_insert_default(current_user_id, RoleType::User)
-            .await?;
+        let role = self.session_role(current_user_id, linked.role).await?;
         let session_token = self
             .sessions
             .create_principal(&principal, role, previous_session_token, None)
@@ -127,38 +112,23 @@ impl AccountService {
         current_password: &str,
         previous_session_token: Option<&str>,
     ) -> Result<OidcSessionReceipt, AccountError> {
-        if !password_within_auth_bound(current_password) {
-            return Err(AccountError::InvalidPassword);
-        }
-        let session_consistency_read = self.session_consistency.read().await;
-        let candidate = self
-            .repository
-            .oidc_unlink_candidate(user_id, issuer)
-            .await?;
-        let password_matches = self
-            .verify_password(
-                PasswordBudget::Confirmation,
+        // The snapshot is loaded only when the link exists and a local password remains.
+        let password_hash = self
+            .confirm_password_against(
                 current_password,
-                &candidate.password_hash,
+                self.repository.oidc_unlink_candidate(user_id, issuer),
             )
             .await?;
-        if !password_matches {
-            return Err(AccountError::WrongPassword);
-        }
-        drop(session_consistency_read);
 
         let _session_consistency = self.session_consistency.write().await;
-        let principal = self
+        let unlinked = self
             .repository
-            .unlink_oidc_identity(user_id, issuer, &candidate.password_hash)
+            .unlink_oidc_identity(user_id, issuer, &password_hash)
             .await?;
-        let role = self
-            .repository
-            .role_for_user_or_insert_default(user_id, RoleType::User)
-            .await?;
+        let role = self.session_role(user_id, unlinked.role).await?;
         let session_token = self
             .sessions
-            .create_principal(&principal, role, previous_session_token, None)
+            .create_principal(&unlinked.principal, role, previous_session_token, None)
             .await?;
         Ok(OidcSessionReceipt {
             user_id,

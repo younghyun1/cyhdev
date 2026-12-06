@@ -4,7 +4,7 @@ use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::{
-    features::accounts::domain::{account::SessionPrincipal, oidc::OidcAccount},
+    features::accounts::domain::{account::SessionPrincipal, oidc::OidcAccount, role::RoleType},
     schema::{account_oidc_identities, users},
 };
 
@@ -30,14 +30,20 @@ impl From<(Uuid, Uuid, String, bool, i32, i32)> for OidcLoginRecord {
     }
 }
 
-impl From<OidcLoginRecord> for OidcAccount {
-    fn from(record: OidcLoginRecord) -> Self {
-        Self {
-            user_id: record.user_id,
-            user_name: record.user_name,
-            is_email_verified: record.is_email_verified,
-            country: record.country,
-            language: record.language,
+impl OidcLoginRecord {
+    pub(super) fn user_id(&self) -> Uuid {
+        self.user_id
+    }
+
+    /// Joins the locked account with the role read in the same transaction.
+    pub(super) fn into_account(self, role: Option<RoleType>) -> OidcAccount {
+        OidcAccount {
+            user_id: self.user_id,
+            user_name: self.user_name,
+            is_email_verified: self.is_email_verified,
+            country: self.country,
+            language: self.language,
+            role,
         }
     }
 }

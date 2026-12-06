@@ -38,6 +38,14 @@ impl LoginAccount {
     }
 }
 
+/// Stored password hash read to confirm the current password before a sensitive change.
+///
+/// The transaction that applies the change compares its locked row against this value, so a
+/// credential change between the confirmation and the commit is rejected instead of applied.
+pub struct PasswordSnapshot {
+    pub password_hash: Zeroizing<String>,
+}
+
 /// Account authority used to seed a process-local session.
 #[derive(Debug, Clone)]
 pub struct SessionPrincipal {
@@ -181,26 +189,6 @@ pub enum SignupOutcome {
     ReplacedUnverified(SignupReceipt),
     /// The address is already verified; nothing changed and no email was sent.
     AlreadyVerified,
-}
-
-/// Password-reset token state used for service-level validation.
-#[derive(Debug, Clone)]
-pub struct PasswordResetToken {
-    pub token_id: Uuid,
-    pub user_id: Uuid,
-    pub created_at: Timestamp,
-    pub expires_at: Timestamp,
-    pub used_at: Option<Timestamp>,
-}
-
-/// Email-verification token state used for service-level validation.
-#[derive(Debug, Clone)]
-pub struct EmailVerificationToken {
-    pub token_id: Uuid,
-    pub user_id: Uuid,
-    pub created_at: Timestamp,
-    pub expires_at: Timestamp,
-    pub used_at: Option<Timestamp>,
 }
 
 /// Account fields returned after a password change.

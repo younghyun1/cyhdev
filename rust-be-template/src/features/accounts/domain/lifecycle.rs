@@ -2,7 +2,6 @@
 
 use jiff::Timestamp;
 use uuid::Uuid;
-use zeroize::Zeroizing;
 
 /// The protected actor used for system-owned records and neutral ISO defaults.
 pub const SYSTEM_ACTOR_USER_ID: Uuid = Uuid::from_u128(0);
@@ -13,11 +12,56 @@ pub const PROFILE_CLEANUP_BATCH_SIZE: i64 = 256;
 /// Maximum unresolved cleanup records exposed by one reconciliation request.
 pub const MEDIA_CLEANUP_RECONCILIATION_LIMIT: i64 = 100;
 
-/// Credential state required to confirm a self-service deletion.
-pub struct AccountDeletionCandidate {
-    pub user_id: Uuid,
-    pub password_hash: Zeroizing<String>,
-    pub is_system_actor: bool,
+/// Where an account row stands in its one-way lifecycle.
+///
+/// The `users` row stores this as a system-actor flag and three nullable timestamps. The
+/// table's CHECK constraints admit exactly these four combinations, and the only moves are
+/// `Active` to `Retained` (soft deletion) and `Retained` to `HardPurged` (purge after the
+/// retention period). `SystemActor` never changes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AccountLifecycle {
+    /// The protected actor that owns system records and supplies neutral defaults.
+    SystemActor,
+    /// A live account that can authenticate.
+    Active,
+    /// Soft-deleted: private identity is retained until `purge_after`.
+    Retained {
+        deleted_at: Timestamp,
+        purge_after: Timestamp,
+    },
+    /// Retained identity is gone; only the authored-content tombstone remains.
+    HardPurged {
+        deleted_at: Timestamp,
+        purge_after: Timestamp,
+        hard_purged_at: Timestamp,
+    },
+}
+
+impl AccountLifecycle {
+    /// Decodes the four stored facts, or `None` for a combination the constraints forbid.
+    pub fn from_stored(
+        is_system_actor: bool,
+        deleted_at: Option<Timestamp>,
+        purge_after: Option<Timestamp>,
+        hard_purged_at: Option<Timestamp>,
+    ) -> Option<Self> {
+        match (is_system_actor, deleted_at, purge_after, hard_purged_at) {
+            (true, None, None, None) => Some(Self::SystemActor),
+            (false, None, None, None) => Some(Self::Active),
+            (false, Some(deleted_at), Some(purge_after), None) => Some(Self::Retained {
+                deleted_at,
+                purge_after,
+            }),
+            (false, Some(deleted_at), Some(purge_after), Some(hard_purged_at)) => {
+                Some(Self::HardPurged {
+                    deleted_at,
+                    purge_after,
+                    hard_purged_at,
+                })
+            }
+            _ => None,
+        }
+    }
 }
 
 /// Private identity retained only for grace-period notification and lifecycle policy.

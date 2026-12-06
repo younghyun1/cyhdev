@@ -6,7 +6,9 @@ use tracing::{error, trace};
 use uuid::Uuid;
 
 use crate::features::accounts::{
-    domain::role::RoleType, error::AccountError, service::account_service::AccountService,
+    domain::{account::SessionAccount, role::RoleType},
+    error::AccountError,
+    service::account_service::AccountService,
 };
 
 /// Runs a commit together with its post-commit session work on a spawned task.
@@ -55,31 +57,46 @@ impl AccountService {
                     mutation,
                     revoked,
                     retryable = error.is_retryable(),
-                    error = %error,
+                    error = %error.diagnostic(),
                     "Revoked sessions after post-commit refresh failed"
                 );
             }
         }
     }
 
+    /// Resolves the role for a new or refreshed session from a role already read.
+    ///
+    /// Signup always assigns a role, so `stored` is absent only for a legacy row. That row
+    /// receives the default in a transaction that locks it, so two sessions created at
+    /// once cannot both insert an assignment.
+    pub(super) async fn session_role(
+        &self,
+        user_id: Uuid,
+        stored: Option<RoleType>,
+    ) -> Result<RoleType, AccountError> {
+        match stored {
+            Some(role_type) => Ok(role_type),
+            None => {
+                self.repository
+                    .role_for_user_or_insert_default(user_id, RoleType::User)
+                    .await
+            }
+        }
+    }
+
+    /// Reads the committed session fields and role in one statement.
+    ///
+    /// Callers hold the session-consistency write lock, so no account or role mutation of
+    /// this process can commit between that statement and the refresh it feeds.
     async fn session_snapshot(
         &self,
         user_id: Uuid,
-    ) -> Result<
-        (
-            crate::features::accounts::domain::account::SessionAccount,
-            RoleType,
-        ),
-        AccountError,
-    > {
-        let account = match self.repository.session_account(user_id).await? {
-            Some(account) => account,
+    ) -> Result<(SessionAccount, RoleType), AccountError> {
+        let (account, stored_role) = match self.repository.session_account(user_id).await? {
+            Some(snapshot) => snapshot,
             None => return Err(AccountError::AccountNotFound),
         };
-        let role_type = self
-            .repository
-            .role_for_user_or_insert_default(user_id, RoleType::User)
-            .await?;
+        let role_type = self.session_role(user_id, stored_role).await?;
         Ok((account, role_type))
     }
 }

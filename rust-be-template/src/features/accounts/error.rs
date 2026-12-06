@@ -5,6 +5,11 @@ use diesel_async::pooled_connection::bb8::RunError;
 use thiserror::Error;
 use uuid::Uuid;
 
+use crate::{
+    errors::error_chain::error_chain,
+    features::accounts::domain::capability_token::CapabilityRejection,
+};
+
 /// Failure modes for account use cases.
 #[derive(Debug, Error)]
 pub enum AccountError {
@@ -64,12 +69,14 @@ pub enum AccountError {
     RetainedIdentityMissing,
     #[error("account-retention schedule exceeded the supported timestamp range")]
     RetentionScheduleOverflow,
+    #[error("stored account lifecycle columns do not describe a valid state")]
+    InvalidLifecycleState,
     #[error("profile-cleanup row count exceeded the supported platform range")]
     ProfileCleanupCountOverflow,
-    #[error("email-verification token was not found")]
-    EmailVerificationTokenNotFound,
-    #[error("password-reset token was not found")]
-    PasswordResetTokenNotFound,
+    #[error("email-verification capability was rejected: {0}")]
+    EmailVerificationRejected(CapabilityRejection),
+    #[error("password-reset capability was rejected: {0}")]
+    PasswordResetRejected(CapabilityRejection),
     #[error("token has already been consumed")]
     TokenAlreadyConsumed,
     #[error("operating-system entropy was unavailable for a one-time email capability")]
@@ -94,18 +101,6 @@ pub enum AccountError {
     PasswordHash(#[source] anyhow::Error),
     #[error("password verification failed")]
     PasswordVerification(#[source] anyhow::Error),
-    #[error("email-verification token has expired")]
-    EmailVerificationTokenExpired,
-    #[error("email-verification token creation time is in the future")]
-    EmailVerificationTokenFabricated,
-    #[error("email-verification token has already been used")]
-    EmailVerificationTokenAlreadyUsed,
-    #[error("password-reset token has expired")]
-    PasswordResetTokenExpired,
-    #[error("password-reset token creation time is in the future")]
-    PasswordResetTokenFabricated,
-    #[error("password-reset token has already been used")]
-    PasswordResetTokenAlreadyUsed,
     #[error("operating-system entropy was unavailable for session creation")]
     SessionEntropy(#[source] getrandom::Error),
     #[error("session-token generation exhausted collision retries")]
@@ -145,6 +140,19 @@ impl From<diesel::result::Error> for AccountError {
 }
 
 impl AccountError {
+    /// Text for logs: this error followed by the causes it carries.
+    ///
+    /// A failed token exchange keeps only its own message. The provider's error description
+    /// and the JSON parse error under it can repeat parts of the token response, so their
+    /// text cannot be shown to be free of token material. ID-token validation errors name
+    /// only the issuer, audience, algorithm, key, or time that failed, and are included.
+    pub fn diagnostic(&self) -> String {
+        match self {
+            Self::OidcTokenExchange(_) => self.to_string(),
+            _ => error_chain(self),
+        }
+    }
+
     /// Whether retrying the same operation can succeed without changing its input.
     pub fn is_retryable(&self) -> bool {
         match self {

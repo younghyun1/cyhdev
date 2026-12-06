@@ -12,7 +12,6 @@ use crate::{
         service::{
             account_service::AccountService,
             authentication::{MAX_USER_NAME_BYTES, password_within_auth_bound},
-            password_work::PasswordBudget,
             session_coordination::run_to_completion,
         },
     },
@@ -27,6 +26,8 @@ impl AccountService {
         mut command: ProfileUpdateCommand,
     ) -> Result<AccountProfile, AccountError> {
         command.user_name = command.user_name.trim().to_owned();
+        // Checked here as well as in the confirmation so an oversized password is still
+        // reported before an invalid user name.
         if !password_within_auth_bound(current_password) {
             return Err(AccountError::InvalidPassword);
         }
@@ -34,31 +35,16 @@ impl AccountService {
             return Err(AccountError::InvalidUserName);
         }
 
-        let session_consistency_read = self.session_consistency.read().await;
-        let candidate = self.repository.account_deletion_candidate(user_id).await?;
-        let password_matches = self
-            .verify_password(
-                PasswordBudget::Confirmation,
-                current_password,
-                &candidate.password_hash,
-            )
+        let password_hash = self
+            .confirm_current_password(user_id, current_password)
             .await?;
-        if !password_matches {
-            return Err(AccountError::WrongPassword);
-        }
-        drop(session_consistency_read);
 
         let service = Arc::clone(self);
         run_to_completion(async move {
             let _session_consistency = service.session_consistency.write().await;
             let profile = service
                 .repository
-                .update_profile(
-                    user_id,
-                    &candidate.password_hash,
-                    &command,
-                    Timestamp::now(),
-                )
+                .update_profile(user_id, &password_hash, &command, Timestamp::now())
                 .await?;
             service
                 .refresh_sessions_after_commit(user_id, "update_profile")

@@ -1,4 +1,7 @@
-use rust_be_template::features::accounts::{domain::oidc::OidcIdentityClaims, error::AccountError};
+use rust_be_template::features::accounts::{
+    domain::{oidc::OidcIdentityClaims, role::RoleType},
+    error::AccountError,
+};
 
 use crate::support::{
     database::{
@@ -40,10 +43,14 @@ fn oidc_identity_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
                 .is_none(),
             "provider email implicitly linked an unlinked local account",
         )?;
-        context
+        let linked = context
             .repository
             .link_oidc_identity(first.user_id, &identity)
             .await?;
+        require(
+            linked.role == Some(RoleType::User),
+            "link receipt did not carry the account's stored role",
+        )?;
         let resolved = context
             .repository
             .oidc_account_for_login(&identity)
@@ -52,6 +59,10 @@ fn oidc_identity_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
         require(
             resolved.user_id == first.user_id,
             "issuer-subject link resolved the wrong local account",
+        )?;
+        require(
+            resolved.role == Some(RoleType::User),
+            "login resolution did not carry the account's stored role",
         )?;
         match context
             .repository
@@ -98,13 +109,10 @@ fn oidc_identity_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
                 .is_none(),
             "unlink did not revoke the previous session",
         )?;
+        let rotated = context.sessions.lookup(unlink.session_token.expose()).await;
         require(
-            context
-                .sessions
-                .lookup(unlink.session_token.expose())
-                .await
-                .is_some(),
-            "unlink did not create the rotated session",
+            matches!(rotated, Some(session) if session.role_type == RoleType::User),
+            "unlink did not create the rotated session with the stored role",
         )?;
         require(
             context

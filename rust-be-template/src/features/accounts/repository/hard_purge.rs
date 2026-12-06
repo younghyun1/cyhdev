@@ -9,12 +9,14 @@ use uuid::Uuid;
 use crate::{
     features::accounts::{
         domain::lifecycle::{
-            HardPurgeAccountPlan, PROFILE_CLEANUP_BATCH_SIZE, ProfileCleanupFinalization,
-            ProfileObjectCleanup,
+            AccountLifecycle, HardPurgeAccountPlan, PROFILE_CLEANUP_BATCH_SIZE,
+            ProfileCleanupFinalization, ProfileObjectCleanup,
         },
         domain::role::RoleType,
         error::AccountError,
-        repository::account_repository::AccountRepository,
+        repository::{
+            account_repository::AccountRepository, lifecycle_state::lock_lifecycle_record,
+        },
     },
     schema::{deleted_account_retention, user_profile_pictures, user_roles, users},
 };
@@ -23,7 +25,9 @@ use super::lifecycle::{anonymize_live_chat_history, anonymize_photograph_locatio
 use super::retention_notification_outcomes::cancel_retention_notifications_for_hard_purge;
 
 impl AccountRepository {
-    /// Deletes retained private identity while preserving the authored-content tombstone.
+    /// Moves a `Retained` account to `HardPurged` once its retention period has passed:
+    /// private identity is deleted and the authored-content tombstone is kept. Repeating
+    /// the request on a `HardPurged` account only resumes its remaining cleanup.
     pub async fn hard_purge_account(
         &self,
         requester_id: Uuid,
@@ -34,34 +38,22 @@ impl AccountRepository {
         connection
             .transaction::<HardPurgeAccountPlan, AccountError, _>(async move |connection| {
                 lock_hard_purge_requester(connection, requester_id).await?;
-                let lifecycle = users::table
-                    .filter(users::user_id.eq(user_id))
-                    .select((
-                        users::user_deleted_at,
-                        users::user_purge_after,
-                        users::user_hard_purged_at,
-                        users::user_is_system_actor,
-                    ))
-                    .for_update()
-                    .first::<(
-                        Option<jiff_diesel::Timestamp>,
-                        jiff_diesel::NullableTimestamp,
-                        jiff_diesel::NullableTimestamp,
-                        bool,
-                    )>(&mut *connection)
-                    .await
-                    .optional()?
-                    .ok_or(AccountError::AccountNotFound)?;
-                let (deleted_at, purge_after, previous_hard_purge, is_system_actor) = lifecycle;
-                let purge_after = purge_after.to_jiff();
-                let previous_hard_purge = previous_hard_purge.to_jiff();
-                if is_system_actor {
-                    return Err(AccountError::SystemActorProtected);
-                }
-                if deleted_at.is_none() {
-                    return Err(AccountError::AccountNotDeleted);
-                }
-                let purge_after = purge_after.ok_or(AccountError::AccountNotDeleted)?;
+                let lifecycle = match lock_lifecycle_record(connection, user_id).await? {
+                    Some(record) => record.decode()?,
+                    None => return Err(AccountError::AccountNotFound),
+                };
+                let (purge_after, previous_hard_purge) = match lifecycle {
+                    AccountLifecycle::SystemActor => {
+                        return Err(AccountError::SystemActorProtected);
+                    }
+                    AccountLifecycle::Active => return Err(AccountError::AccountNotDeleted),
+                    AccountLifecycle::Retained { purge_after, .. } => (purge_after, None),
+                    AccountLifecycle::HardPurged {
+                        purge_after,
+                        hard_purged_at,
+                        ..
+                    } => (purge_after, Some(hard_purged_at)),
+                };
                 let effective_hard_purged_at = match previous_hard_purge {
                     Some(previous_hard_purge) => {
                         cancel_retention_notifications_for_hard_purge(
@@ -162,19 +154,18 @@ impl AccountRepository {
         connection
             .transaction::<ProfileCleanupFinalization, AccountError, _>(async move |connection| {
                 lock_hard_purge_requester(connection, requester_id).await?;
-                let (hard_purged_at, is_system_actor) = users::table
-                    .filter(users::user_id.eq(user_id))
-                    .select((users::user_hard_purged_at, users::user_is_system_actor))
-                    .for_update()
-                    .first::<(Option<jiff_diesel::Timestamp>, bool)>(&mut *connection)
-                    .await
-                    .optional()?
-                    .ok_or(AccountError::AccountNotFound)?;
-                if is_system_actor {
-                    return Err(AccountError::SystemActorProtected);
-                }
-                if hard_purged_at.is_none() {
-                    return Err(AccountError::AccountNotHardPurged);
+                let lifecycle = match lock_lifecycle_record(connection, user_id).await? {
+                    Some(record) => record.decode()?,
+                    None => return Err(AccountError::AccountNotFound),
+                };
+                match lifecycle {
+                    AccountLifecycle::HardPurged { .. } => {}
+                    AccountLifecycle::SystemActor => {
+                        return Err(AccountError::SystemActorProtected);
+                    }
+                    AccountLifecycle::Active | AccountLifecycle::Retained { .. } => {
+                        return Err(AccountError::AccountNotHardPurged);
+                    }
                 }
                 let metadata_deleted = if profile_picture_ids.is_empty() {
                     0

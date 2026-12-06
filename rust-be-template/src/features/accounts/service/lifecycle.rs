@@ -15,10 +15,7 @@ use crate::{
         },
         domain::retention_notifications::RetentionNotificationSchedule,
         error::AccountError,
-        service::{
-            account_service::AccountService, authentication::password_within_auth_bound,
-            password_work::PasswordBudget, session_coordination::run_to_completion,
-        },
+        service::{account_service::AccountService, session_coordination::run_to_completion},
     },
     util::{
         media::object_store::{MediaObjectStore, ObjectLocation},
@@ -35,25 +32,9 @@ impl AccountService {
         user_id: Uuid,
         current_password: &str,
     ) -> Result<SoftDeleteAccountReceipt, AccountError> {
-        if !password_within_auth_bound(current_password) {
-            return Err(AccountError::InvalidPassword);
-        }
-        let session_consistency_read = self.session_consistency.read().await;
-        let candidate = self.repository.account_deletion_candidate(user_id).await?;
-        if candidate.is_system_actor {
-            return Err(AccountError::SystemActorProtected);
-        }
-        let password_matches = self
-            .verify_password(
-                PasswordBudget::Confirmation,
-                current_password,
-                &candidate.password_hash,
-            )
+        let password_hash = self
+            .confirm_current_password(user_id, current_password)
             .await?;
-        if !password_matches {
-            return Err(AccountError::WrongPassword);
-        }
-        drop(session_consistency_read);
 
         let service = Arc::clone(self);
         run_to_completion(async move {
@@ -74,8 +55,8 @@ impl AccountService {
             let receipt = service
                 .repository
                 .soft_delete_account(
-                    candidate.user_id,
-                    &candidate.password_hash,
+                    user_id,
+                    &password_hash,
                     deleted_at,
                     purge_after,
                     notification_schedule,

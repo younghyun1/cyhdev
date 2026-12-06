@@ -141,7 +141,7 @@ fn map_profile_query_error(error: AccountError) -> CodeErrorResp {
         AccountError::Pool(_) => CodeError::POOL_ERROR,
         _ => CodeError::DB_QUERY_ERROR,
     };
-    code_err(code, error)
+    code_err(code, error.diagnostic())
 }
 
 fn map_profile_mutation_error(error: AccountError) -> CodeErrorResp {
@@ -149,5 +149,5 @@ fn map_profile_mutation_error(error: AccountError) -> CodeErrorResp {
         AccountError::Pool(_) => CodeError::POOL_ERROR,
         _ => CodeError::DB_UPDATE_ERROR,
     };
-    code_err(code, error)
+    code_err(code, error.diagnostic())
 }

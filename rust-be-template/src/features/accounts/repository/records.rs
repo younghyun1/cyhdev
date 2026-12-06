@@ -5,9 +5,12 @@ use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::{
-    features::accounts::domain::account::{
-        AccountProfile, EmailVerificationToken, LoginAccount, PasswordResetReceipt,
-        PasswordResetToken, ProfilePicture, PublicAccount, SessionAccount,
+    features::accounts::domain::{
+        account::{
+            AccountProfile, LoginAccount, PasswordResetReceipt, ProfilePicture, PublicAccount,
+            SessionAccount,
+        },
+        capability_token::CapabilityTokenState,
     },
     schema::{
         email_verification_tokens, password_reset_tokens, user_profile_pictures, user_roles, users,
@@ -158,7 +161,7 @@ pub(super) struct EmailVerificationTokenRecord {
     email_verification_token_used_at: Option<Timestamp>,
 }
 
-impl From<EmailVerificationTokenRecord> for EmailVerificationToken {
+impl From<EmailVerificationTokenRecord> for CapabilityTokenState {
     fn from(record: EmailVerificationTokenRecord) -> Self {
         Self {
             token_id: record.email_verification_token_id,
@@ -184,7 +187,7 @@ pub(super) struct PasswordResetTokenRecord {
     password_reset_token_used_at: Option<Timestamp>,
 }
 
-impl From<PasswordResetTokenRecord> for PasswordResetToken {
+impl From<PasswordResetTokenRecord> for CapabilityTokenState {
     fn from(record: PasswordResetTokenRecord) -> Self {
         Self {
             token_id: record.password_reset_token_id,

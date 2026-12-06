@@ -10,7 +10,7 @@ use crate::{
     features::accounts::{
         domain::{
             account::PasswordResetReceipt,
-            capability_token::{CapabilityDigest, CapabilityToken},
+            capability_token::{CapabilityDigest, CapabilityRejection, CapabilityToken},
         },
         error::AccountError,
         service::{
@@ -66,21 +66,18 @@ impl AccountService {
         if !validate_auth_password(&new_password) {
             return Err(AccountError::InvalidPassword);
         }
-        let digest = CapabilityDigest::from_submitted(token_value)
-            .ok_or(AccountError::PasswordResetTokenNotFound)?;
+        let not_found = AccountError::PasswordResetRejected(CapabilityRejection::NotFound);
+        let digest = match CapabilityDigest::from_submitted(token_value) {
+            Some(digest) => digest,
+            None => return Err(not_found),
+        };
         let now = Timestamp::now();
         let token = match self.repository.password_reset_token(&digest).await? {
             Some(token) => token,
-            None => return Err(AccountError::PasswordResetTokenNotFound),
+            None => return Err(not_found),
         };
-        if token.used_at.is_some() {
-            return Err(AccountError::PasswordResetTokenAlreadyUsed);
-        }
-        if token.created_at > now {
-            return Err(AccountError::PasswordResetTokenFabricated);
-        }
-        if token.expires_at < now {
-            return Err(AccountError::PasswordResetTokenExpired);
+        if let Some(rejection) = token.rejection_at(now) {
+            return Err(AccountError::PasswordResetRejected(rejection));
         }
 
         let password_hash = self
@@ -94,8 +91,11 @@ impl AccountService {
                 .consume_password_reset_token(&token, now, &password_hash)
                 .await
             {
+                // A concurrent submission of the same token committed first.
                 Err(AccountError::TokenAlreadyConsumed) => {
-                    return Err(AccountError::PasswordResetTokenAlreadyUsed);
+                    return Err(AccountError::PasswordResetRejected(
+                        CapabilityRejection::AlreadyUsed,
+                    ));
                 }
                 result => result?,
             };
