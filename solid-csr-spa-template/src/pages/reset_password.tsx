@@ -4,6 +4,7 @@ import { authApi } from "../services/all_api";
 import { isCapabilityToken } from "../services/capability_token";
 import { pageStyles } from "../styles/pageStyles";
 import { t } from "../state/i18n";
+import { passwordProblem } from "../utils/passwordRules";
 
 function ResetPasswordPage() {
   const [resetToken, setResetToken] = createSignal<string | null>(null);
@@ -50,16 +51,15 @@ function ResetPasswordPage() {
       return;
     }
 
-    const pw = password();
-    const passwordBytes = new TextEncoder().encode(pw).byteLength;
-    if (
-      pw.length < 8 ||
-      passwordBytes > 128 ||
-      !/[a-z]/.test(pw) ||
-      !/[A-Z]/.test(pw) ||
-      !/[0-9]/.test(pw)
-    ) {
-      setError(t("auth.reset_password.too_short"));
+    const problem = passwordProblem(password());
+    if (problem !== null) {
+      setError(
+        t(
+          problem === "too_short"
+            ? "auth.reset_password.too_short"
+            : "auth.signup.password_rules",
+        ),
+      );
       return;
     }
 

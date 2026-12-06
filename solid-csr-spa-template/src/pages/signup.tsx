@@ -11,6 +11,7 @@ import type {
 import { pageStyles } from "../styles/pageStyles";
 import { t } from "../state/i18n";
 import { isolateAuto } from "../components/admin/operations/operationsFormat";
+import { passwordProblem } from "../utils/passwordRules";
 
 function SignupPage() {
   // ––––– form state (all dropdowns as strings!)
@@ -46,14 +47,6 @@ function SignupPage() {
     confirmPassword() !== "" &&
     userPassword() !== confirmPassword();
 
-  // Mirror backend validate_password_form (validations.rs): len>=8 + upper + lower + digit.
-  const isPasswordValid = (pw: string) =>
-    pw.length >= 8 &&
-    pw.length <= 128 &&
-    /[a-z]/.test(pw) &&
-    /[A-Z]/.test(pw) &&
-    /[0-9]/.test(pw);
-
   // ––––– fetch countries & languages once on mount
   onSettled(() => {
     dropdownApi
@@ -76,22 +69,28 @@ function SignupPage() {
   });
 
   // ––––– whenever userCountry changes, fetch subdivisions
+  // A subdivision belongs to one country. Changing the country drops the
+  // choice and the list made for the previous one at once, so neither can be
+  // submitted with the new country, and only the latest country's response
+  // may fill the list.
+  let subdivisionRequest = 0;
   createEffect(
     () => userCountry(),
     (cc) => {
-      if (cc) {
-        dropdownApi
-          .countrySubdivisions(Number(cc))
-          .then((res) => {
-            const arr = Array.isArray(res.data) ? res.data : [];
-            setSubdivisions(arr);
-          })
-          .catch(() => {
-            setSubdivisions([]);
-          });
-      } else {
-        setSubdivisions([]);
-      }
+      subdivisionRequest += 1;
+      const request = subdivisionRequest;
+      setUserSubdivision("");
+      setSubdivisions([]);
+      if (!cc) return;
+      dropdownApi
+        .countrySubdivisions(Number(cc))
+        .then((res) => {
+          if (request !== subdivisionRequest) return;
+          setSubdivisions(Array.isArray(res.data) ? res.data : []);
+        })
+        .catch(() => {
+          // The list stays empty; a subdivision is optional.
+        });
     },
   );
 
@@ -112,7 +111,8 @@ function SignupPage() {
       return;
     }
 
-    if (!isPasswordValid(userPassword())) {
+    // One text states every rule, so each kind of refusal shows it.
+    if (passwordProblem(userPassword()) !== null) {
       setError(t("auth.signup.password_rules"));
       return;
     }
