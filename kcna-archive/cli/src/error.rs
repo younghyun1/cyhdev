@@ -43,8 +43,10 @@ pub enum Error {
     DatabasePool(String),
     #[error("database migration failed: {0}")]
     Migration(String),
-    #[error("blocking database task failed: {0}")]
-    DatabaseTask(#[from] tokio::task::JoinError),
+    /// A task on the blocking pool (page parsing, migrations, snapshot and index
+    /// work) panicked or was cancelled before it returned.
+    #[error("blocking task failed: {0}")]
+    BlockingTask(#[from] tokio::task::JoinError),
     #[error("response from {url} exceeds {limit} bytes")]
     ResponseTooLarge { url: String, limit: usize },
     #[error(transparent)]
