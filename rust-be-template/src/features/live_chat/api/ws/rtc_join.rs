@@ -119,18 +119,25 @@ impl RtcSession {
             return Err(JoinFailure::new("banned", "Live chat access denied."));
         }
 
-        // Acquire reserves a participant slot atomically (enforces the cap and
-        // keeps the room alive against concurrent GC). From here on a failure
-        // must go through `abort_join` so the reservation is not leaked.
+        // Acquire reserves a participant slot and this actor's key atomically
+        // (enforces the cap and one peer per actor, and keeps the room alive
+        // against concurrent GC). From here on a failure must go through
+        // `abort_join` so the reservation is not leaked.
         let room = match self
             .service
             .rtc
-            .acquire_room(DEFAULT_LIVE_CHAT_ROOM, self.actor.user_id)
+            .acquire_room(DEFAULT_LIVE_CHAT_ROOM, &self.actor)
             .await
         {
             RtcRoomAcquire::Acquired(room) => room,
             RtcRoomAcquire::Full => {
                 return Err(JoinFailure::new("room_full", "The call is full."));
+            }
+            RtcRoomAcquire::ActorPresent => {
+                return Err(JoinFailure::new(
+                    "already_in_call",
+                    "You are already in this call from another tab or device. Guests on one network address count as one participant; sign in to join separately.",
+                ));
             }
             RtcRoomAcquire::Unavailable => {
                 return Err(JoinFailure::new(
@@ -225,7 +232,9 @@ impl RtcSession {
                         self.service.rtc.participant_leave(participant_id).await;
                     }
                 }
-                RollbackStep::ReleaseSlot => attempt.room.release_slot(),
+                RollbackStep::ReleaseReservation => {
+                    attempt.room.release_participant(&self.actor.actor_key);
+                }
                 RollbackStep::RemoveEmptyRoom => {
                     self.service
                         .rtc

@@ -42,7 +42,11 @@ impl RtcCoordinator {
         self.engine.clone()
     }
 
-    pub async fn acquire_room(&self, room_key: &str, user_id: Option<Uuid>) -> RtcRoomAcquire {
+    /// Reserve a place for `actor` in the room's call, opening the call when
+    /// the room does not exist yet. A reservation is a participant slot plus
+    /// the actor's key, so the cap and the one-peer-per-actor rule are both
+    /// decided here, before any expensive join work.
+    pub async fn acquire_room(&self, room_key: &str, actor: &ChatActor) -> RtcRoomAcquire {
         if self.engine.is_none() {
             return RtcRoomAcquire::Unavailable;
         }
@@ -59,9 +63,13 @@ impl RtcCoordinator {
                     room.release_slot();
                     continue;
                 }
+                if !room.try_reserve_actor(&actor.actor_key) {
+                    room.release_slot();
+                    return RtcRoomAcquire::ActorPresent;
+                }
                 return RtcRoomAcquire::Acquired(room);
             }
-            let call_id = match self.repository.open_call(room_key, user_id).await {
+            let call_id = match self.repository.open_call(room_key, actor.user_id).await {
                 Ok(call_id) => call_id,
                 Err(error_value) => {
                     error!(error = %error_value, room_key, "Failed to open live chat call row");
@@ -74,7 +82,9 @@ impl RtcCoordinator {
                 self.cache.broadcast_sender(),
                 self.max_participants,
             );
+            // A room nobody else can see yet: both reservations succeed.
             let _ = room.try_reserve();
+            let _ = room.try_reserve_actor(&actor.actor_key);
             match self
                 .rooms
                 .insert_async(room_key.to_owned(), room.clone())

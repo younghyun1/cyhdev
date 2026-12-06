@@ -91,6 +91,9 @@ const FATAL_RTC_ERROR_CODES = new Set([
   "peer_dropped",
   // The server already holds a call for this connection.
   "duplicate_join",
+  // Another connection with the same identity is in the call: a second tab of
+  // one account, or another guest behind the same address.
+  "already_in_call",
 ]);
 
 function callStateOf(phase: CallPhase): CallState {

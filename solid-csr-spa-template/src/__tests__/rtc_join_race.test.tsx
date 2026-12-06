@@ -341,6 +341,22 @@ describe("call lifecycle", () => {
     expect(rtc.callError()).toBe("The call connection was lost.");
   });
 
+  it("ends the join when the same identity is already in the call elsewhere", async () => {
+    const rtc = renderRtc();
+    const tracks = await sendJoin(rtc);
+
+    harness.emit?.({
+      type: "rtc",
+      kind: "error",
+      code: "already_in_call",
+      message: "You are already in this call from another tab or device.",
+    });
+    await settle();
+
+    expectReleased(rtc, tracks);
+    expect(rtc.callError()).toBe("You are already in this call from another tab or device.");
+  });
+
   it("keeps the call on an error that is not fatal", async () => {
     const rtc = renderRtc();
     await connect(rtc);
