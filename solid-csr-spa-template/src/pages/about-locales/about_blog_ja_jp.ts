@@ -423,7 +423,7 @@ const content: AboutBlogContent = {
           blocks: [
             {
               kind: "paragraph",
-              text: "[訪問者マップ](/visitor-board)と[IP 検索](/geo-ip-db)は、外部 API を呼ばずにアドレスの位置を特定します。前処理ツールが IP2Location LITE の CSV ファイルを範囲の開始アドレスをキーとする `BTreeMap` に変換し、bitcode でエンコードしてから zstd のレベル22で圧縮します。",
+              text: "[訪問者マップ](/visitor-board)と[IP 検索](/geo-ip-db)は、外部 API を呼ばずにアドレスの位置を特定します。前処理ツールが IP2Location LITE の CSV ファイルを、ソート済みの範囲開始アドレスと、各開始アドレスが参照する共有の位置テーブルからなるバンドルに変換し、zstd のレベル22で圧縮します。",
             },
             {
               kind: "table",

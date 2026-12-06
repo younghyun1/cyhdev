@@ -423,7 +423,7 @@ const content: AboutBlogContent = {
           blocks: [
             {
               kind: "paragraph",
-              text: "[Ziyaretçi panosu](/visitor-board) ve [IP sorgusu](/geo-ip-db) adresleri harici bir API çağırmadan konumlandırır. Bir ön işleme aracı IP2Location LITE CSV dosyalarını başlangıç aralığına göre anahtarlanmış `BTreeMap` yapılarına dönüştürür, bitcode ile kodlar ve zstd ile 22. seviyede sıkıştırır.",
+              text: "[Ziyaretçi panosu](/visitor-board) ve [IP sorgusu](/geo-ip-db) adresleri harici bir API çağırmadan konumlandırır. Bir ön işleme aracı IP2Location LITE CSV dosyalarını, her biri ortak bir konum tablosuna işaret eden sıralı aralık başlangıçlarından oluşan paketlere dönüştürür ve zstd ile 22. seviyede sıkıştırır.",
             },
             {
               kind: "table",

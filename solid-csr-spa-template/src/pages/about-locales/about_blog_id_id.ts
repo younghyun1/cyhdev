@@ -492,7 +492,7 @@ const content: AboutBlogContent = {
           blocks: [
             {
               kind: "paragraph",
-              text: "[Papan pengunjung](/visitor-board) dan [pencarian IP](/geo-ip-db) menentukan lokasi alamat tanpa memanggil API eksternal. Alat praproses mengubah berkas CSV IP2Location LITE menjadi `BTreeMap` dengan kunci berupa awal rentang, mengenkodenya dengan bitcode, dan mengompresinya dengan zstd pada level 22.",
+              text: "[Papan pengunjung](/visitor-board) dan [pencarian IP](/geo-ip-db) menentukan lokasi alamat tanpa memanggil API eksternal. Alat praproses mengubah berkas CSV IP2Location LITE menjadi bundel berisi awal rentang yang terurut, masing-masing menunjuk ke satu tabel lokasi bersama, lalu mengompresinya dengan zstd pada level 22.",
             },
             {
               kind: "table",

@@ -423,7 +423,7 @@ const content: AboutBlogContent = {
           blocks: [
             {
               kind: "paragraph",
-              text: "La [carte des visiteurs](/visitor-board) et la [base Geo-IP](/geo-ip-db) localisent les adresses sans appeler d’API externe. Un outil de prétraitement transforme les fichiers CSV IP2Location LITE en `BTreeMap` indexées par début de plage, les encode avec bitcode et les compresse avec zstd au niveau 22.",
+              text: "La [carte des visiteurs](/visitor-board) et la [base Geo-IP](/geo-ip-db) localisent les adresses sans appeler d’API externe. Un outil de prétraitement transforme les fichiers CSV IP2Location LITE en bundles de débuts de plage triés, chacun renvoyant à une table commune de lieux, et les compresse avec zstd au niveau 22.",
             },
             {
               kind: "table",

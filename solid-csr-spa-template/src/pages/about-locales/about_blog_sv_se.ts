@@ -492,7 +492,7 @@ const content: AboutBlogContent = {
           blocks: [
             {
               kind: "paragraph",
-              text: "[Besökstavlan](/visitor-board) och [IP-uppslaget](/geo-ip-db) lokaliserar adresser utan att anropa något externt API. Ett förbehandlingsverktyg gör om CSV-filerna från IP2Location LITE till `BTreeMap`s indexerade på intervallets start, kodar dem med bitcode och komprimerar dem med zstd på nivå 22.",
+              text: "[Besökstavlan](/visitor-board) och [IP-uppslaget](/geo-ip-db) lokaliserar adresser utan att anropa något externt API. Ett förbehandlingsverktyg gör om CSV-filerna från IP2Location LITE till paket med sorterade intervallstarter, som var och en pekar in i en gemensam tabell med platser, och komprimerar dem med zstd på nivå 22.",
             },
             {
               kind: "table",

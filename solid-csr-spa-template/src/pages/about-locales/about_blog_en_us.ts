@@ -423,7 +423,7 @@ const content: AboutBlogContent = {
           blocks: [
             {
               kind: "paragraph",
-              text: "The [visitor board](/visitor-board) and [IP lookup](/geo-ip-db) locate addresses without calling an external API. A preprocessing tool turns the IP2Location LITE CSV files into `BTreeMap`s keyed by range start, encodes them with bitcode, and compresses them with zstd at level 22.",
+              text: "The [visitor board](/visitor-board) and [IP lookup](/geo-ip-db) locate addresses without calling an external API. A preprocessing tool turns the IP2Location LITE CSV files into bundles of sorted range starts that point into one shared table of locations, and compresses them with zstd at level 22.",
             },
             {
               kind: "table",

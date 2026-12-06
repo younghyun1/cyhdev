@@ -492,7 +492,7 @@ const content: AboutBlogContent = {
           blocks: [
             {
               kind: "paragraph",
-              text: "[Karta posjetitelja](/visitor-board) i [pretraga IP adresa](/geo-ip-db) lociraju adrese bez poziva vanjskog API-ja. Alat za predobradu pretvara IP2Location LITE CSV datoteke u `BTreeMap` strukture s ključem početka raspona, kodira ih pomoću bitcodea i komprimira pomoću zstd na razini 22.",
+              text: "[Karta posjetitelja](/visitor-board) i [pretraga IP adresa](/geo-ip-db) lociraju adrese bez poziva vanjskog API-ja. Alat za predobradu pretvara IP2Location LITE CSV datoteke u pakete sortiranih početaka raspona, od kojih svaki upućuje na zajedničku tablicu lokacija, i komprimira ih pomoću zstd na razini 22.",
             },
             {
               kind: "table",

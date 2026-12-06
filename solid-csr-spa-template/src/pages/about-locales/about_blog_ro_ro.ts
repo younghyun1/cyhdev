@@ -492,7 +492,7 @@ const content: AboutBlogContent = {
           blocks: [
             {
               kind: "paragraph",
-              text: "[Panoul de vizitatori](/visitor-board) și [căutarea IP](/geo-ip-db) localizează adrese fără a apela un API extern. Un instrument de preprocesare transformă fișierele CSV IP2Location LITE în `BTreeMap`-uri indexate după începutul intervalului, le codifică cu bitcode și le comprimă cu zstd la nivelul 22.",
+              text: "[Panoul de vizitatori](/visitor-board) și [căutarea IP](/geo-ip-db) localizează adrese fără a apela un API extern. Un instrument de preprocesare transformă fișierele CSV IP2Location LITE în pachete de începuturi de interval sortate, fiecare indicând spre un tabel comun de locații, și le comprimă cu zstd la nivelul 22.",
             },
             {
               kind: "table",

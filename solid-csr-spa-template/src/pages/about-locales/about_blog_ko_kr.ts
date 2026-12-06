@@ -423,7 +423,7 @@ const content: AboutBlogContent = {
           blocks: [
             {
               kind: "paragraph",
-              text: "[방문자 보드](/visitor-board)와 [IP 조회](/geo-ip-db)는 외부 API를 호출하지 않고 주소의 위치를 찾습니다. 전처리 도구가 IP2Location LITE CSV 파일을 범위 시작값을 키로 하는 `BTreeMap`으로 변환하고, bitcode로 인코딩한 뒤 zstd 레벨 22로 압축합니다.",
+              text: "[방문자 보드](/visitor-board)와 [IP 조회](/geo-ip-db)는 외부 API를 호출하지 않고 주소의 위치를 찾습니다. 전처리 도구가 IP2Location LITE CSV 파일을 정렬된 범위 시작값과, 각 시작값이 가리키는 하나의 공유 위치 테이블로 이루어진 번들로 변환하고 zstd 레벨 22로 압축합니다.",
             },
             {
               kind: "table",

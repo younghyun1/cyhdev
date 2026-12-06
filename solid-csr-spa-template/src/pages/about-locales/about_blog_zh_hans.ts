@@ -423,7 +423,7 @@ const content: AboutBlogContent = {
           blocks: [
             {
               kind: "paragraph",
-              text: "[访客地图](/visitor-board)和 [IP 查询](/geo-ip-db)无需调用外部 API 即可定位地址。一个预处理工具将 IP2Location LITE CSV 文件转换为以范围起始地址为键的 `BTreeMap`，用 bitcode 编码，再以 zstd 22 级压缩。",
+              text: "[访客地图](/visitor-board)和 [IP 查询](/geo-ip-db)无需调用外部 API 即可定位地址。一个预处理工具将 IP2Location LITE CSV 文件转换为由有序的范围起始地址组成的打包文件，每个起始地址指向同一张共享的位置表，再以 zstd 22 级压缩。",
             },
             {
               kind: "table",

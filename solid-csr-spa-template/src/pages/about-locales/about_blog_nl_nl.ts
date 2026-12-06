@@ -423,7 +423,7 @@ const content: AboutBlogContent = {
           blocks: [
             {
               kind: "paragraph",
-              text: "De [bezoekerskaart](/visitor-board) en de [IP-opzoeking](/geo-ip-db) lokaliseren adressen zonder een externe API aan te roepen. Een preprocessingtool zet de CSV-bestanden van IP2Location LITE om in `BTreeMap`s met het begin van het bereik als sleutel, codeert ze met bitcode en comprimeert ze met zstd op niveau 22.",
+              text: "De [bezoekerskaart](/visitor-board) en de [IP-opzoeking](/geo-ip-db) lokaliseren adressen zonder een externe API aan te roepen. Een preprocessingtool zet de CSV-bestanden van IP2Location LITE om in bundels met gesorteerde beginadressen van bereiken, die elk verwijzen naar één gedeelde tabel met locaties, en comprimeert ze met zstd op niveau 22.",
             },
             {
               kind: "table",

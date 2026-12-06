@@ -492,7 +492,7 @@ const content: AboutBlogContent = {
           blocks: [
             {
               kind: "paragraph",
-              text: "La [mappa dei visitatori](/visitor-board) e la [ricerca IP](/geo-ip-db) localizzano gli indirizzi senza chiamare alcuna API esterna. Uno strumento di preelaborazione trasforma i file CSV di IP2Location LITE in `BTreeMap` indicizzate per inizio intervallo, li codifica con bitcode e li comprime con zstd al livello 22.",
+              text: "La [mappa dei visitatori](/visitor-board) e la [ricerca IP](/geo-ip-db) localizzano gli indirizzi senza chiamare alcuna API esterna. Uno strumento di preelaborazione trasforma i file CSV di IP2Location LITE in bundle di inizi di intervallo ordinati, ciascuno collegato a una tabella condivisa di località, e li comprime con zstd al livello 22.",
             },
             {
               kind: "table",

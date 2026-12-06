@@ -492,7 +492,7 @@ const content: AboutBlogContent = {
           blocks: [
             {
               kind: "paragraph",
-              text: "Hinahanap ng [visitor board](/visitor-board) at [IP lookup](/geo-ip-db) ang lokasyon ng mga address nang hindi tumatawag sa external na API. Ginagawang mga `BTreeMap` ng isang preprocessing tool ang mga CSV file ng IP2Location LITE, na naka-key sa simula ng range, ine-encode gamit ang bitcode, at kino-compress gamit ang zstd sa level 22.",
+              text: "Hinahanap ng [visitor board](/visitor-board) at [IP lookup](/geo-ip-db) ang lokasyon ng mga address nang hindi tumatawag sa external na API. Ginagawang mga bundle ng nakaayos na simula ng range ng isang preprocessing tool ang mga CSV file ng IP2Location LITE, kung saan tumuturo ang bawat simula sa iisang talaan ng mga lokasyon, at kino-compress gamit ang zstd sa level 22.",
             },
             {
               kind: "table",
