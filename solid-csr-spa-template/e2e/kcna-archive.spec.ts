@@ -218,6 +218,46 @@ test.describe("access", () => {
     await expect(page.locator('[data-list="readers"]')).toContainText("Nobody is listed.");
   });
 
+  test("the reader list says it is loading, and a failed member search leaves no earlier matches", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await installApiMocks(page, "superuser");
+    await serveReaderList(page);
+    // The first read of the list is held until the page has shown its loading row.
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route("**/api/admin/kcna-archive/readers", async (route) => {
+      await held;
+      return route.fallback();
+    });
+    await setUiPreferences(page, "en-US", "light");
+    await page.goto(ADMIN);
+    const readers = page.locator('[data-list="readers"]');
+    await expect(readers).toHaveAttribute("aria-busy", "true");
+    await expect(readers.getByRole("status")).toHaveText("Loading");
+    release();
+    await expect(readers).toContainText("Nobody is listed.");
+    await expect(readers).not.toHaveAttribute("aria-busy", "true");
+
+    const field = page.getByLabel("Find a member by name or email");
+    const matches = page.locator('[data-list="matches"]');
+    await field.fill("a");
+    await field.press("Enter");
+    await expect(matches.locator(".kcna-access-row")).toHaveCount(1);
+
+    await page.route("**/api/admin/authorization/users**", (route) =>
+      route.fulfill({ status: 500, json: ENVELOPE_ERROR(1, "directory failed") }),
+    );
+    await field.fill("b");
+    await field.press("Enter");
+    await expect(
+      page.getByRole("alert").filter({ hasText: "The archive is not available right now." }),
+    ).toBeVisible();
+    // Alice matched the earlier search, not this one, so she is not offered.
+    await expect(matches).toHaveCount(0);
+  });
+
   test("a non-superuser cannot open the access page", async ({ page }) => {
     await visit(page, ADMIN, "authenticated");
     await expect(page.locator(".kcna-access")).toHaveCount(0);

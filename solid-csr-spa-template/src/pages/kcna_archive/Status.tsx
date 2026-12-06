@@ -13,7 +13,12 @@ import { failureKind, type FailureKind } from "../../utils/kcna_archive/failure"
 import { formatBytes, formatCount, formatDate, formatTimestamp } from "../../utils/kcna_archive/format";
 import KcnaArchiveLayout from "./Layout";
 
-type Reload = { readonly kind: "done" } | { readonly kind: "failed"; readonly failure: FailureKind };
+/** The reload this page asked for: not yet, in flight, or how it ended. */
+type Reload =
+  | { readonly kind: "idle" }
+  | { readonly kind: "running" }
+  | { readonly kind: "done" }
+  | { readonly kind: "failed"; readonly failure: FailureKind };
 
 /** Counts as bars, each scaled to the largest. */
 const Bars = <T extends ArchiveLanguage | ArchiveSource>(props: {
@@ -66,20 +71,21 @@ const stateNotice = (state: ArchiveStatusResponse["state"]): FailureKind | undef
 
 const KcnaArchiveStatus: Component = () => {
   const status = createMemo(async () => kcnaArchiveApi.status());
-  const [reloading, setReloading] = createSignal(false);
-  const [reload, setReload] = createSignal<Reload>();
+  const [reload, setReload] = createSignal<Reload>({ kind: "idle" });
+  const reloading = (): boolean => reload().kind === "running";
+  const reloadFailure = (): FailureKind | undefined => {
+    const current = reload();
+    return current.kind === "failed" ? current.failure : undefined;
+  };
 
   const reloadSnapshot = async (): Promise<void> => {
     if (reloading()) return;
-    setReloading(true);
-    setReload(undefined);
+    setReload({ kind: "running" });
     try {
       await kcnaArchiveApi.reload();
       setReload({ kind: "done" });
     } catch (error) {
       setReload({ kind: "failed", failure: failureKind(error) });
-    } finally {
-      setReloading(false);
     }
     // The reply carries the new status, but the page reads it once, like on arrival.
     void refresh(status);
@@ -99,18 +105,12 @@ const KcnaArchiveStatus: Component = () => {
           {reloading() ? t("kcna.status.reloading") : t("kcna.status.reload")}
         </button>
       </div>
-      <Show when={reload()}>
-        {(outcome) => {
-          const current = outcome();
-          return current.kind === "done" ? (
-            <p class="kcna-notice kcna-notice--ok" role="status">
-              <span class="kcna-notice-text">{t("kcna.status.reloaded")}</span>
-            </p>
-          ) : (
-            <Notice kind={current.failure} />
-          );
-        }}
+      <Show when={reload().kind === "done"}>
+        <p class="kcna-notice kcna-notice--ok" role="status">
+          <span class="kcna-notice-text">{t("kcna.status.reloaded")}</span>
+        </p>
       </Show>
+      <Show when={reloadFailure()}>{(failure) => <Notice kind={failure()} />}</Show>
       <Errored
         fallback={(error, reset) => (
           <Failure
