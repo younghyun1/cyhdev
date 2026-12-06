@@ -1,6 +1,6 @@
 use std::{error::Error, fs, path::Path};
 
-use super::{candidates, compress_directory, compress_file, with_suffix};
+use super::{COMPRESSION_LEVEL, candidates, compress_directory, compress_file, with_suffix};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -51,6 +51,34 @@ fn a_failed_archive_write_keeps_the_source() -> TestResult {
     assert!(compress_file(&source).is_err());
 
     assert_eq!(fs::read(&source)?, log_lines());
+    assert!(!with_suffix(&source, ".zst").exists());
+    Ok(())
+}
+
+/// The final zstd frame is still in the write buffer when encoding returns, so a disk
+/// that fills up then fails only the last flush. That failure has to reach the caller
+/// before the archive is renamed and the source removed.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_failed_final_flush_keeps_the_source() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    let source = directory.path().join("backend.2026-12-05");
+    let content = log_lines();
+    fs::write(&source, &content)?;
+    // The whole archive must fit the 8 KiB write buffer, so nothing reaches the
+    // device before the flush.
+    assert!(zstd::stream::encode_all(content.as_slice(), COMPRESSION_LEVEL)?.len() < 8 * 1024);
+    // Every write to /dev/full fails with ENOSPC, while opening it succeeds.
+    std::os::unix::fs::symlink("/dev/full", with_suffix(&source, ".zst.tmp"))?;
+
+    let error = match compress_file(&source) {
+        Ok(archive) => return Err(format!("archived to {}", archive.display()).into()),
+        Err(error) => error,
+    };
+
+    // ENOSPC comes from the flush; syncing /dev/full would fail with EINVAL instead.
+    assert_eq!(error.kind(), std::io::ErrorKind::StorageFull);
+    assert_eq!(fs::read(&source)?, content);
     assert!(!with_suffix(&source, ".zst").exists());
     Ok(())
 }
