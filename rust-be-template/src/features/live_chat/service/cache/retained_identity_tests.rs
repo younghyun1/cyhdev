@@ -144,3 +144,70 @@ async fn deletion_rewrites_bounded_messages_actors_and_rtc_events() {
     cache.unregister_connection(second_connection_id).await;
     assert!(!cache.is_connected_user_disabled(user_id));
 }
+
+fn retained_message(user_id: Option<Uuid>, body: &str) -> CachedChatMessage {
+    CachedChatMessage {
+        live_chat_message_id: Uuid::now_v7(),
+        room_key: "main".to_owned(),
+        user_id,
+        guest_ip: None,
+        sender_kind: LIVE_CHAT_SENDER_KIND_USER,
+        sender_display_name: "Original name".to_owned(),
+        sender_country_flag: Some("country".to_owned()),
+        user_profile_picture_url: Some("https://example.invalid/profile".to_owned()),
+        message_body: body.to_owned(),
+        message_created_at: Timestamp::now(),
+        message_edited_at: None,
+        message_deleted_at: None,
+    }
+}
+
+/// Eviction skips a queue entry whose recorded size no longer matches its
+/// message, so a rewrite that missed an entry would pin that message in the
+/// cache forever. Every message of the deleted account must still evict.
+#[tokio::test]
+async fn every_anonymized_message_stays_evictable() {
+    const USER_MESSAGES: usize = 40;
+    let user_id = Uuid::now_v7();
+    let sample = retained_message(Some(user_id), "Retained message");
+    // Room for the account's messages before the rewrite and nothing more.
+    let cache = LiveChatCache::new(sample.estimated_bytes() * USER_MESSAGES);
+    let mut user_message_ids = Vec::with_capacity(USER_MESSAGES);
+    for _ in 0..USER_MESSAGES {
+        let message = retained_message(Some(user_id), "Retained message");
+        user_message_ids.push(message.live_chat_message_id);
+        cache.append_persisted_chat_message(message).await;
+    }
+    assert_eq!(cache.stats().await.message_count, USER_MESSAGES);
+
+    cache.anonymize_deleted_user(user_id).await;
+
+    let anonymized = cache.get_recent_chat_messages(USER_MESSAGES).await;
+    assert_eq!(anonymized.len(), USER_MESSAGES);
+    assert!(anonymized.iter().all(|message| message.user_id.is_none()));
+    let stats = cache.stats().await;
+    assert_eq!(
+        stats.used_bytes,
+        anonymized
+            .iter()
+            .map(CachedChatMessage::estimated_bytes)
+            .sum::<usize>()
+    );
+
+    // Newer messages from someone else push every anonymized message out.
+    for _ in 0..USER_MESSAGES {
+        cache
+            .append_persisted_chat_message(retained_message(None, "Retained message"))
+            .await;
+    }
+    let remaining = cache.get_recent_chat_messages(USER_MESSAGES * 2).await;
+    assert!(
+        remaining
+            .iter()
+            .all(|message| !user_message_ids.contains(&message.live_chat_message_id)),
+        "an anonymized message survived eviction"
+    );
+    let stats = cache.stats().await;
+    assert!(stats.used_bytes <= stats.max_bytes);
+    assert_eq!(stats.message_count, remaining.len());
+}
