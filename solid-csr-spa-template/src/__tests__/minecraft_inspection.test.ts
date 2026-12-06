@@ -1,4 +1,4 @@
-import { createRoot, flush } from "solid-js";
+import { createRoot, flush, onCleanup } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MinecraftMapData } from "../generated";
 import type { SeedSample } from "../components/minecraft/seedTiles";
@@ -154,5 +154,23 @@ describe("Minecraft pointer inspection", () => {
     const { controller, read } = setup(); controller.inspect({ x: 30_000_000, z: 0 }); await tick(2000);
     expect(controller.inspection()?.point.x).toBe(30_000_000);
     expect(controller.inspection()?.status).toBe("unavailable"); expect(read).not.toHaveBeenCalled();
+  });
+
+  it("tears down from its owner's cleanup without writing state or reading again", async () => {
+    const context = { world: WORLD, area: null, areaSlice: null, matches: null, matchedBlock: "", seed: () => null };
+    const busy = vi.fn();
+    const gate = createMapQueryGate(() => true, busy);
+    const read = vi.fn(async (world: string, x: number, z: number) => chunk(x, z, { world }));
+    // The owner's cleanup may not write signals, so teardown must not clear the inspection or report busy.
+    const { controller, dispose } = createRoot(dispose => {
+      const controller = createMapInspection({ allowed: () => true, context: () => context, read,
+        schedule: job => gate.hover(job), clearQueued: () => gate.clearHover() });
+      onCleanup(() => { controller.dispose(); gate.dispose(); });
+      return { controller, dispose };
+    });
+    controller.inspect({ x: 1, z: 1 }); await tick(400);
+    expect(() => dispose()).not.toThrow();
+    await tick(2000);
+    expect(read).not.toHaveBeenCalled(); expect(busy).not.toHaveBeenCalled();
   });
 });

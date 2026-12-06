@@ -1,4 +1,4 @@
-import { For, Show, onCleanup } from "solid-js";
+import { For, Show, onSettled } from "solid-js";
 import { pageStyles } from "../../styles/pageStyles";
 import { useRtc } from "../../state/rtc";
 import { CallControls } from "./CallControls";
@@ -14,8 +14,11 @@ export function CallPanel() {
   // A call belongs to this panel: the only controls and the only media
   // elements live here. Without it the camera and microphone would keep
   // publishing with no way to mute or leave and no remote audio, for as long
-  // as another page happened to keep the chat socket open.
-  onCleanup(() => rtc.leaveCall());
+  // as another page happened to keep the chat socket open. Leaving writes the
+  // provider's call state, which Solid allows from a cleanup returned by
+  // onSettled but not from this component's onCleanup; a call can only be
+  // joined from controls that exist once the panel has settled.
+  onSettled(() => () => rtc.leaveCall());
 
   return (
     <div class={pageStyles.callPanel}>
