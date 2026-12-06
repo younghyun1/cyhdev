@@ -426,6 +426,35 @@ describe("call roster", () => {
     expect(rtc.participantCount()).toBe(2);
   });
 
+  it("keeps a participant's position when their state changes", async () => {
+    const rtc = renderRtc();
+    harness.emit?.({ type: "rtc", kind: "roster", participants: others.map(inCall) });
+    const [first, second] = others;
+    if (!first || !second) throw new Error("Two participants are required");
+    harness.emit?.({
+      type: "rtc",
+      kind: "peer_state",
+      actor: first,
+      phase: "joined",
+      mic_on: false,
+      cam_on: true,
+    });
+    await settle();
+
+    const tiles = rtc.remoteTiles();
+    expect(tiles.map((tile) => tile.streamId)).toEqual(["user:a", "user:b"]);
+    expect(tiles[0]?.participant.mic_on).toBe(false);
+
+    // Someone new goes to the end.
+    harness.emit?.(peerState(userActor("c"), "joined"));
+    await settle();
+    expect(rtc.remoteTiles().map((tile) => tile.streamId)).toEqual([
+      "user:a",
+      "user:b",
+      "user:c",
+    ]);
+  });
+
   it("forgets the roster when the socket closes, in a call or not", async () => {
     const rtc = renderRtc();
     harness.emit?.({ type: "rtc", kind: "roster", participants: others.map(inCall) });

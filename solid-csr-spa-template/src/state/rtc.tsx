@@ -230,8 +230,13 @@ export const RtcProvider: ParentComponent = (props) => {
   const upsertParticipant = (participant: RtcParticipant) => {
     const key = streamIdOf(participant.actor);
     setRoster((prev) => {
-      const without = prev.filter((item) => streamIdOf(item.actor) !== key);
-      return [...without, participant];
+      // Replace in place: re-appending an updated entry would move someone
+      // who only toggled the microphone to the end of the grid.
+      const index = prev.findIndex((item) => streamIdOf(item.actor) === key);
+      if (index === -1) return [...prev, participant];
+      const next = [...prev];
+      next[index] = participant;
+      return next;
     });
   };
 

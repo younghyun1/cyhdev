@@ -28,7 +28,7 @@ Negotiation is perfect-negotiation-lite: the client offers once on join; afterwa
 - `src/services/live_chat_binary.ts`: extended with the RTC opcodes, encoders, and decoders, kept symmetric with the Rust codec.
 
 ## Components (`src/components/call/`)
-- `CallPanel`: the video grid plus control bar, rendered above the message list in `LiveChatPanel` "full" mode when a call is active; a compact "call active (N)" pill otherwise.
+- `CallPanel`: the video grid plus control bar, rendered above the message list in `LiveChatPanel` "full" mode when a call is active; a compact "call active (N)" pill otherwise. Remote tiles are keyed by the participant's stream id and the roster updates entries in place, so a mute, a join, or a leave neither remounts anyone else's `<video>` (which would interrupt their audio and video) nor moves a tile.
 - `VideoTile`: one participant; a `<video>` bound to the remote `MediaStream`, falling back to the `UserBadge` profile picture when the camera is off, with mic-muted and speaking indicators.
 - `CallControls`: join/leave, mute, camera toggle.
 

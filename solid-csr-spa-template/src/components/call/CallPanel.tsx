@@ -33,15 +33,19 @@ export function CallPanel() {
             camOn={rtc.camOn()}
             muted={true}
           />
-          <For each={rtc.remoteTiles()}>
+          {/* Keyed by participant, not by row object: the tile list is rebuilt
+              on every roster or stream change, and rows keyed by identity
+              would remount every video element each time, interrupting
+              everyone's audio and video whenever one person mutes. */}
+          <For each={rtc.remoteTiles()} keyed={(tile) => tile.streamId}>
             {(tile) => (
               <VideoTile
-                stream={tile.stream}
-                label={tile.participant.actor.display_name}
-                profilePictureUrl={tile.participant.actor.user_profile_picture_url}
-                countryFlag={tile.participant.actor.country_flag}
-                micOn={tile.participant.mic_on}
-                camOn={tile.participant.cam_on}
+                stream={tile().stream}
+                label={tile().participant.actor.display_name}
+                profilePictureUrl={tile().participant.actor.user_profile_picture_url}
+                countryFlag={tile().participant.actor.country_flag}
+                micOn={tile().participant.mic_on}
+                camOn={tile().participant.cam_on}
               />
             )}
           </For>
