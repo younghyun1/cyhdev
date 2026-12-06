@@ -69,7 +69,7 @@ pub fn prepare(runtime: &Path) -> anyhow::Result<()> {
         .ancestors()
         .nth(2)
         .ok_or_else(|| anyhow::anyhow!("workspace root unavailable"))?;
-    for file in ["new_bundle_ipv4.db", "new_bundle_ipv6.db"] {
+    for file in ["geo_ipv4.db", "geo_ipv6.db"] {
         fs::copy(
             checkout.join("rust-be-template").join(file),
             runtime.join(file),
@@ -177,8 +177,8 @@ pub fn inputs(runtime: &Path) -> anyhow::Result<BTreeMap<String, String>> {
         "tls-cert.pem",
         "tls-key.pem",
         "oidc-key.pem",
-        "new_bundle_ipv4.db",
-        "new_bundle_ipv6.db",
+        "geo_ipv4.db",
+        "geo_ipv6.db",
         "squaremap/tiles/settings.json",
         "squaremap/tiles/fixture.png",
         "squaremap/tiles/players.json",

@@ -94,5 +94,12 @@ deploy_new_fe.sh
 *.CSV
 *.csv
 
-# geo-ip dbs
+# Geo-IP bundles, in either format. They are built from IP2Location LITE DB9,
+# whose licence forbids redistributing the database, and this repository is
+# public, so they stay local deployment inputs; see
+# docs/architecture/be/geo-ip.md before committing any of them.
 *.db
+geo_ipv4.db
+geo_ipv6.db
+new_bundle_ipv4.db
+new_bundle_ipv6.db

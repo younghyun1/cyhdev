@@ -82,7 +82,7 @@ fn runtime_image_runs_unprivileged_with_owned_write_paths() {
     for instruction in [
         "WORKDIR /bin\n",
         "COPY --from=runtime-layout /runtime/ /\n",
-        "COPY --chmod=0444 rust-be-template/new_bundle_ipv4.db rust-be-template/new_bundle_ipv6.db /bin/\n",
+        "COPY --chmod=0444 rust-be-template/geo_ipv4.db rust-be-template/geo_ipv6.db /bin/\n",
     ] {
         assert!(
             runtime.contains(instruction),

@@ -189,8 +189,7 @@ impl ServerStateBuilder {
             post_search_index,
             blog_country_flags,
         ));
-        let (geo_databases, geo_load_duration) = GeoIpDatabases::load_default()?;
-        info!(elapsed = ?geo_load_duration, "Geo-IP databases loaded");
+        let geo_databases = GeoIpDatabases::load_at_startup().await?;
         let geo_country_flags: Arc<dyn GeoCountryFlagPort> = reference_data_service.clone();
         let geo_service = Arc::new(GeoService::new(
             geo_databases,

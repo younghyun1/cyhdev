@@ -191,7 +191,6 @@ mime_guess = "2.0.5"
 
 # internment
 internment = "0.8.6"
-memmap2 = "0.9.12"
 
 # aws
 # Preserve S3 defaults except its legacy rustls feature, which pulls Hyper 0.14/Rustls 0.21.

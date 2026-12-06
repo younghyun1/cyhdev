@@ -5877,7 +5877,6 @@ dependencies = [
  "kcna-archive-core",
  "lettre",
  "libc",
- "memmap2",
  "mimalloc",
  "mime_guess",
  "minecraft-seed",
