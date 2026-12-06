@@ -98,7 +98,7 @@ cargo xtask backend                       # the development backend loads the sn
 cargo xtask kcna-snapshot-push host:dist/data/kcna_archive/
 ```
 
-The push deletes whatever the destination holds that is not part of the snapshot, so it refuses a destination whose last directory is not named `kcna_archive`. A server that keeps the snapshot under another name needs `--any-directory` after the destination.
+The push deletes whatever the destination holds that is not part of the snapshot, so it refuses a destination whose last directory is not named `kcna_archive`. A server that keeps the snapshot under another name needs `--any-directory` after the destination. No flag admits a root, a parent, or a home directory in any spelling (`~`, `~user`, `/root`, `/home/user`, `/var/home/user`, `/Users/user`).
 
 `verify` loads the snapshot the way the server does and logs its size, load time, and the timing of a fixed set of requests; it needs no database. After a push, a running server keeps its loaded copy until it restarts or an administrator presses Reload snapshot on the status page. A full rebuild of the 400,000-article corpus takes under a minute and an unchanged corpus a fraction of a second, so the snapshot can be refreshed after every collection.
 

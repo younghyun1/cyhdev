@@ -132,3 +132,56 @@ fn destinations_outside_a_snapshot_directory_need_the_explicit_override() {
         );
     }
 }
+
+/// A home directory holds far more than a snapshot, and the push deletes
+/// everything else in it, so no spelling of one passes even with the override.
+#[test]
+fn home_directories_are_refused_in_every_spelling() {
+    for home in [
+        "host:~/",
+        "host:~deploy/",
+        "deploy@host:~deploy/",
+        "host:~deploy/./",
+        "~deploy/",
+        "host:/home/deploy/",
+        "host:/home//deploy/",
+        "host:/home/./deploy/",
+        "host:/home/other/../deploy/",
+        "host:/root/",
+        "host:/var/home/deploy/",
+        "host:/Users/deploy/",
+        "/home/deploy/",
+        "host:/home/deploy/kcna_archive/../",
+        "host:../",
+    ] {
+        for directory in [RemoteDirectory::Snapshot, RemoteDirectory::Any] {
+            let refusal = match validate_destination(home, directory) {
+                Ok(()) => String::new(),
+                Err(error) => error.to_string(),
+            };
+            assert!(refusal.contains("home"), "{home}: {refusal}");
+        }
+    }
+    // Directories inside a home, or merely named like one elsewhere, remain usable.
+    for accepted in [
+        "host:/home/deploy/site/data/",
+        "host:/srv/home/deploy/",
+        "host:/srv/root/",
+        "host:dist/home/",
+        "host:~/dist/data/",
+    ] {
+        assert!(
+            validate_destination(accepted, RemoteDirectory::Any).is_ok(),
+            "{accepted}"
+        );
+    }
+    for accepted in [
+        "host:/home/deploy/kcna_archive/",
+        "host:~deploy/dist/data/kcna_archive/",
+    ] {
+        assert!(
+            validate_destination(accepted, RemoteDirectory::Snapshot).is_ok(),
+            "{accepted}"
+        );
+    }
+}
