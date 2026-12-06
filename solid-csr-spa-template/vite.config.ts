@@ -18,7 +18,6 @@ export default defineConfig({
     __SOLID_VERSION__: JSON.stringify(pkg.dependencies["solid-js"] || ""),
     __VITE_VERSION__: JSON.stringify(viteVersion),
     __TYPESCRIPT_VERSION__: JSON.stringify(ts.version),
-    __APP_NAME__: JSON.stringify(pkg.name),
   },
   server: {
     port: 3000,

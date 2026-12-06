@@ -4,8 +4,6 @@ let countryListRequest: ReturnType<typeof contractApi.getCountries> | null =
   null;
 
 export const healthApi = {
-  server: () => contractApi.healthcheck(),
-  state: () => contractApi.root(),
   fastfetch: () => contractApi.getHostFastfetch(),
 } as const;
 

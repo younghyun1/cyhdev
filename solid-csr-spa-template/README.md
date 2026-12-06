@@ -1,53 +1,27 @@
-## SolidJS 2.0 release candidate
+# Browser application
 
-This project runs on the SolidJS 2.0 release candidate (`solid-js@2.0.0-rc.x` + `@solidjs/web`), with the matching prerelease ecosystem: `@solidjs/router@2.0.0-next`, `@solidjs/vite-plugin@3.0.0-next`, `@solid-primitives/keyed@3.0.0-next`, `@solidjs/testing-library@1.0.0-beta`. Expect churn until 2.0 stable; pin exact versions when bumping. Current packages support normal npm peer validation.
+The SolidJS single-page application for the site: pages, shell, shared state, and the generated API client. [AGENTS.md](AGENTS.md) holds the conventions, API ownership, and test commands; [docs/design/fe](../docs/design/fe) holds the design documents, starting with the [route inventory](../docs/design/fe/site-map.md).
 
-Prerelease workarounds to revisit at 2.0 stable:
+## Stack
 
-- `@solid-primitives/utils` is a direct dependency only because `@solid-primitives/keyed`'s next build forgets to declare it.
-- `eslint-plugin-solid` supports Solid 2, but its `solid/imports` rule still maps `JSX` to `solid-js`; the RC exports that type from `@solidjs/web`, so the rule remains disabled.
-- TypeScript 7 supplies `tsc` through the `@typescript/native` npm alias; the root `typescript` alias exposes the TypeScript 6 API and `tsc6` for tools such as `typescript-eslint` that still require programmatic compiler access.
-- `src/components/LineChart.tsx` replaces `solid-chartjs`, which pins solid-js 1.x.
+`package.json` and `package-lock.json` are authoritative for versions. The Solid 2 family is pinned to exact stable versions and moves together: `solid-js`, `@solidjs/web`, `@solidjs/router`, `@solidjs/vite-plugin`, and `@solid-primitives/keyed`. Solid 2 is not Solid 1: writes flush on a microtask, effects are (compute, apply) pairs, and async reads suspend to the nearest `<Loading>`.
 
-## Usage
+- `@solidjs/testing-library` has no stable Solid 2 release yet and stays on its release candidate.
+- TypeScript 7 supplies `tsc` through the `@typescript/native` npm alias. The `typescript` alias resolves to TypeScript 6 for tools such as `typescript-eslint` that need programmatic compiler access.
+- Tailwind 4 is configured in CSS (`src/index.css`), not in a JavaScript config file.
+- `src/components/LineChart.tsx` draws charts on Chart.js directly; `solid-chartjs` requires Solid 1.
 
-Dependencies are installed from the committed npm lockfile. Run frontend commands from the monorepo root so local and image builds use the same paths and inputs.
+## Commands
 
-```bash
-$ cargo xtask frontend
-$ cargo xtask frontend-build
-```
+Run these from the repository root so local and image builds use the same paths and inputs.
 
-## Exploring the template
+| Need | Command |
+| --- | --- |
+| Install locked dependencies | `npm --prefix solid-csr-spa-template ci` |
+| Development server on port 3000 | `cargo xtask frontend` |
+| Type check, lint, unit tests, and bundle | `cargo xtask frontend-check` |
+| One unit test file | `npm --prefix solid-csr-spa-template run test -- <test-file>` |
+| Browser tests in Chromium | `npm --prefix solid-csr-spa-template run test:e2e:chromium` |
+| Install and build the assets | `cargo xtask frontend-build` |
 
-This template's goal is to showcase the routing features of Solid.
-It also showcase how the router and Suspense work together to parallelize data fetching tied to a route via the `.data.ts` pattern.
-
-You can learn more about it on the [`@solidjs/router` repository](https://github.com/solidjs/solid-router)
-
-### Learn more on the [Solid Website](https://solidjs.com) and come chat with us on our [Discord](https://discord.com/invite/solidjs)
-
-## Available commands
-
-Run these from the monorepo root.
-
-### `cargo xtask frontend`
-
-Runs the app in the development mode.<br>
-Open [http://localhost:3000](http://localhost:3000) to view it in the browser.
-
-The page will reload if you make edits.<br>
-
-### `cargo xtask frontend-build`
-
-Builds the app for production to the `dist` folder.<br>
-It correctly bundles Solid in production mode and optimizes the build for the best performance.
-
-The build is minified and the filenames include the hashes.<br>
-Your app is ready to be deployed!
-
-## Deployment
-
-You can deploy the `dist` folder to any static host provider (netlify, surge, now, etc.)
-
-## This project was created with the [Solid CLI](https://solid-cli.netlify.app)
+The bundle is written to `dist/` and served by the backend; `VITE_API_URL` defaults to the same origin.

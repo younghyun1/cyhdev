@@ -5,6 +5,3 @@ import { apiFetch } from "./api";
 export const contractApi = createApiClient((path, init) =>
   apiFetch(path, init),
 );
-
-/** Compatibility name retained for existing account callers. */
-export const accountContractApi = contractApi;

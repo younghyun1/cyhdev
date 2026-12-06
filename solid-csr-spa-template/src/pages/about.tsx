@@ -39,9 +39,6 @@ const loadAboutMe = createLocaleContentLoader<AboutMeContent>({
   "tr-TR": () => import("./about-locales/about_me_tr_tr"),
 });
 
-/** Subpage ids accepted by the `/about/:page` route filter. */
-export const ABOUT_ME_SUBPAGES = ABOUT_ME_PAGE_IDS.slice(1);
-
 function toPageId(value: string | undefined): AboutMePageId {
   return (ABOUT_ME_PAGE_IDS as ReadonlyArray<string>).includes(value ?? "")
     ? (value as AboutMePageId)

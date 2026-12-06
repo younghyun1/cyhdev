@@ -40,9 +40,6 @@ const loadAboutBlog = createLocaleContentLoader<AboutBlogContent>({
   "tr-TR": () => import("./about-locales/about_blog_tr_tr"),
 });
 
-/** Subpage ids accepted by the `/about-blog/:page` route filter. */
-export const ABOUT_BLOG_SUBPAGES = ABOUT_BLOG_PAGE_IDS.slice(1);
-
 function toPageId(value: string | undefined): AboutBlogPageId {
   return (ABOUT_BLOG_PAGE_IDS as ReadonlyArray<string>).includes(value ?? "")
     ? (value as AboutBlogPageId)

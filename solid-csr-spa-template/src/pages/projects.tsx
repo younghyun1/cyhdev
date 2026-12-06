@@ -1,6 +1,7 @@
 import {
   createSignal,
   createEffect,
+  createMemo,
   For,
   Show,
   onSettled,
@@ -112,8 +113,13 @@ export default function Projects() {
     },
   );
 
+  // The flag is shown only in the management panel, so only a superuser's
+  // country is looked up, and only again when that country changes.
+  const flagCountry = createMemo(() =>
+    isSuperuser() === true ? user()?.user_info?.user_country : undefined,
+  );
   createEffect(
-    () => user()?.user_info?.user_country,
+    () => flagCountry(),
     (countryId) => {
       if (!countryId) {
         setUserCountryFlag(undefined);

@@ -1,8 +1,7 @@
 /* @refresh reload */
-// Runs on the SolidJS 2.0 release candidate (solid-js + @solidjs/web).
-// Prerelease semantics apply: writes flush on a microtask (use flush() for
-// sync read-after-write), effects are (compute, apply) pairs, async reads
-// suspend to the nearest <Loading>. See README "SolidJS 2.0 release candidate".
+// Solid 2 (solid-js + @solidjs/web): writes flush on a microtask (use flush()
+// for a synchronous read after a write), effects are (compute, apply) pairs,
+// and async reads suspend to the nearest <Loading>.
 // IBM Plex: self-hosted, woff2, font-display swap, unicode-range subset.
 // KR package is sliced Google-style; only chunks containing rendered glyphs
 // (hero name hangul/hanja) are downloaded. Imported here instead of

@@ -1,8 +1,3 @@
-export interface GetLiveChatMessagesRequest {
-  limit?: number;
-  before_message_id?: string;
-}
-
 /// WebRTC signaling sent from the client. Mirrors the Rust `RtcClientSignal`
 /// (serde internally tagged with "kind"). Over JSON these are flattened under
 /// the live-chat client event as `{ type: "rtc", kind, ... }`.

@@ -1,6 +1,11 @@
 import { createRouter } from "@solidjs/router";
 import { beforeAll, describe, expect, it } from "vitest";
 
+import {
+  ABOUT_BLOG_PAGE_IDS,
+  ABOUT_ME_PAGE_IDS,
+} from "../pages/about-locales/content_types";
+
 const storage = new Map<string, string>();
 Object.defineProperty(window, "localStorage", { configurable: true, value: {
   getItem: (key: string) => storage.get(key) ?? null,
@@ -56,6 +61,23 @@ describe("application routes", () => {
   ])("sends the unknown archive path %s to the site 404", (url) => {
     expect(Router.match(url).at(-1)?.pattern).toBe("/*404");
   });
+
+  it.each([
+    ...ABOUT_ME_PAGE_IDS.slice(1).map((id) => [`/about/${id}`, "/about/:page"]),
+    ...ABOUT_BLOG_PAGE_IDS.slice(1).map((id) => [
+      `/about-blog/${id}`,
+      "/about-blog/:page",
+    ]),
+  ])("routes the content page %s", (url, pattern) => {
+    expect(Router.match(url).at(-1)?.pattern).toBe(pattern);
+  });
+
+  it.each(["/about/overview", "/about-blog/overview"])(
+    "keeps the overview at the section root, not at %s",
+    (url) => {
+      expect(Router.match(url).at(-1)?.pattern).toBe("/*404");
+    },
+  );
 
   it.each(["/about/finances", "/about-blog/secrets", "/about/experience/extra"])(
     "rejects unknown About subpage %s",

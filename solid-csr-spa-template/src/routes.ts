@@ -5,6 +5,11 @@ import Home from "./pages/home";
 import { withAuth } from "./components/RequireAuth";
 import { withSuperuser } from "./components/RequireSuperuser";
 import { withArchiveAccess } from "./components/kcna_archive/RequireArchiveAccess";
+// Constants and types only, so the About pages and their copy stay lazy.
+import {
+  ABOUT_BLOG_PAGE_IDS,
+  ABOUT_ME_PAGE_IDS,
+} from "./pages/about-locales/content_types";
 
 export const routes = defineRoutes([
   {
@@ -17,7 +22,9 @@ export const routes = defineRoutes([
       { path: "/", component: lazy(() => import("./pages/about")) },
       {
         path: "/:page",
-        matchFilters: { page: ["experience", "projects", "background"] },
+        // Every page id after the overview, which is the section root. The
+        // filter follows the content, so a new page cannot lack a route.
+        matchFilters: { page: ABOUT_ME_PAGE_IDS.slice(1) },
         component: lazy(() => import("./pages/about")),
       },
     ],
@@ -28,9 +35,7 @@ export const routes = defineRoutes([
       { path: "/", component: lazy(() => import("./pages/about_blog")) },
       {
         path: "/:page",
-        matchFilters: {
-          page: ["infrastructure", "backend", "frontend", "subsystems", "performance"],
-        },
+        matchFilters: { page: ABOUT_BLOG_PAGE_IDS.slice(1) },
         component: lazy(() => import("./pages/about_blog")),
       },
     ],
