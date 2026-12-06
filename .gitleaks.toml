@@ -62,6 +62,12 @@ keywords = ["postgres", "mysql", "mariadb", "mongodb", "redis", "amqp"]
 description = "Redacted history and documentation placeholders"
 regexes = ['''(?i)^(?:REDACTED|password|passwd|pass|secret|changeme)$''']
 
+# The backend assembles its URL with format!("postgres://{user}:{password}@..."). The captured
+# text is then the interpolation name in braces, which no stored password can be mistaken for.
+[[rules.allowlists]]
+description = "Format-string interpolation, where the password position holds a variable name"
+regexes = ['''^\{[A-Za-z_][A-Za-z0-9_]*\}$''']
+
 [[rules.allowlists]]
 description = "Parser test vectors and the disposable optimization database, reviewed by file"
 paths = [
