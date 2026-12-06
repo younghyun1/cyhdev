@@ -10,6 +10,7 @@ mod account_session_refresh;
 mod account_system_actor;
 mod account_verification;
 mod authorization_admin;
+mod authorization_admin_checks;
 mod authorization_search;
 mod blog_social;
 mod cache_consistency;

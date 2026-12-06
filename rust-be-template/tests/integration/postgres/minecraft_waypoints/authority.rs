@@ -4,6 +4,7 @@ use super::markers::marker;
 use crate::support::{
     database::{DatabaseTestFuture, TestDatabase, TestResult, require, run_database_test},
     fixtures::{account_test_context, seed_account},
+    roles::seed_role,
 };
 use diesel::QueryDsl;
 use diesel_async::{AsyncConnection, RunQueryDsl};
@@ -29,10 +30,11 @@ fn lease_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
     Box::pin(async move {
         let context = account_test_context(database)?;
         let actor = seed_account(&context, "WaypointLeaseOwner").await?;
-        context
-            .accounts
-            .assign_role(actor.user_id, RoleType::Younghyun)
-            .await?;
+        seed_role(&context.pool, actor.user_id, RoleType::Younghyun).await?;
+        // The demotion below goes through the audited use case, whose locks are what this
+        // case observes; it needs an owner other than the one being demoted.
+        let second_owner = seed_account(&context, "WaypointLeaseSecond").await?;
+        seed_role(&context.pool, second_owner.user_id, RoleType::Younghyun).await?;
         let service = Arc::new(WaypointService::new(
             WaypointRepository::new(context.pool.clone()),
             Arc::clone(&context.accounts),
@@ -81,8 +83,18 @@ fn lease_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
             "write ignored the world row lock",
         )?;
         let accounts = Arc::clone(&context.accounts);
-        let mut demote_task =
-            tokio::spawn(async move { accounts.assign_role(actor.user_id, RoleType::User).await });
+        let acting_owner = second_owner.user_id;
+        let mut demote_task = tokio::spawn(async move {
+            accounts
+                .assign_role_as_administrator(
+                    acting_owner,
+                    actor.user_id,
+                    RoleType::User.id(),
+                    "Demote the waypoint owner under a held lease".to_owned(),
+                    None,
+                )
+                .await
+        });
         require(
             tokio::time::timeout(Duration::from_millis(100), &mut demote_task)
                 .await

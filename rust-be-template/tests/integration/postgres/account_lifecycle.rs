@@ -28,6 +28,7 @@ use crate::support::{
         require_account_authority_cleared, require_login_rejected, require_permanent_tombstone,
         require_public_identity_is_generic, retained_and_tombstone_identity,
     },
+    roles::seed_role,
 };
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -52,10 +53,7 @@ fn account_lifecycle_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
     Box::pin(async move {
         let context = account_test_context(database)?;
         let admin = seed_account(&context, "LifecycleAdmin").await?;
-        context
-            .accounts
-            .assign_role(admin.user_id, RoleType::Younghyun)
-            .await?;
+        seed_role(&context.pool, admin.user_id, RoleType::Younghyun).await?;
         let unauthorized = seed_account(&context, "LifecycleNoRole").await?;
         let account = seed_verified_account(&context, "LifecycleBoundary").await?;
         let content = seed_authored_content(&context, account.user_id, &account.user_name).await?;
@@ -113,10 +111,7 @@ fn account_lifecycle_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
             Err(error) => return Err(Box::new(error) as BoxError),
             Ok(_) => return require(false, "non-superuser authorized hard purge"),
         }
-        context
-            .accounts
-            .assign_role(admin.user_id, RoleType::User)
-            .await?;
+        seed_role(&context.pool, admin.user_id, RoleType::User).await?;
         match context
             .accounts
             .hard_purge_account(admin.user_id, account.user_id)
@@ -126,10 +121,7 @@ fn account_lifecycle_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
             Err(error) => return Err(Box::new(error) as BoxError),
             Ok(_) => return require(false, "demoted superuser authorized hard purge"),
         }
-        context
-            .accounts
-            .assign_role(admin.user_id, RoleType::Younghyun)
-            .await?;
+        seed_role(&context.pool, admin.user_id, RoleType::Younghyun).await?;
         match context
             .accounts
             .hard_purge_account(admin.user_id, account.user_id)
@@ -210,10 +202,7 @@ fn system_actor_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
     Box::pin(async move {
         let context = account_test_context(database)?;
         let admin = seed_account(&context, "SystemActorAdmin").await?;
-        context
-            .accounts
-            .assign_role(admin.user_id, RoleType::Younghyun)
-            .await?;
+        seed_role(&context.pool, admin.user_id, RoleType::Younghyun).await?;
         match context
             .accounts
             .soft_delete_account(SYSTEM_ACTOR_USER_ID, "not-a-system-password")

@@ -3,6 +3,7 @@
 use crate::support::{
     database::{DatabaseTestFuture, TestDatabase, TestResult, require, run_database_test},
     fixtures::{VALID_PASSWORD, account_test_context, seed_account},
+    roles::seed_role,
 };
 use diesel::QueryDsl;
 use diesel_async::RunQueryDsl;
@@ -54,10 +55,7 @@ fn moderation_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
             repository.recent_messages("main", 10).await?.len() == 2,
             "denied deletion modified messages",
         )?;
-        context
-            .accounts
-            .assign_role(admin.user_id, RoleType::Younghyun)
-            .await?;
+        seed_role(&context.pool, admin.user_id, RoleType::Younghyun).await?;
         repository.delete_message(admin.user_id, id).await?;
         repository.delete_message(admin.user_id, id).await?;
         repository
@@ -89,10 +87,7 @@ fn moderation_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
             "deleted cursor broke older-message pagination",
         )?;
 
-        context
-            .accounts
-            .assign_role(admin.user_id, RoleType::User)
-            .await?;
+        seed_role(&context.pool, admin.user_id, RoleType::User).await?;
         require(
             matches!(
                 repository
@@ -102,15 +97,9 @@ fn moderation_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
             ),
             "demoted superuser could delete messages",
         )?;
-        context
-            .accounts
-            .assign_role(admin.user_id, RoleType::Younghyun)
-            .await?;
+        seed_role(&context.pool, admin.user_id, RoleType::Younghyun).await?;
         let remaining_owner = seed_account(&context, "ChatRemainingOwner").await?;
-        context
-            .accounts
-            .assign_role(remaining_owner.user_id, RoleType::Younghyun)
-            .await?;
+        seed_role(&context.pool, remaining_owner.user_id, RoleType::Younghyun).await?;
         context
             .accounts
             .soft_delete_account(admin.user_id, VALID_PASSWORD)

@@ -11,6 +11,7 @@ use crate::support::{
         BoxError, DatabaseTestFuture, TestDatabase, TestResult, require, run_database_test,
     },
     fixtures::{VALID_PASSWORD, account_test_context, seed_account, seed_verified_account},
+    roles::{seed_role, stored_role},
 };
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -41,15 +42,8 @@ fn authentication_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
     Box::pin(async move {
         let context = account_test_context(database)?;
         let fixture = seed_verified_account(&context, "AuthBoundary").await?;
-        context
-            .accounts
-            .assign_role(fixture.user_id, RoleType::Moderator)
-            .await?;
+        seed_role(&context.pool, fixture.user_id, RoleType::Moderator).await?;
 
-        require(
-            context.accounts.email_exists(&fixture.email).await?,
-            "registered email was not found",
-        )?;
         match context
             .accounts
             .login(&fixture.email, "WrongPass123", None)
@@ -98,22 +92,8 @@ fn role_gate_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
         let context = account_test_context(database)?;
         let fixture = seed_account(&context, "RoleBoundary").await?;
 
-        let role = context.repository.role_for_user(fixture.user_id).await?;
+        let role = stored_role(&context.pool, fixture.user_id).await?;
         require(role == Some(RoleType::User), "signup role was not user")?;
-        require(
-            context
-                .repository
-                .has_role(fixture.user_id, RoleType::User)
-                .await?,
-            "repository did not recognize persisted user role",
-        )?;
-        require(
-            !context
-                .repository
-                .has_role(fixture.user_id, RoleType::Moderator)
-                .await?,
-            "repository granted an unassigned moderator role",
-        )?;
         require(
             RoleType::Younghyun.permits(RoleType::Moderator),
             "superuser did not satisfy moderator gate",
@@ -134,9 +114,18 @@ fn session_refresh_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
             .login(&fixture.email, VALID_PASSWORD, None)
             .await?;
 
+        // The audited use case is what refreshes sessions, and it needs an owner as actor.
+        let owner = seed_account(&context, "SessionBoundaryOwner").await?;
+        seed_role(&context.pool, owner.user_id, RoleType::Younghyun).await?;
         context
             .accounts
-            .assign_role(fixture.user_id, RoleType::Moderator)
+            .assign_role_as_administrator(
+                owner.user_id,
+                fixture.user_id,
+                RoleType::Moderator.id(),
+                "Promote for the session refresh check".to_owned(),
+                None,
+            )
             .await?;
         let session = match context
             .sessions

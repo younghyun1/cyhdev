@@ -17,12 +17,6 @@ pub const MAX_PASSWORD_BYTES: usize = 128;
 pub const MAX_USER_NAME_BYTES: usize = 80;
 
 impl AccountService {
-    pub async fn email_exists(&self, email: &str) -> Result<bool, AccountError> {
-        let email = normalize_email(email);
-        validate_email(&email)?;
-        self.repository.email_exists(&email).await
-    }
-
     pub async fn login(
         &self,
         email: &str,

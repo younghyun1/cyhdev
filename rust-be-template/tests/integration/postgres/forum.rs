@@ -29,6 +29,7 @@ use crate::support::{
     },
     fixtures::{VALID_PASSWORD, account_test_context, seed_account},
     migrations::rewind_to_migration,
+    roles::seed_role,
 };
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -147,10 +148,7 @@ fn forum_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
         ] {
             context.accounts.verify_email(token).await?;
         }
-        context
-            .accounts
-            .assign_role(moderator.user_id, RoleType::Younghyun)
-            .await?;
+        seed_role(&context.pool, moderator.user_id, RoleType::Younghyun).await?;
         let repository = Arc::new(ForumRepository::new(context.pool.clone()));
         let forum = ForumService::new(Arc::clone(&repository), Arc::clone(&context.accounts));
 

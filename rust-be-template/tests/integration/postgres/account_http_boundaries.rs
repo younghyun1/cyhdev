@@ -19,6 +19,7 @@ use rust_be_template::{
 use crate::support::{
     database::{DatabaseTestFuture, TestDatabase, TestResult, require, run_database_test},
     fixtures::{AccountTestContext, VALID_PASSWORD, account_test_context, seed_account},
+    roles::seed_role,
 };
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -127,9 +128,19 @@ async fn exercise_authorization_routes(
         "user role passed the superuser middleware",
     )?;
 
+    // The audited use case is what refreshes the target's sessions, and it needs an
+    // existing owner as its actor.
+    let owner = seed_account(context, "HttpBoundaryOwner").await?;
+    seed_role(&context.pool, owner.user_id, RoleType::Younghyun).await?;
     context
         .accounts
-        .assign_role(fixture.user_id, RoleType::Younghyun)
+        .assign_role_as_administrator(
+            owner.user_id,
+            fixture.user_id,
+            RoleType::Younghyun.id(),
+            "Grant the owner role for the middleware check".to_owned(),
+            None,
+        )
         .await?;
     require(
         route_status(&client, base_url, "/superuser", session_token).await?

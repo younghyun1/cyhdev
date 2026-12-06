@@ -19,6 +19,7 @@ use rust_be_template::features::accounts::{
 use crate::support::{
     database::{DatabaseTestFuture, TestDatabase, TestResult, require, run_database_test},
     fixtures::{VALID_PASSWORD, account_test_context, seed_account},
+    roles::seed_role,
 };
 
 #[derive(Default)]
@@ -76,13 +77,12 @@ fn staged_delivery_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
     Box::pin(async move {
         let context = account_test_context(database)?;
         let admin = seed_account(&context, "NoticeAdmin").await?;
-        context
-            .accounts
-            .assign_role(
-                admin.user_id,
-                rust_be_template::features::accounts::domain::role::RoleType::Younghyun,
-            )
-            .await?;
+        seed_role(
+            &context.pool,
+            admin.user_id,
+            rust_be_template::features::accounts::domain::role::RoleType::Younghyun,
+        )
+        .await?;
         let account = seed_account(&context, "NoticeDelivery").await?;
         let deletion = context
             .accounts
@@ -192,13 +192,12 @@ fn claim_and_purge_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
     Box::pin(async move {
         let context = account_test_context(database)?;
         let admin = seed_account(&context, "NoticeClaimAdmin").await?;
-        context
-            .accounts
-            .assign_role(
-                admin.user_id,
-                rust_be_template::features::accounts::domain::role::RoleType::Younghyun,
-            )
-            .await?;
+        seed_role(
+            &context.pool,
+            admin.user_id,
+            rust_be_template::features::accounts::domain::role::RoleType::Younghyun,
+        )
+        .await?;
         let account = seed_account(&context, "NoticeClaim").await?;
         let deletion = context
             .accounts

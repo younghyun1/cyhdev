@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use diesel::{ExpressionMethods, QueryDsl};
 use diesel_async::RunQueryDsl;
 use uuid::Uuid;
@@ -9,14 +7,18 @@ use rust_be_template::{
         authorization_error::AuthorizationError,
         domain::{authorization::AuthorizationReason, role::RoleType},
     },
-    schema::{authorization_audit_events, user_roles, users},
+    schema::{user_roles, users},
 };
 
+use super::authorization_admin_checks::{
+    assert_audit_guards, assert_authority_lease_serializes_role_change,
+};
 use crate::support::{
     database::{
         BoxError, DatabaseTestFuture, TestDatabase, TestResult, require, run_database_test,
     },
     fixtures::{VALID_PASSWORD, account_test_context, seed_account},
+    roles::seed_role,
 };
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -45,10 +47,7 @@ fn role_and_permission_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
             Err(error) => return Err(Box::new(error) as BoxError),
             Ok(_lease) => return require(false, "ordinary user passed current Younghyun check"),
         }
-        context
-            .accounts
-            .assign_role(actor.user_id, RoleType::Younghyun)
-            .await?;
+        seed_role(&context.pool, actor.user_id, RoleType::Younghyun).await?;
         let authority_lease = context
             .accounts
             .acquire_current_younghyun_authority(actor.user_id)
@@ -158,80 +157,12 @@ fn role_and_permission_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
     })
 }
 
-async fn assert_authority_lease_serializes_role_change(
-    context: &crate::support::fixtures::AccountTestContext,
-    actor_user_id: Uuid,
-) -> TestResult {
-    let authority_lease = context
-        .accounts
-        .acquire_current_younghyun_authority(actor_user_id)
-        .await?;
-    let accounts = Arc::clone(&context.accounts);
-    let (started_tx, started_rx) = tokio::sync::oneshot::channel::<()>();
-    let demotion = tokio::spawn(async move {
-        let _started = started_tx.send(()).is_ok();
-        accounts.assign_role(actor_user_id, RoleType::User).await
-    });
-    started_rx.await?;
-    tokio::task::yield_now().await;
-    require(
-        !demotion.is_finished(),
-        "role mutation bypassed the current-authority read lease",
-    )?;
-    drop(authority_lease);
-    let role_type = demotion.await??;
-    require(
-        role_type == RoleType::User,
-        "role mutation did not resume after the authority lease was released",
-    )
-}
-
-async fn assert_audit_guards(
-    context: &crate::support::fixtures::AccountTestContext,
-    audit_event_id: Uuid,
-) -> TestResult {
-    let mut connection = context.pool.get().await?;
-    let update_result = diesel::update(
-        authorization_audit_events::table
-            .filter(authorization_audit_events::authorization_audit_event_id.eq(audit_event_id)),
-    )
-    .set(authorization_audit_events::authorization_audit_event_reason.eq("Rewrite audit record"))
-    .execute(&mut connection)
-    .await;
-    require(
-        update_result.is_err(),
-        "audit update trigger allowed mutation",
-    )?;
-    let delete_result = diesel::delete(
-        authorization_audit_events::table
-            .filter(authorization_audit_events::authorization_audit_event_id.eq(audit_event_id)),
-    )
-    .execute(&mut connection)
-    .await;
-    require(
-        delete_result.is_err(),
-        "audit delete trigger allowed mutation",
-    )?;
-    // Diesel has no TRUNCATE query-builder node; this test-only DDL verifies the
-    // separate statement-level guard rather than interpolating any input.
-    let truncate_result = diesel::sql_query("TRUNCATE TABLE authorization_audit_events")
-        .execute(&mut connection)
-        .await;
-    require(
-        truncate_result.is_err(),
-        "audit truncate trigger allowed mutation",
-    )
-}
-
 fn owner_invariant_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
     Box::pin(async move {
         let context = account_test_context(database)?;
         let first = seed_account(&context, "AuthOwnerOne").await?;
         let second = seed_account(&context, "AuthOwnerTwo").await?;
-        context
-            .accounts
-            .assign_role(first.user_id, RoleType::Younghyun)
-            .await?;
+        seed_role(&context.pool, first.user_id, RoleType::Younghyun).await?;
         match context
             .accounts
             .assign_role_as_administrator(
@@ -247,10 +178,7 @@ fn owner_invariant_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
             Err(error) => return Err(Box::new(error) as BoxError),
             Ok(_) => return require(false, "last active Younghyun was removed"),
         }
-        context
-            .accounts
-            .assign_role(second.user_id, RoleType::Younghyun)
-            .await?;
+        seed_role(&context.pool, second.user_id, RoleType::Younghyun).await?;
         match context
             .accounts
             .assign_role_as_administrator(

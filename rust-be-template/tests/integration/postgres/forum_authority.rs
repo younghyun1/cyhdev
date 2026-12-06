@@ -9,6 +9,7 @@ use rust_be_template::features::accounts::{
 use crate::support::{
     database::{DatabaseTestFuture, TestDatabase, TestResult, require, run_database_test},
     fixtures::{account_test_context, seed_verified_account},
+    roles::seed_role,
 };
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -22,14 +23,8 @@ fn lease_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
         let context = account_test_context(database)?;
         let owner = seed_verified_account(&context, "ForumLeaseOwner").await?;
         let moderator = seed_verified_account(&context, "ForumLeaseModerator").await?;
-        context
-            .accounts
-            .assign_role(owner.user_id, RoleType::Younghyun)
-            .await?;
-        context
-            .accounts
-            .assign_role(moderator.user_id, RoleType::Moderator)
-            .await?;
+        seed_role(&context.pool, owner.user_id, RoleType::Younghyun).await?;
+        seed_role(&context.pool, moderator.user_id, RoleType::Moderator).await?;
         let permission = context
             .accounts
             .authorization_permissions(owner.user_id)

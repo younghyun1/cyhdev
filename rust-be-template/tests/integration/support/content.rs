@@ -23,6 +23,7 @@ use rust_be_template::{
 use super::{
     database::TestResult,
     fixtures::{AccountFixture, AccountTestContext, seed_account},
+    roles::seed_role,
 };
 
 pub struct EmptyCountryFlags;
@@ -56,10 +57,7 @@ pub async fn verified_account(
         .verify_email(&account.verification_token)
         .await?;
     if manager {
-        context
-            .accounts
-            .assign_role(account.user_id, RoleType::Younghyun)
-            .await?;
+        seed_role(&context.pool, account.user_id, RoleType::Younghyun).await?;
     }
     Ok(account)
 }

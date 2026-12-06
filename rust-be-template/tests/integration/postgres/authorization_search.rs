@@ -8,6 +8,7 @@ use crate::support::{
         AccountFixture, AccountTestContext, VALID_PASSWORD, account_test_context, seed_account,
         signup_command,
     },
+    roles::seed_role,
 };
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -20,10 +21,7 @@ fn search_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
     Box::pin(async move {
         let context = account_test_context(database)?;
         let actor = seed_account(&context, "SearchActor").await?;
-        context
-            .accounts
-            .assign_role(actor.user_id, RoleType::Younghyun)
-            .await?;
+        seed_role(&context.pool, actor.user_id, RoleType::Younghyun).await?;
         for (user_name, email) in [
             ("MixedCaseSearch", "casefold@example.test"),
             ("UnderscoreOwner", "under_score@example.test"),

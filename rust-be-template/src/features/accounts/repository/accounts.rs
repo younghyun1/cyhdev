@@ -2,7 +2,7 @@
 
 use diesel::{
     BoolExpressionMethods, ExpressionMethods, JoinOnDsl, NullableExpressionMethods,
-    OptionalExtension, QueryDsl, SelectableHelper, dsl::exists,
+    OptionalExtension, QueryDsl, SelectableHelper,
 };
 use diesel_async::RunQueryDsl;
 use uuid::Uuid;
@@ -32,18 +32,6 @@ use crate::{
 };
 
 impl AccountRepository {
-    pub async fn email_exists(&self, email: &str) -> Result<bool, AccountError> {
-        let mut connection = self.connection().await?;
-        diesel::select(exists(
-            users::table
-                .filter(lower(users::user_email).eq(lower(email)))
-                .filter(users::user_deleted_at.is_null()),
-        ))
-        .get_result(&mut connection)
-        .await
-        .map_err(AccountError::Query)
-    }
-
     /// Reads the credentials and the role in one round trip, so a successful login needs no
     /// second query before creating its session.
     ///

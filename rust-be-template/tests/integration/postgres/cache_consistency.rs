@@ -27,6 +27,7 @@ use rust_be_template::{
 use crate::support::{
     database::{DatabaseTestFuture, TestDatabase, TestResult, require, run_database_test},
     fixtures::{account_test_context, seed_account},
+    roles::seed_role,
 };
 
 struct EmptyCountryFlags;
@@ -61,10 +62,7 @@ fn blog_cache_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
             .accounts
             .verify_email(author.verification_token)
             .await?;
-        context
-            .accounts
-            .assign_role(author.user_id, RoleType::Younghyun)
-            .await?;
+        seed_role(&context.pool, author.user_id, RoleType::Younghyun).await?;
         let repository = Arc::new(BlogRepository::new(context.pool.clone()));
         let search = Arc::new(PostSearchIndex::new_in_memory()?);
         let flags: Arc<dyn CountryFlagLookupPort> = Arc::new(EmptyCountryFlags);

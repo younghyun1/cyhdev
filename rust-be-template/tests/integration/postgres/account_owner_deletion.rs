@@ -22,6 +22,7 @@ use rust_be_template::{
 use crate::support::{
     database::{DatabaseTestFuture, TestDatabase, TestResult, require, run_database_test},
     fixtures::{AccountTestContext, VALID_PASSWORD, account_test_context, seed_verified_account},
+    roles::{seed_role, stored_role},
 };
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -34,10 +35,7 @@ fn final_owner_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
     Box::pin(async move {
         let context = account_test_context(database)?;
         let owner = seed_verified_account(&context, "FinalOwner").await?;
-        context
-            .accounts
-            .assign_role(owner.user_id, RoleType::Younghyun)
-            .await?;
+        seed_role(&context.pool, owner.user_id, RoleType::Younghyun).await?;
         let login = context
             .accounts
             .login(&owner.email, VALID_PASSWORD, None)
@@ -94,11 +92,11 @@ fn second_owner_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
             .soft_delete_account(first, VALID_PASSWORD)
             .await?;
         require(
-            context.repository.role_for_user(first).await?.is_none(),
+            stored_role(&context.pool, first).await?.is_none(),
             "deleted owner retained role authority",
         )?;
         require(
-            context.repository.role_for_user(second).await? == Some(RoleType::Younghyun),
+            stored_role(&context.pool, second).await? == Some(RoleType::Younghyun),
             "remaining owner lost role authority",
         )?;
         require_one_active_owner(&context).await
@@ -169,10 +167,7 @@ async fn two_owners(context: &AccountTestContext) -> TestResult<(Uuid, Uuid)> {
     let first = seed_verified_account(context, "OwnerOne").await?;
     let second = seed_verified_account(context, "OwnerTwo").await?;
     for user_id in [first.user_id, second.user_id] {
-        context
-            .accounts
-            .assign_role(user_id, RoleType::Younghyun)
-            .await?;
+        seed_role(&context.pool, user_id, RoleType::Younghyun).await?;
     }
     Ok((first.user_id, second.user_id))
 }

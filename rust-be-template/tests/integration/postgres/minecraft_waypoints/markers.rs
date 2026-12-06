@@ -3,6 +3,7 @@
 use crate::support::{
     database::{DatabaseTestFuture, TestDatabase, TestResult, require, run_database_test},
     fixtures::{account_test_context, seed_account},
+    roles::seed_role,
 };
 use diesel::{ExpressionMethods, QueryDsl};
 use diesel_async::RunQueryDsl;
@@ -51,10 +52,7 @@ fn authority_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
             ),
             "ordinary user created a waypoint",
         )?;
-        context
-            .accounts
-            .assign_role(actor.user_id, RoleType::Younghyun)
-            .await?;
+        seed_role(&context.pool, actor.user_id, RoleType::Younghyun).await?;
         let created = service.save(actor.user_id, None, input.clone()).await?;
         require(
             created.id.get_version_num() == 7,
@@ -76,10 +74,7 @@ fn authority_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
             moved.id == created.id && service.list("minecraft:overworld").await?.is_empty(),
             "move duplicated or retained marker",
         )?;
-        context
-            .accounts
-            .assign_role(actor.user_id, RoleType::User)
-            .await?;
+        seed_role(&context.pool, actor.user_id, RoleType::User).await?;
         require(
             matches!(
                 service.save(actor.user_id, Some(created.id), input).await,
@@ -94,10 +89,7 @@ fn authority_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
             ),
             "demoted user deleted marker",
         )?;
-        context
-            .accounts
-            .assign_role(actor.user_id, RoleType::Younghyun)
-            .await?;
+        seed_role(&context.pool, actor.user_id, RoleType::Younghyun).await?;
         service.delete(actor.user_id, created.id).await?;
         require(
             service.list("minecraft:the_nether").await?.is_empty(),
