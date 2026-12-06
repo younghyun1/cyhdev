@@ -11,9 +11,9 @@ use crate::{
         response_data::{Response as ApiResponse, http_resp},
         wasm_module::WasmModuleItem,
     },
-    errors::code_error::{CodeErrorResp, HandlerResponse},
+    errors::code_error::{CodeError, CodeErrorResp, HandlerResponse, code_err},
     init::state::ServerState,
-    util::time::now::tokio_now,
+    util::{media::detached::run_detached, time::now::tokio_now},
 };
 
 use super::{
@@ -45,10 +45,13 @@ pub async fn update_wasm_module_assets(
 ) -> HandlerResponse<ApiResponse<WasmModuleItem, ()>> {
     let start = tokio_now();
     let assets = read_assets(&mut multipart).await?;
-    let module = state
-        .wasm_service()
-        .update_assets(user_id, module_id, assets)
-        .await
-        .map_err(|error| map_wasm_error(error, WasmMutation::Update))?;
+    let service = state.wasm_service();
+    // Once a new thumbnail reaches the bucket the update has to finish or
+    // compensate, even if the client disconnects or the deadline passes.
+    let module =
+        run_detached(async move { service.update_assets(user_id, module_id, assets).await })
+            .await
+            .map_err(|error| code_err(CodeError::JOIN_ERROR, error))?
+            .map_err(|error| map_wasm_error(error, WasmMutation::Update))?;
     Ok(http_resp(WasmModuleItem::from(module), (), start))
 }
