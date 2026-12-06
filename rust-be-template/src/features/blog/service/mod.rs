@@ -2,6 +2,7 @@ pub mod blog_service;
 pub mod cache;
 pub mod cache_policy;
 pub mod comments;
+pub mod markdown;
 pub mod post_detail;
 pub mod posts;
 pub mod queries;
