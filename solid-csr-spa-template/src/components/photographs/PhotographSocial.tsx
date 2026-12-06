@@ -9,8 +9,12 @@
 // more" appends later pages, and the whole accumulated list is threaded again
 // so replies attach to parents from earlier pages. Deleted comments stay as
 // tombstones so other users' replies keep their place.
+//
+// A failed detail read stays inside this block and offers a retry: the
+// photograph, its map, and its metadata do not depend on it.
 
 import {
+  Errored,
   Loading,
   Show,
   createEffect,
@@ -18,33 +22,42 @@ import {
   createSignal,
   createStore,
   onCleanup,
+  refresh,
   untrack,
 } from "solid-js";
-import { Key } from "@solid-primitives/keyed";
 import { useNavigate } from "@solidjs/router";
 import { photographyApi } from "../../services/all_api";
 import { createKeyedStore } from "../../state/keyed_store";
+import { isolateLtr } from "../../utils/bidi";
 import { mergeCommentPages } from "../../utils/commentPages";
 import { isSuperuser, user } from "../../state/auth";
 import { pageStyles } from "../../styles/pageStyles";
-import { locale, t } from "../../state/i18n";
-import { UserBadge } from "../UserBadge";
+import { t, tx } from "../../state/i18n";
+import type { UiTextKey } from "../../i18n/keys";
 import type {
   CommentCursorResponse,
   PhotographCommentResponse,
   ReadPhotographResponse,
-  VoteState,
 } from "../../generated";
-
-interface CommentNode extends PhotographCommentResponse {
-  children: CommentNode[];
-}
-
-interface OptimisticVote {
-  up: number;
-  down: number;
-  vs: VoteState;
-}
+import {
+  IDLE_ROW,
+  type RowMode,
+  deleteStarted,
+  draftChanged,
+  editStarted,
+  replyToggled,
+  rowCancelled,
+  rowFailed,
+  rowSubmitted,
+  rowSucceeded,
+} from "./commentRowMode";
+import PhotographCommentThread, {
+  type CommentNode,
+  type CommentThreadHost,
+  MAX_COMMENT_CHARS,
+  MAX_COMMENT_UNITS,
+} from "./PhotographCommentThread";
+import { type OptimisticVote, applyVote, isRescinding } from "./photographVotes";
 
 interface PhotographSocialProps {
   photographId: string;
@@ -62,7 +75,7 @@ export default function PhotographSocial(props: PhotographSocialProps) {
   return (
     <Show when={props.photographId} keyed>
       {(photographId) => (
-        <PhotographSocialSession
+        <PhotographSocialLoader
           photographId={photographId}
           detail={props.detail}
         />
@@ -71,13 +84,8 @@ export default function PhotographSocial(props: PhotographSocialProps) {
   );
 }
 
-function PhotographSocialSession(props: PhotographSocialProps) {
-  const navigate = useNavigate();
-  let active = true;
-  onCleanup(() => {
-    active = false;
-  });
-
+/** Reads the detail for one photograph and keeps a failed read inside this block. */
+function PhotographSocialLoader(props: PhotographSocialProps) {
   // Read once per photographId (this GET increments the view count). A
   // response the caller already fetched is taken once, here, and only if it is
   // this photograph's: tracking the prop would fetch again when the caller
@@ -93,6 +101,48 @@ function PhotographSocialSession(props: PhotographSocialProps) {
     return seeded ?? (await photographyApi.getPhotographDetail(id)).data;
   });
 
+  return (
+    <Errored
+      fallback={(_error, reset) => (
+        <div class="flex flex-col items-start gap-2">
+          <p class="text-sm text-danger" role="alert">
+            {t("blog.comments.failed_load")}
+          </p>
+          <button
+            type="button"
+            class={`${pageStyles.buttonSecondary} text-sm`}
+            onClick={() => {
+              // Asks again, which the server counts as another view.
+              void refresh(detail);
+              reset();
+            }}
+          >
+            {t("app.error.try_again")}
+          </button>
+        </div>
+      )}
+    >
+      <PhotographSocialSession
+        photographId={props.photographId}
+        detail={detail()}
+      />
+    </Errored>
+  );
+}
+
+interface PhotographSocialSessionProps {
+  photographId: string;
+  /** The loaded detail. Reading it waits for, or fails with, the request above. */
+  detail: ReadPhotographResponse;
+}
+
+function PhotographSocialSession(props: PhotographSocialSessionProps) {
+  const navigate = useNavigate();
+  let active = true;
+  onCleanup(() => {
+    active = false;
+  });
+
   // Local, mutable comment list seeded from the detail load. Comment mutations
   // edit this list directly so we never refetch (which would re-count a view).
   const [comments, setComments] = createSignal<
@@ -102,7 +152,7 @@ function PhotographSocialSession(props: PhotographSocialProps) {
   const [loadingMore, setLoadingMore] = createSignal(false);
   const [loadMoreFailed, setLoadMoreFailed] = createSignal(false);
   createEffect(
-    () => detail(),
+    () => props.detail,
     (d) => {
       setComments(d.comments);
       setCursor(d.comments_next_cursor ?? null);
@@ -143,19 +193,43 @@ function PhotographSocialSession(props: PhotographSocialProps) {
   }>({ comments: {} });
   const [photoVoting, setPhotoVoting] = createSignal(false);
   let photoVoteInFlight = false;
+  // One vote request per comment at a time. The set is what the handler
+  // checks, because a store write is readable only after the next flush; the
+  // store disables the arrows. Both hold at most the loaded comments.
+  const commentVotesInFlight = new Set<string>();
+  const [voteBusy, setVoteBusy] = createKeyedStore<boolean>();
 
   const [commentValue, setCommentValue] = createSignal("");
   const [commentBusy, setCommentBusy] = createSignal(false);
+  const [commentError, setCommentError] = createSignal<string | null>(null);
 
-  const [replyOpen, setReplyOpen] = createKeyedStore<boolean>();
-  const [replyText, setReplyText] = createKeyedStore<string>();
-  const [editOpen, setEditOpen] = createKeyedStore<boolean>();
-  const [editText, setEditText] = createKeyedStore<string>();
-  const [rowBusy, setRowBusy] = createKeyedStore<boolean>();
+  // What each comment row is doing. The map is what transitions start from,
+  // for the same flush reason as above; the store renders. Idle rows are not
+  // kept, so both hold at most the rows with an open form or a request.
+  const rowModes = new Map<string, RowMode>();
+  const [shownRowModes, setShownRowMode] = createKeyedStore<RowMode>();
+  const [rowErrors, setRowError] = createKeyedStore<string | null>();
+  const rowMode = (id: string): RowMode => rowModes.get(id) ?? IDLE_ROW;
+  /** Applies a transition's result; false when the transition did not apply. */
+  const moveRow = (id: string, next: RowMode): boolean => {
+    if (next === rowMode(id)) return false;
+    if (next.kind === "idle") rowModes.delete(id);
+    else rowModes.set(id, next);
+    setShownRowMode(id, next);
+    return true;
+  };
 
   const meId = () => user()?.user_info?.user_id;
   const canModify = (authorId: string) =>
     !!meId() && (authorId === meId() || isSuperuser() === true);
+
+  /** The message for a comment that is over the server's limit, or null. */
+  const lengthProblem = (content: string, failed: UiTextKey): string | null => {
+    const length = Array.from(content).length;
+    return length > MAX_COMMENT_CHARS
+      ? `${t(failed)} ${isolateLtr(`(${length}/${MAX_COMMENT_CHARS})`)}`
+      : null;
+  };
 
   const commentTree = createMemo<CommentNode[]>(() => {
     const list = comments();
@@ -185,7 +259,7 @@ function PhotographSocialSession(props: PhotographSocialProps) {
   // --- Voting (optimistic, with rollback) ---
   const photoVote = createMemo<OptimisticVote>(() => {
     if (optimistic.photo) return optimistic.photo;
-    const d = detail();
+    const d = props.detail;
     return {
       up: d.photograph.photograph_total_upvotes,
       down: d.photograph.photograph_total_downvotes,
@@ -200,29 +274,6 @@ function PhotographSocialSession(props: PhotographSocialProps) {
       vs: c.vote_state,
     };
 
-  const applyVote = (
-    current: OptimisticVote,
-    isUpvote: boolean,
-  ): OptimisticVote => {
-    const rescinding =
-      (isUpvote && current.vs === 0) || (!isUpvote && current.vs === 1);
-    let up = current.up;
-    let down = current.down;
-    let vs: VoteState;
-    if (rescinding) {
-      vs = 2;
-      if (isUpvote) up -= 1;
-      else down -= 1;
-    } else {
-      if (current.vs === 0) up -= 1;
-      if (current.vs === 1) down -= 1;
-      if (isUpvote) up += 1;
-      else down += 1;
-      vs = isUpvote ? 0 : 1;
-    }
-    return { up, down, vs };
-  };
-
   const votePhoto = async (isUpvote: boolean) => {
     if (photoVoteInFlight) return;
     if (!meId()) {
@@ -230,8 +281,7 @@ function PhotographSocialSession(props: PhotographSocialProps) {
       return;
     }
     const current = photoVote();
-    const rescinding =
-      (isUpvote && current.vs === 0) || (!isUpvote && current.vs === 1);
+    const rescinding = isRescinding(current, isUpvote);
     const next = applyVote(current, isUpvote);
     photoVoteInFlight = true;
     setPhotoVoting(true);
@@ -259,19 +309,24 @@ function PhotographSocialSession(props: PhotographSocialProps) {
     }
   };
 
+  // A second press waits for the first: two requests computed from the same
+  // optimistic value could land out of order, and a failed first one would
+  // roll back over the second.
   const voteComment = async (
     comment: PhotographCommentResponse,
     isUpvote: boolean,
   ) => {
+    const id = comment.photograph_comment_id;
+    if (commentVotesInFlight.has(id)) return;
     if (!meId()) {
       navigate("/login");
       return;
     }
-    const id = comment.photograph_comment_id;
     const current = commentVote(comment);
-    const rescinding =
-      (isUpvote && current.vs === 0) || (!isUpvote && current.vs === 1);
+    const rescinding = isRescinding(current, isUpvote);
     const next = applyVote(current, isUpvote);
+    commentVotesInFlight.add(id);
+    setVoteBusy(id, true);
     setOptimistic((s) => {
       s.comments[id] = next;
     });
@@ -294,6 +349,9 @@ function PhotographSocialSession(props: PhotographSocialProps) {
       setOptimistic((s) => {
         s.comments[id] = current;
       });
+    } finally {
+      commentVotesInFlight.delete(id);
+      if (active) setVoteBusy(id, false);
     }
   };
 
@@ -301,7 +359,10 @@ function PhotographSocialSession(props: PhotographSocialProps) {
   const submitTopComment = async (e: Event) => {
     e.preventDefault();
     const content = commentValue().trim();
-    if (!content) return;
+    if (!content || commentBusy()) return;
+    const problem = lengthProblem(content, "blog.comments.failed_submit");
+    setCommentError(problem);
+    if (problem !== null) return;
     setCommentBusy(true);
     try {
       const created = await photographyApi.submitPhotographComment(
@@ -314,54 +375,55 @@ function PhotographSocialSession(props: PhotographSocialProps) {
     } catch (err) {
       if (!active) return;
       console.error("Comment failed:", err);
+      setCommentError(t("blog.comments.failed_submit"));
     } finally {
       if (active) setCommentBusy(false);
     }
   };
 
-  const submitReply = async (parentId: string) => {
-    const content = (replyText[parentId] ?? "").trim();
-    if (!content) return;
-    setRowBusy(parentId, true);
-    try {
-      const created = await photographyApi.submitPhotographComment(
-        { parent_comment_id: parentId, comment_content: content },
-        props.photographId,
-      );
-      if (!active) return;
-      setComments((prev) => [...prev, created.data]);
-      setReplyText(parentId, "");
-      setReplyOpen(parentId, false);
-    } catch (err) {
-      if (!active) return;
-      console.error("Reply failed:", err);
-    } finally {
-      if (active) setRowBusy(parentId, false);
+  /** Submits the row's open form: a reply under the comment, or its edited text. */
+  const submitRow = async (commentId: string) => {
+    const open = rowMode(commentId);
+    if (open.kind !== "replying" && open.kind !== "editing") return;
+    const replying = open.kind === "replying";
+    const failed: UiTextKey = replying
+      ? "blog.comments.failed_reply"
+      : "blog.comments.failed_update";
+    const content = open.draft.trim();
+    const problem = lengthProblem(content, failed);
+    if (problem !== null) {
+      setRowError(commentId, problem);
+      return;
     }
-  };
-
-  const saveEdit = async (commentId: string) => {
-    const content = (editText[commentId] ?? "").trim();
-    if (!content) return;
-    setRowBusy(commentId, true);
+    if (!moveRow(commentId, rowSubmitted(open))) return;
+    setRowError(commentId, null);
     try {
-      const updated = await photographyApi.updatePhotographComment(
-        { comment_content: content },
-        props.photographId,
-        commentId,
-      );
-      if (!active) return;
-      setComments((prev) =>
-        prev.map((c) =>
-          c.photograph_comment_id === commentId ? updated.data : c,
-        ),
-      );
-      setEditOpen(commentId, false);
+      if (replying) {
+        const created = await photographyApi.submitPhotographComment(
+          { parent_comment_id: commentId, comment_content: content },
+          props.photographId,
+        );
+        if (!active) return;
+        setComments((prev) => [...prev, created.data]);
+      } else {
+        const updated = await photographyApi.updatePhotographComment(
+          { comment_content: content },
+          props.photographId,
+          commentId,
+        );
+        if (!active) return;
+        setComments((prev) =>
+          prev.map((c) =>
+            c.photograph_comment_id === commentId ? updated.data : c,
+          ),
+        );
+      }
+      moveRow(commentId, rowSucceeded(rowMode(commentId)));
     } catch (err) {
       if (!active) return;
-      console.error("Edit failed:", err);
-    } finally {
-      if (active) setRowBusy(commentId, false);
+      console.error(replying ? "Reply failed:" : "Edit failed:", err);
+      moveRow(commentId, rowFailed(rowMode(commentId)));
+      setRowError(commentId, t(failed));
     }
   };
 
@@ -382,8 +444,10 @@ function PhotographSocialSession(props: PhotographSocialProps) {
     );
 
   const removeComment = async (commentId: string) => {
-    if (!confirm(t("photos.delete_confirm").replace("{count}", "1"))) return;
-    setRowBusy(commentId, true);
+    if (rowMode(commentId).kind !== "idle") return;
+    if (!confirm(t("blog.comments.delete_confirm"))) return;
+    if (!moveRow(commentId, deleteStarted(rowMode(commentId)))) return;
+    setRowError(commentId, null);
     try {
       await photographyApi.deletePhotographComment(
         props.photographId,
@@ -391,180 +455,48 @@ function PhotographSocialSession(props: PhotographSocialProps) {
       );
       if (!active) return;
       setComments((prev) => markDeleted(prev, commentId));
+      moveRow(commentId, rowSucceeded(rowMode(commentId)));
     } catch (err) {
       if (!active) return;
       console.error("Delete comment failed:", err);
-    } finally {
-      if (active) setRowBusy(commentId, false);
+      moveRow(commentId, rowFailed(rowMode(commentId)));
+      setRowError(
+        commentId,
+        tx("blog.comments.delete_failed", {
+          error: err instanceof Error ? err.message : String(err),
+        }),
+      );
     }
   };
 
-  const renderComments = (nodes: CommentNode[], depth = 0) => (
-    <Key each={nodes} by={(comment) => comment.photograph_comment_id}>
-      {(comment) => {
-        const cv = () => commentVote(comment());
-        const id = () => comment().photograph_comment_id;
-        const deleted = () => Boolean(comment().photograph_comment_deleted_at);
-        return (
-          <div
-            class="threaded-comment mt-2 ps-3 border-s border-line"
-            style={{
-              "--comment-depth": depth,
-              "--mobile-comment-indent":
-                depth > 0 && depth <= 3 ? "0.75rem" : "0px",
-            }}
-          >
-            <div class="mb-1 flex flex-wrap items-center gap-2 text-xs text-ink-muted">
-              <UserBadge
-                userName={comment().user_name || t("common.unknown")}
-                profilePictureUrl={comment().user_profile_picture_url}
-                countryFlag={comment().user_country_flag}
-                size="sm"
-              />
-              {/* Browser-formatted dates are left-to-right; isolate the run so its comma and time keep order. */}
-              <span dir="ltr" class="ms-2">
-                {new Date(
-                  comment().photograph_comment_created_at,
-                ).toLocaleString(locale())}
-              </span>
-            </div>
-
-            <Show when={deleted()}>
-              <div class="text-ink-muted italic text-sm">
-                {t("blog.comments.deleted")}
-              </div>
-            </Show>
-            <Show
-              when={!deleted() && editOpen[id()]}
-              fallback={
-                <Show when={!deleted()}>
-                  <div dir="auto" class="text-ink whitespace-pre-wrap text-sm">
-                    {comment().photograph_comment_content}
-                  </div>
-                </Show>
-              }
-            >
-              <div class="mt-1">
-                <textarea
-                  dir="auto"
-                  class={`${pageStyles.textarea} min-h-20`}
-                  value={editText[id()] ?? ""}
-                  onInput={(e) => setEditText(id(), e.currentTarget.value)}
-                />
-                <div class="mt-1 flex gap-2">
-                  <button
-                    class={`${pageStyles.buttonPrimary} px-3 py-1 text-sm`}
-                    disabled={rowBusy[id()] || !(editText[id()] ?? "").trim()}
-                    onClick={() => saveEdit(id())}
-                  >
-                    {rowBusy[id()] ? t("common.saving") : t("common.save")}
-                  </button>
-                  <button
-                    class={`${pageStyles.buttonSecondary} px-3 py-1 text-sm`}
-                    onClick={() => setEditOpen(id(), false)}
-                  >
-                    {t("common.cancel")}
-                  </button>
-                </div>
-              </div>
-            </Show>
-
-            <Show when={!deleted()}>
-              <div class="flex items-center gap-2 mt-1">
-                <button
-                  class={[
-                    "text-lg px-1",
-                    cv().vs === 0
-                      ? "text-ok font-bold"
-                      : "text-ink-muted hover:text-ok",
-                  ]}
-                  onClick={() => voteComment(comment(), true)}
-                  title={t("blog.vote.upvote")}
-                >
-                  ▲
-                </button>
-                <span class="text-xs font-semibold text-ink">
-                  {cv().up - cv().down}
-                </span>
-                <button
-                  class={[
-                    "text-lg px-1",
-                    cv().vs === 1
-                      ? "text-danger font-bold"
-                      : "text-ink-muted hover:text-danger",
-                  ]}
-                  onClick={() => voteComment(comment(), false)}
-                  title={t("blog.vote.downvote")}
-                >
-                  ▼
-                </button>
-              </div>
-
-              <div class="mt-1 flex flex-wrap gap-x-3">
-                <Show when={meId()}>
-                  <button
-                    class={`${pageStyles.link} photo-comment-action text-xs`}
-                    onClick={() => setReplyOpen(id(), !replyOpen[id()])}
-                  >
-                    {t("blog.comments.reply")}
-                  </button>
-                </Show>
-                <Show when={canModify(comment().user_id)}>
-                  <button
-                    class={`${pageStyles.link} photo-comment-action text-xs`}
-                    onClick={() => {
-                      setEditText(id(), comment().photograph_comment_content);
-                      setEditOpen(id(), true);
-                    }}
-                  >
-                    {t("common.edit")}
-                  </button>
-                  <button
-                    class="photo-comment-action text-xs text-danger hover:underline"
-                    onClick={() => removeComment(id())}
-                  >
-                    {t("common.delete")}
-                  </button>
-                </Show>
-              </div>
-            </Show>
-
-            <Show when={replyOpen[id()]}>
-              <div class="mt-2">
-                <textarea
-                  dir="auto"
-                  class={`${pageStyles.textarea} min-h-20`}
-                  value={replyText[id()] ?? ""}
-                  onInput={(e) => setReplyText(id(), e.currentTarget.value)}
-                  placeholder={t("blog.comments.reply_placeholder")}
-                />
-                <div class="mt-1 flex gap-2">
-                  <button
-                    class={`${pageStyles.buttonPrimary} px-3 py-1 text-sm`}
-                    disabled={rowBusy[id()] || !(replyText[id()] ?? "").trim()}
-                    onClick={() => submitReply(id())}
-                  >
-                    {rowBusy[id()]
-                      ? t("blog.comments.posting")
-                      : t("blog.comments.submit_reply")}
-                  </button>
-                  <button
-                    class={`${pageStyles.buttonSecondary} px-3 py-1 text-sm`}
-                    onClick={() => setReplyOpen(id(), false)}
-                  >
-                    {t("common.cancel")}
-                  </button>
-                </div>
-              </div>
-            </Show>
-
-            {comment().children.length > 0 &&
-              renderComments(comment().children, depth + 1)}
-          </div>
-        );
-      }}
-    </Key>
-  );
+  const threadHost: CommentThreadHost = {
+    signedIn: () => !!meId(),
+    canModify,
+    vote: commentVote,
+    voteBusy: (id) => voteBusy[id] === true,
+    mode: (id) => shownRowModes[id] ?? IDLE_ROW,
+    error: (id) => rowErrors[id] ?? null,
+    onVote: (comment, isUpvote) => void voteComment(comment, isUpvote),
+    onReply: (id) => {
+      if (moveRow(id, replyToggled(rowMode(id)))) setRowError(id, null);
+    },
+    onEdit: (comment) => {
+      const id = comment.photograph_comment_id;
+      if (
+        moveRow(id, editStarted(rowMode(id), comment.photograph_comment_content))
+      ) {
+        setRowError(id, null);
+      }
+    },
+    onDraft: (id, draft) => {
+      moveRow(id, draftChanged(rowMode(id), draft));
+    },
+    onCancel: (id) => {
+      if (moveRow(id, rowCancelled(rowMode(id)))) setRowError(id, null);
+    },
+    onSubmit: (id) => void submitRow(id),
+    onDelete: (id) => void removeComment(id),
+  };
 
   return (
     <div class="flex flex-col gap-4">
@@ -582,6 +514,7 @@ function PhotographSocialSession(props: PhotographSocialProps) {
               onClick={() => votePhoto(true)}
               disabled={photoVoting()}
               aria-label={t("blog.vote.upvote")}
+              aria-pressed={photoVote().vs === 0 ? "true" : "false"}
             >
               ▲
             </button>
@@ -598,12 +531,13 @@ function PhotographSocialSession(props: PhotographSocialProps) {
               onClick={() => votePhoto(false)}
               disabled={photoVoting()}
               aria-label={t("blog.vote.downvote")}
+              aria-pressed={photoVote().vs === 1 ? "true" : "false"}
             >
               ▼
             </button>
           </div>
           <span class="text-sm text-ink-muted">
-            {detail().photograph.photograph_view_count} {t("common.views")}
+            {props.detail.photograph.photograph_view_count} {t("common.views")}
           </span>
         </div>
 
@@ -617,9 +551,17 @@ function PhotographSocialSession(props: PhotographSocialProps) {
               dir="auto"
               class={pageStyles.textarea}
               value={commentValue()}
+              maxlength={MAX_COMMENT_UNITS}
               onInput={(e) => setCommentValue(e.currentTarget.value)}
               placeholder={t("blog.comments.placeholder")}
             />
+            <Show when={commentError()}>
+              {(message) => (
+                <p class="text-sm text-danger" role="alert" dir="auto">
+                  {message()}
+                </p>
+              )}
+            </Show>
             <button
               class={`${pageStyles.buttonPrimary} self-end`}
               type="submit"
@@ -642,7 +584,11 @@ function PhotographSocialSession(props: PhotographSocialProps) {
               </p>
             }
           >
-            {renderComments(commentTree())}
+            <PhotographCommentThread
+              nodes={commentTree()}
+              depth={0}
+              host={threadHost}
+            />
           </Show>
           <Show when={cursor()}>
             <button

@@ -345,6 +345,41 @@ test("a pending comment cannot appear on the next photograph", async ({ page }) 
   await expect(composer).toHaveValue("Second photo draft");
 });
 
+test("a failed social read stays inside the viewer and can be retried", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installApiMocks(page, "authenticated");
+  await serveImages(page);
+  const items = [photo(1, "First photo"), photo(2)];
+  await servePhotoDetails(page, items);
+  let failures = 1;
+  // Registered last, so it answers first: the first read of the detail fails.
+  await page.route(`**/api/photographs/${photo(1).photograph_id}`, async (route) => {
+    if (failures === 0) return route.fallback();
+    failures -= 1;
+    await route.fulfill({ status: 503, json: { success: false, message: "Unavailable" } });
+  });
+  await openViewer(page, items);
+
+  const modal = page.locator(".details-modal");
+  await expect(modal.getByRole("alert")).toHaveText("Failed to load more comments.");
+  // The photograph, its description, and the gallery behind it are unaffected.
+  await expect(stageImage(page, 1)).toBeVisible();
+  await expect(page.locator(".details-info")).toContainText("First photo");
+  await expect(page.getByText("Something went wrong")).toHaveCount(0);
+  await expect(modal.locator("textarea")).toHaveCount(0);
+
+  await modal.getByRole("button", { name: "Try again" }).click();
+  await expect(modal.locator("textarea")).toBeVisible();
+  await expect(modal.getByRole("alert")).toHaveCount(0);
+  await expect(modal).toContainText("No comments yet.");
+
+  // The next photograph loads on its own; the failure belonged to the first.
+  await page.locator("[data-photo-close]").focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page).toHaveURL(new RegExp(`${photo(2).photograph_id}$`));
+  await expect(modal.locator("textarea")).toBeVisible();
+});
+
 for (const [initialWidth, resizedWidth, pageSize] of [[390, 1440, 12], [1440, 390, 24]] as const) {
   test(`gallery pagination stays contiguous when resizing from ${initialWidth}px to ${resizedWidth}px`, async ({ page }) => {
     await page.setViewportSize({ width: initialWidth, height: 400 });

@@ -362,6 +362,12 @@
   text-align: center;
 }
 
+/* An action waits while the row's one form is open or a request is in flight. */
+.photo-comment-action:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
 @media (max-width: 767px) {
   .photo-comment-action {
     min-block-size: 44px;
