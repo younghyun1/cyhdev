@@ -450,7 +450,7 @@ const content: AboutBlogContent = {
             },
             {
               kind: "paragraph",
-              text: "The [EU5 Location DB](/eu5-locations-db) is a Slint application compiled to WebAssembly. The page sends its light or dark mode through a small message protocol, so the embedded palette changes with the site.",
+              text: "The [EU5 Location DB](/eu5-locations-db) is a iced application compiled to WebAssembly. The page sends its light or dark mode through a small message protocol, so the embedded palette changes with the site.",
             },
           ],
         },

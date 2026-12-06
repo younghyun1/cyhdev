@@ -534,7 +534,7 @@ const content: AboutBlogContent = {
             },
             {
               kind: "paragraph",
-              text: "[EU5 Location DB](/eu5-locations-db) är en Slint-applikation kompilerad till WebAssembly. Sidan skickar sitt ljusa eller mörka läge genom ett litet meddelandeprotokoll, så att den inbäddade paletten ändras tillsammans med webbplatsen.",
+              text: "[EU5 Location DB](/eu5-locations-db) är en iced-applikation kompilerad till WebAssembly. Sidan skickar sitt ljusa eller mörka läge genom ett litet meddelandeprotokoll, så att den inbäddade paletten ändras tillsammans med webbplatsen.",
             },
           ],
         },

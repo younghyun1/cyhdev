@@ -450,7 +450,7 @@ const content: AboutBlogContent = {
             },
             {
               kind: "paragraph",
-              text: "[EU5 Location DB](/eu5-locations-db), WebAssembly’ye derlenmiş bir Slint uygulamasıdır. Sayfa açık veya koyu modunu küçük bir mesaj protokolüyle iletir; böylece gömülü palet site ile birlikte değişir.",
+              text: "[EU5 Location DB](/eu5-locations-db), WebAssembly’ye derlenmiş bir iced uygulamasıdır. Sayfa açık veya koyu modunu küçük bir mesaj protokolüyle iletir; böylece gömülü palet site ile birlikte değişir.",
             },
           ],
         },

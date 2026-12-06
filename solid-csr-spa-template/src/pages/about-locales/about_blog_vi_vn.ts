@@ -534,7 +534,7 @@ const content: AboutBlogContent = {
             },
             {
               kind: "paragraph",
-              text: "[EU5 Location DB](/eu5-locations-db) là một ứng dụng Slint được biên dịch sang WebAssembly. Trang gửi chế độ sáng hoặc tối của mình qua một giao thức thông điệp nhỏ, nên bảng màu nhúng thay đổi theo trang web.",
+              text: "[EU5 Location DB](/eu5-locations-db) là một ứng dụng iced được biên dịch sang WebAssembly. Trang gửi chế độ sáng hoặc tối của mình qua một giao thức thông điệp nhỏ, nên bảng màu nhúng thay đổi theo trang web.",
             },
           ],
         },

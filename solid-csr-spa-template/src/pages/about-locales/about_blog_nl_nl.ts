@@ -450,7 +450,7 @@ const content: AboutBlogContent = {
             },
             {
               kind: "paragraph",
-              text: "De [EU5 Location DB](/eu5-locations-db) is een Slint-applicatie die naar WebAssembly is gecompileerd. De pagina stuurt haar lichte of donkere modus via een klein berichtenprotocol door, zodat het ingebedde palet met de site meeverandert.",
+              text: "De [EU5 Location DB](/eu5-locations-db) is een iced-applicatie die naar WebAssembly is gecompileerd. De pagina stuurt haar lichte of donkere modus via een klein berichtenprotocol door, zodat het ingebedde palet met de site meeverandert.",
             },
           ],
         },

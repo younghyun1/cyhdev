@@ -450,7 +450,7 @@ const content: AboutBlogContent = {
             },
             {
               kind: "paragraph",
-              text: "[EU5 Location DB](/eu5-locations-db) 是編譯為 WebAssembly 的 Slint 應用程式。頁面透過一個小型訊息協定傳遞淺色或深色模式，因此內嵌應用程式的配色會隨網站切換。",
+              text: "[EU5 Location DB](/eu5-locations-db) 是編譯為 WebAssembly 的 iced 應用程式。頁面透過一個小型訊息協定傳遞淺色或深色模式，因此內嵌應用程式的配色會隨網站切換。",
             },
           ],
         },

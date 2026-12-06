@@ -534,7 +534,7 @@ const content: AboutBlogContent = {
             },
             {
               kind: "paragraph",
-              text: "[EU5 Location DB](/eu5-locations-db) WebAssembly-তে কম্পাইল করা একটি Slint অ্যাপ্লিকেশন। পেজ একটি ছোট মেসেজ প্রোটোকলের মাধ্যমে লাইট বা ডার্ক মোড পাঠায়, ফলে এমবেড করা প্যালেট সাইটের সঙ্গে বদলায়।",
+              text: "[EU5 Location DB](/eu5-locations-db) WebAssembly-তে কম্পাইল করা একটি iced অ্যাপ্লিকেশন। পেজ একটি ছোট মেসেজ প্রোটোকলের মাধ্যমে লাইট বা ডার্ক মোড পাঠায়, ফলে এমবেড করা প্যালেট সাইটের সঙ্গে বদলায়।",
             },
           ],
         },

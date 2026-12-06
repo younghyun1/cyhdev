@@ -24,7 +24,7 @@ git submodule update --init --recursive
 - `rust-be-template`: Axum and PostgreSQL backend.
 - `solid-csr-spa-template`: SolidJS web application.
 - `wasm_demos`: Browser demos built with Rust and WebAssembly.
-- `vendor/eu5-location-filter`: Public Slint desktop/browser source pinned as a Git submodule.
+- `vendor/eu5-location-filter`: Public iced desktop/browser source pinned as a Git submodule.
 
 ## Development
 

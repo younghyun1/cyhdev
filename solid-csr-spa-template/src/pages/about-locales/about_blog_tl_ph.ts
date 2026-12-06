@@ -534,7 +534,7 @@ const content: AboutBlogContent = {
             },
             {
               kind: "paragraph",
-              text: "Ang [EU5 Location DB](/eu5-locations-db) ay isang Slint application na kino-compile sa WebAssembly. Ipinapadala ng pahina ang light o dark mode nito sa pamamagitan ng maliit na message protocol, kaya nagbabago ang naka-embed na palette kasabay ng site.",
+              text: "Ang [EU5 Location DB](/eu5-locations-db) ay isang iced application na kino-compile sa WebAssembly. Ipinapadala ng pahina ang light o dark mode nito sa pamamagitan ng maliit na message protocol, kaya nagbabago ang naka-embed na palette kasabay ng site.",
             },
           ],
         },

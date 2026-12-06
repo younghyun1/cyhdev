@@ -534,7 +534,7 @@ const content: AboutBlogContent = {
             },
             {
               kind: "paragraph",
-              text: "[EU5 Location DB](/eu5-locations-db) adalah aplikasi Slint yang dikompilasi ke WebAssembly. Halaman mengirim mode terang atau gelapnya melalui protokol pesan kecil, sehingga palet yang tersemat berubah mengikuti situs.",
+              text: "[EU5 Location DB](/eu5-locations-db) adalah aplikasi iced yang dikompilasi ke WebAssembly. Halaman mengirim mode terang atau gelapnya melalui protokol pesan kecil, sehingga palet yang tersemat berubah mengikuti situs.",
             },
           ],
         },

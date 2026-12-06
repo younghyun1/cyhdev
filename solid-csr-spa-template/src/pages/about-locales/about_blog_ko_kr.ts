@@ -450,7 +450,7 @@ const content: AboutBlogContent = {
             },
             {
               kind: "paragraph",
-              text: "[EU5 Location DB](/eu5-locations-db)는 WebAssembly로 컴파일한 Slint 애플리케이션입니다. 페이지가 작은 메시지 프로토콜로 라이트·다크 모드를 전달하므로, 내장된 팔레트가 사이트와 함께 바뀝니다.",
+              text: "[EU5 Location DB](/eu5-locations-db)는 WebAssembly로 컴파일한 iced 애플리케이션입니다. 페이지가 작은 메시지 프로토콜로 라이트·다크 모드를 전달하므로, 내장된 팔레트가 사이트와 함께 바뀝니다.",
             },
           ],
         },

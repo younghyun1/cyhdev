@@ -450,7 +450,7 @@ const content: AboutBlogContent = {
             },
             {
               kind: "paragraph",
-              text: "[EU5 Location DB](/eu5-locations-db) は WebAssembly にコンパイルした Slint アプリケーションです。ページが小さなメッセージプロトコルでライト・ダークモードを伝えるため、埋め込まれたアプリの配色もサイトに合わせて切り替わります。",
+              text: "[EU5 Location DB](/eu5-locations-db) は WebAssembly にコンパイルした iced アプリケーションです。ページが小さなメッセージプロトコルでライト・ダークモードを伝えるため、埋め込まれたアプリの配色もサイトに合わせて切り替わります。",
             },
           ],
         },

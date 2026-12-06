@@ -534,7 +534,7 @@ const content: AboutBlogContent = {
             },
             {
               kind: "paragraph",
-              text: "[EU5 Location DB](/eu5-locations-db) تطبيق Slint مُجمَّع إلى WebAssembly. ترسل الصفحة وضعها الفاتح أو الداكن عبر بروتوكول رسائل صغير، فتتغير لوحة الألوان المضمَّنة مع الموقع.",
+              text: "[EU5 Location DB](/eu5-locations-db) تطبيق iced مُجمَّع إلى WebAssembly. ترسل الصفحة وضعها الفاتح أو الداكن عبر بروتوكول رسائل صغير، فتتغير لوحة الألوان المضمَّنة مع الموقع.",
             },
           ],
         },

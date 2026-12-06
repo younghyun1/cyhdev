@@ -534,7 +534,7 @@ const content: AboutBlogContent = {
             },
             {
               kind: "paragraph",
-              text: "[EU5 Location DB](/eu5-locations-db) je Slint aplikacija kompajlirana u WebAssembly. Stranica šalje svoj svijetli ili tamni režim preko malog protokola poruka, pa se ugrađena paleta mijenja zajedno sa sajtom.",
+              text: "[EU5 Location DB](/eu5-locations-db) je iced aplikacija kompajlirana u WebAssembly. Stranica šalje svoj svijetli ili tamni režim preko malog protokola poruka, pa se ugrađena paleta mijenja zajedno sa sajtom.",
             },
           ],
         },

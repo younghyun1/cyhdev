@@ -534,7 +534,7 @@ const content: AboutBlogContent = {
             },
             {
               kind: "paragraph",
-              text: "[EU5 Location DB](/eu5-locations-db) este o aplicație Slint compilată în WebAssembly. Pagina îi transmite modul luminos sau întunecat printr-un mic protocol de mesaje, astfel încât paleta încorporată se schimbă odată cu site-ul.",
+              text: "[EU5 Location DB](/eu5-locations-db) este o aplicație iced compilată în WebAssembly. Pagina îi transmite modul luminos sau întunecat printr-un mic protocol de mesaje, astfel încât paleta încorporată se schimbă odată cu site-ul.",
             },
           ],
         },

@@ -417,7 +417,7 @@ const content: AboutMeContent = {
                 {
                   title: "EU5 Location DB",
                   href: "https://github.com/younghyun1/eu5-location-filter",
-                  meta: "Rust · Slint · WebAssembly",
+                  meta: "Rust · iced · WebAssembly",
                   text: "Europa Universalis V के मानचित्र डेटा के लिए डेस्कटॉप और ब्राउज़र एप्लिकेशन, जिसमें एम्बेड किए गए कंप्रेस्ड डेटासेट, पहले से तैयार सर्च और सॉर्ट इंडेक्स, श्रेणी-आधारित फ़िल्टर और आकार बदलने योग्य तालिकाएँ हैं। [यहाँ आज़माएँ](/eu5-locations-db)।",
                   tags: [
                     "Native + web",

@@ -534,7 +534,7 @@ const content: AboutBlogContent = {
             },
             {
               kind: "paragraph",
-              text: "[EU5 Location DB](/eu5-locations-db) WebAssembly میں کمپائل کی گئی Slint ایپلیکیشن ہے۔ صفحہ اپنا لائٹ یا ڈارک موڈ ایک چھوٹے میسج پروٹوکول کے ذریعے بھیجتا ہے، اس لیے ایمبیڈڈ پیلیٹ سائٹ کے ساتھ بدل جاتا ہے۔",
+              text: "[EU5 Location DB](/eu5-locations-db) WebAssembly میں کمپائل کی گئی iced ایپلیکیشن ہے۔ صفحہ اپنا لائٹ یا ڈارک موڈ ایک چھوٹے میسج پروٹوکول کے ذریعے بھیجتا ہے، اس لیے ایمبیڈڈ پیلیٹ سائٹ کے ساتھ بدل جاتا ہے۔",
             },
           ],
         },

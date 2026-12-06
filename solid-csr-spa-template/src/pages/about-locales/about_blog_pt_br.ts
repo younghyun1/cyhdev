@@ -534,7 +534,7 @@ const content: AboutBlogContent = {
             },
             {
               kind: "paragraph",
-              text: "O [EU5 Location DB](/eu5-locations-db) é uma aplicação Slint compilada para WebAssembly. A página envia o modo claro ou escuro por um pequeno protocolo de mensagens, de modo que a paleta embutida muda junto com o site.",
+              text: "O [EU5 Location DB](/eu5-locations-db) é uma aplicação iced compilada para WebAssembly. A página envia o modo claro ou escuro por um pequeno protocolo de mensagens, de modo que a paleta embutida muda junto com o site.",
             },
           ],
         },
