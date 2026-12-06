@@ -9,11 +9,10 @@ use crate::{
         engine::SearchEngine,
         request::{Bucket, Filters},
     },
-    search_text,
     service::{
         archive::ServiceError,
         models::{TrendSeries, TrendsResponse},
-        params::QueryParams,
+        params::{self, QueryParams},
     },
 };
 
@@ -62,7 +61,7 @@ pub fn trends(
     let mut series = Vec::with_capacity(terms.len());
     for term in terms {
         let filters = Filters {
-            clauses: search_text::query_clauses(&term),
+            clauses: params::clauses(&term)?,
             ..base.clone()
         };
         // A term with nothing searchable matches nothing, not everything.
