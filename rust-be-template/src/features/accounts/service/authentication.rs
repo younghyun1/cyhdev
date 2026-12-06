@@ -92,17 +92,22 @@ pub(super) fn normalize_email(email: &str) -> String {
 /// mailbox with a caller-chosen display name. Domain literals and single-label domains are
 /// refused because a public site has no deliverable address of either kind.
 pub(super) fn validate_email(email: &str) -> Result<(), AccountError> {
-    let options = email_address::Options::default()
-        .without_display_text()
-        .without_domain_literal()
-        .with_required_tld();
     if email.len() <= MAX_EMAIL_BYTES
-        && email_address::EmailAddress::parse_with_options(email, options).is_ok()
+        && email_address::EmailAddress::parse_with_options(email, email_parse_options()).is_ok()
     {
         Ok(())
     } else {
         Err(AccountError::InvalidEmail)
     }
+}
+
+/// The parser's own limits bound the local part (64 bytes), each label (63) and the
+/// domain (254), but not the whole address, so `validate_email` adds that bound.
+fn email_parse_options() -> email_address::Options {
+    email_address::Options::default()
+        .without_display_text()
+        .without_domain_literal()
+        .with_required_tld()
 }
 
 pub(super) fn validate_auth_password(password: &str) -> bool {
@@ -115,7 +120,7 @@ pub(super) fn password_within_auth_bound(password: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_EMAIL_BYTES, normalize_email, validate_email};
+    use super::{MAX_EMAIL_BYTES, email_parse_options, normalize_email, validate_email};
 
     #[test]
     fn bare_addresses_with_a_dotted_domain_are_accepted() {
@@ -153,7 +158,15 @@ mod tests {
         let longest = format!("{}{domain}", "a".repeat(64));
         assert!(longest.len() <= MAX_EMAIL_BYTES);
         assert!(validate_email(&longest).is_ok());
-        let oversized = format!("a@{}.test", "b".repeat(MAX_EMAIL_BYTES));
+        // Every part is within the parser's own limits, so only the whole-address
+        // bound can refuse this one.
+        let label = "b".repeat(63);
+        let oversized = format!("{}@{label}.{label}.{label}.example", "a".repeat(64));
+        assert!(oversized.len() > MAX_EMAIL_BYTES);
+        assert!(
+            email_address::EmailAddress::parse_with_options(&oversized, email_parse_options())
+                .is_ok()
+        );
         assert!(validate_email(&oversized).is_err());
     }
 }
