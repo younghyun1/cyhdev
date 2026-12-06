@@ -95,7 +95,7 @@ pub async fn minecraft_map_seed_tile_png(
     ))
 }
 
-#[utoipa::path(post, path = "/api/minecraft/map/seed-tile.bin", tag = "minecraft", request_body = MinecraftSeedTileQuery, responses((status = 200, description = "CYBM v1 palette tile with bounded bit-packed or run-length indices", content_type = "application/vnd.cyhdev.biome-tile"), (status = 400, body = CodeErrorResp), (status = 429, body = CodeErrorResp), (status = 503, body = CodeErrorResp)))]
+#[utoipa::path(post, path = "/api/minecraft/map/seed-tile.bin", tag = "minecraft", request_body = MinecraftSeedTileQuery, responses((status = 200, description = "CYBM v1 (fixed Y) or v2 (Overworld surface) palette tile with bounded bit-packed or run-length indices", content_type = "application/vnd.cyhdev.biome-tile"), (status = 400, body = CodeErrorResp), (status = 429, body = CodeErrorResp), (status = 503, body = CodeErrorResp)))]
 pub async fn minecraft_map_seed_tile_binary(
     Extension(service): Extension<Arc<SeedTileService>>,
     Json(request): Json<MinecraftSeedTileQuery>,
@@ -142,7 +142,7 @@ pub async fn minecraft_map_query(
     Ok(http_resp(MinecraftMapData::from(data), (), start))
 }
 
-#[utoipa::path(get, path = "/api/minecraft/map/waypoints", tag = "minecraft", params(MinecraftWaypointQuery), responses((status = 200, body = Vec<MinecraftWaypoint>), (status = 400, body = CodeErrorResp)))]
+#[utoipa::path(get, path = "/api/minecraft/map/waypoints", tag = "minecraft", params(MinecraftWaypointQuery), responses((status = 200, body = Vec<MinecraftWaypoint>), (status = 400, body = CodeErrorResp), (status = 429, body = CodeErrorResp)))]
 pub async fn minecraft_map_waypoints(
     Extension(service): Extension<Waypoints>,
     Query(query): Query<MinecraftWaypointQuery>,
