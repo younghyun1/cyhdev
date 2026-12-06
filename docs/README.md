@@ -49,6 +49,7 @@ This folder holds workspace-level implementation notes, plans, and engineering c
 - [OpenID Connect account linking](architecture/be/oidc-account-linking.md)
 - [OpenID Connect account controls](design/fe/oidc-account-controls.md)
 - [UI localization and translation coverage](design/fe/localization.md)
+- [Blog post editor: CodeMirror source, sanitized preview, image uploads](design/fe/blog-editor.md)
 - [Forum architecture](architecture/be/forum.md)
 - [WebAssembly service](architecture/be/wasm-service.md)
 - [Live-chat moderation](architecture/be/live-chat-moderation.md)
