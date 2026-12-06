@@ -147,10 +147,17 @@ impl BatchWorker {
         let persistence_batch = Arc::clone(&batch);
         let insert_url = object_url.clone();
         let insert_thumb = thumbnail_url.clone();
-        let result = persist_media_objects::<Photograph, PhotographyError, _>(
+        let register = async {
+            self.accounts
+                .register_pending_uploads(item_id, &pending)
+                .await
+                .map_err(|source| PhotographyError::Media(anyhow::Error::new(source)))
+        };
+        let result = persist_media_objects::<Photograph, PhotographyError, _, _, _>(
             self.object_store.as_ref(),
             &pending,
-            async move {
+            register,
+            move |uploads| async move {
                 persistence_batch
                     .set_status(item_id, ProcessingStatus::Persisting, Timestamp::now())
                     .await;
@@ -169,6 +176,7 @@ impl BatchWorker {
                             photograph_lon: item.longitude,
                             photograph_thumbnail_link: insert_thumb,
                         },
+                        &uploads,
                     )
                     .await?;
                 Ok(PersistedMedia::new(photograph, Vec::new()))

@@ -112,27 +112,40 @@ impl PhotographyService {
         let longitude = upload.longitude;
         let object_url_for_insert = object_url.clone();
         let thumbnail_url_for_insert = thumbnail_url.clone();
-        let result = persist_media_objects(self.media.object_store.as_ref(), &pending, async {
-            let photograph = self
-                .repository
-                .insert_photograph(
-                    user_id,
-                    NewPhotograph {
+        let register = async {
+            self.media
+                .accounts
+                .register_pending_uploads(image_id, &pending)
+                .await
+                .map_err(|source| PhotographyError::Media(anyhow::Error::new(source)))
+        };
+        let result = persist_media_objects(
+            self.media.object_store.as_ref(),
+            &pending,
+            register,
+            move |uploads| async move {
+                let photograph = self
+                    .repository
+                    .insert_photograph(
                         user_id,
-                        photograph_shot_at: shot_at,
-                        photograph_image_type: image_type,
-                        photograph_context: context,
-                        photograph_is_on_cloud: true,
-                        photograph_link: object_url_for_insert,
-                        photograph_comments: comments,
-                        photograph_lat: latitude,
-                        photograph_lon: longitude,
-                        photograph_thumbnail_link: thumbnail_url_for_insert,
-                    },
-                )
-                .await?;
-            Ok(PersistedMedia::new(photograph, Vec::new()))
-        })
+                        NewPhotograph {
+                            user_id,
+                            photograph_shot_at: shot_at,
+                            photograph_image_type: image_type,
+                            photograph_context: context,
+                            photograph_is_on_cloud: true,
+                            photograph_link: object_url_for_insert,
+                            photograph_comments: comments,
+                            photograph_lat: latitude,
+                            photograph_lon: longitude,
+                            photograph_thumbnail_link: thumbnail_url_for_insert,
+                        },
+                        &uploads,
+                    )
+                    .await?;
+                Ok(PersistedMedia::new(photograph, Vec::new()))
+            },
+        )
         .await;
         let mut photograph = match result {
             Ok(success) => {

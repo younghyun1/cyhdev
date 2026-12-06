@@ -24,6 +24,7 @@ mod i18n_sources;
 mod kcna_archive_access;
 mod live_chat_moderation;
 mod live_chat_runtime;
+mod media_pending_uploads;
 mod migration_guards;
 mod minecraft_waypoints;
 mod photography_invariants;

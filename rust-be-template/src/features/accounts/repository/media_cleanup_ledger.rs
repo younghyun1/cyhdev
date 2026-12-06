@@ -15,6 +15,7 @@ use crate::{
             DurableMediaCleanup, MEDIA_CLEANUP_DATABASE_CHUNK_SIZE,
             MEDIA_CLEANUP_RETRY_ATTEMPT_LIMIT, MEDIA_CLEANUP_RETRY_SCAN_LIMIT,
             MediaCleanupFailureRegistration, MediaCleanupFailureUpdate, MediaCleanupRetryCandidate,
+            REASON_PENDING_UPLOAD,
         },
         object_store::ObjectLocation,
     },
@@ -238,8 +239,11 @@ impl AccountRepository {
     }
 }
 
+/// Rows the retry job may delete: resolved, in this bucket, and not an upload
+/// whose metadata may still commit.
 fn resolved_cleanup_query() -> media_object_cleanup::BoxedQuery<'static, diesel::pg::Pg> {
     media_object_cleanup::table
+        .filter(media_object_cleanup::media_object_cleanup_reason.ne(REASON_PENDING_UPLOAD))
         .filter(media_object_cleanup::media_object_cleanup_bucket.eq(AWS_S3_BUCKET_NAME))
         .filter(media_object_cleanup::media_object_cleanup_bucket.is_not_null())
         .filter(media_object_cleanup::media_object_cleanup_key.is_not_null())

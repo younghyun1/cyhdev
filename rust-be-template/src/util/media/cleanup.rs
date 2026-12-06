@@ -21,6 +21,18 @@ pub const REASON_DELETED_PHOTOGRAPH_IMAGE: &str = "deleted_photograph_image";
 pub const REASON_DELETED_PHOTOGRAPH_THUMBNAIL: &str = "deleted_photograph_thumbnail";
 pub const REASON_DELETED_WASM_THUMBNAIL: &str = "deleted_wasm_thumbnail";
 pub const REASON_SUPERSEDED_WASM_THUMBNAIL: &str = "superseded_wasm_thumbnail";
+/// An object registered before its first upload whose metadata has not committed
+/// yet; the commit removes the row. The retry job leaves these rows alone.
+pub const REASON_PENDING_UPLOAD: &str = "pending_upload";
+/// A pending upload whose write failed, or that outlived
+/// [`PENDING_UPLOAD_GRACE`] because its process exited; the retry job deletes it.
+pub const REASON_ABANDONED_UPLOAD: &str = "abandoned_upload";
+/// How long a pending upload may wait for its metadata commit before the retry
+/// job deletes its objects. An upload attempt may take 15 minutes and the SDK
+/// makes up to three attempts per object, so a photograph's two objects can
+/// take about 90 minutes; a day leaves wide room. A write that is still running
+/// past it finds its row gone at commit, rolls back, and deletes its objects.
+pub const PENDING_UPLOAD_GRACE: jiff::SignedDuration = jiff::SignedDuration::from_hours(24);
 pub const MEDIA_CLEANUP_DATABASE_CHUNK_SIZE: usize = 64;
 pub const MEDIA_CLEANUP_ENQUEUE_LIMIT: usize = 256;
 pub const MEDIA_CLEANUP_RETRY_SCAN_LIMIT: i64 = 256;

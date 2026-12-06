@@ -56,34 +56,46 @@ impl WasmService {
         let repository = self.repository.clone();
         let cache = self.cache.clone();
         let coordination = Arc::clone(&self.coordination);
-        let result = persist_media_objects(self.object_store.as_ref(), &pending, async move {
-            let publication = coordination.write_module(module_id).await;
-            if bundle_changed {
-                // Invalidate before the commit await. Cancellation can then leave
-                // only a miss, which reads whichever version PostgreSQL committed.
-                let _ = cache.invalidate(&module_id).await;
-            }
-            let (updated, cleanup) = repository
-                .update_assets_authorized(
-                    actor_user_id,
-                    module_id,
-                    WasmAssetUpdate {
-                        wasm_module_title: title,
-                        wasm_module_description: description,
-                        wasm_module_thumbnail_link: new_thumbnail_url,
-                        wasm_module_bundle_gz: new_bundle,
-                        wasm_module_updated_at: Timestamp::now(),
-                    },
-                    thumbnail_changed,
-                )
-                .await?;
-            // Durable cleanup is settled after cache publication so object-store
-            // latency never extends the module's publication critical section.
-            Ok(PersistedMedia::new(
-                (updated, cleanup, publication),
-                Vec::new(),
-            ))
-        })
+        let register = async {
+            self.accounts
+                .register_pending_uploads(module_id, &pending)
+                .await
+                .map_err(WasmError::CleanupLedger)
+        };
+        let result = persist_media_objects(
+            self.object_store.as_ref(),
+            &pending,
+            register,
+            move |uploads| async move {
+                let publication = coordination.write_module(module_id).await;
+                if bundle_changed {
+                    // Invalidate before the commit await. Cancellation can then leave
+                    // only a miss, which reads whichever version PostgreSQL committed.
+                    let _ = cache.invalidate(&module_id).await;
+                }
+                let (updated, cleanup) = repository
+                    .update_assets_authorized(
+                        actor_user_id,
+                        module_id,
+                        WasmAssetUpdate {
+                            wasm_module_title: title,
+                            wasm_module_description: description,
+                            wasm_module_thumbnail_link: new_thumbnail_url,
+                            wasm_module_bundle_gz: new_bundle,
+                            wasm_module_updated_at: Timestamp::now(),
+                        },
+                        thumbnail_changed,
+                        &uploads,
+                    )
+                    .await?;
+                // Durable cleanup is settled after cache publication so object-store
+                // latency never extends the module's publication critical section.
+                Ok(PersistedMedia::new(
+                    (updated, cleanup, publication),
+                    Vec::new(),
+                ))
+            },
+        )
         .await;
         drop(prepared_thumbnail);
 

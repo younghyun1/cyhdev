@@ -4,9 +4,9 @@
 //! metadata; the compensation that deletes those objects after a failed
 //! commit runs in the same future. Axum drops a handler's future when the
 //! client disconnects or the request deadline passes. Dropped between the
-//! first upload and the commit, that future would leave public objects with
-//! no row and no cleanup-ledger entry pointing at them, and nothing lists the
-//! bucket to find them again.
+//! first upload and the commit, that future would lose a write the client may
+//! already have finished sending, and its objects would stay public until the
+//! cleanup job deletes them through their pending-upload rows a day later.
 //!
 //! Shutdown is the same hazard at process scale: stopping the runtime drops
 //! every task. The writes are therefore counted, and the last shutdown hook

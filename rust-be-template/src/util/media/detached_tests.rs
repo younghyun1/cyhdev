@@ -5,6 +5,7 @@ use tokio::sync::{Mutex, Notify};
 use super::{DetachedWrites, run_detached};
 use crate::util::media::{
     object_store::ObjectLocation,
+    pending_uploads::PendingUploads,
     persistence::{PendingMediaObject, PersistedMedia, persist_media_objects},
     test_store::{MediaEvent as Event, RecordingStore},
 };
@@ -31,7 +32,8 @@ fn failing_upload(probe: &Probe) -> impl Future<Output = ()> + Send + 'static {
             content_type: "image/avif".to_owned(),
             source: PathBuf::from(key),
         });
-        let _ = persist_media_objects(&store, &pending, async {
+        let registered = async { Ok(PendingUploads::none()) };
+        let _ = persist_media_objects(&store, &pending, registered, move |_| async move {
             release.notified().await;
             Err::<PersistedMedia<()>, _>("database rejected the metadata")
         })

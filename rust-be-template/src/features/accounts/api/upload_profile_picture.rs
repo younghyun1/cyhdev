@@ -156,6 +156,7 @@ mod tests {
         features::accounts::service::profile_picture_upload::ProfilePictureUploadError,
         util::media::{
             object_store::{ObjectLocation, ObjectStoreError, ObjectStoreOperation},
+            pending_uploads::PendingUploads,
             persistence::{PendingMediaObject, PersistedMedia, persist_media_objects},
             staged_upload::StageUploadError,
             test_store::{MediaEvent, RecordingStore},
@@ -184,12 +185,14 @@ mod tests {
                     content_type: "image/avif".to_owned(),
                     source: PathBuf::from("picture.avif"),
                 }];
-                let committed = persist_media_objects(&store, &pending, async {
-                    release.notified().await;
-                    events.lock().await.push(MediaEvent::Commit);
-                    Ok::<_, &'static str>(PersistedMedia::new((), Vec::new()))
-                })
-                .await;
+                let registered = async { Ok(PendingUploads::none()) };
+                let committed =
+                    persist_media_objects(&store, &pending, registered, move |_| async move {
+                        release.notified().await;
+                        events.lock().await.push(MediaEvent::Commit);
+                        Ok::<_, &'static str>(PersistedMedia::new((), Vec::new()))
+                    })
+                    .await;
                 finished.notify_one();
                 match committed {
                     Ok(_) => Ok(()),

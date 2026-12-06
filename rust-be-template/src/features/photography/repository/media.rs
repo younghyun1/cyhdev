@@ -12,11 +12,17 @@ use crate::{
             records::{NewPhotographRecord, PhotographRecord},
         },
     },
-    persistence::{media_cleanup::enqueue_media_cleanup, public_authors::load_deleted_user_ids},
+    persistence::{
+        media_cleanup::{enqueue_media_cleanup, settle_pending_uploads},
+        public_authors::load_deleted_user_ids,
+    },
     schema::photographs,
-    util::media::cleanup::{
-        EnqueuedMediaCleanup, MediaCleanupRequest, REASON_DELETED_PHOTOGRAPH_IMAGE,
-        REASON_DELETED_PHOTOGRAPH_THUMBNAIL,
+    util::media::{
+        cleanup::{
+            EnqueuedMediaCleanup, MediaCleanupRequest, REASON_DELETED_PHOTOGRAPH_IMAGE,
+            REASON_DELETED_PHOTOGRAPH_THUMBNAIL,
+        },
+        pending_uploads::PendingUploads,
     },
 };
 
@@ -26,10 +32,12 @@ pub(crate) struct RetiredPhotographs {
 }
 
 impl PhotographyRepository {
+    /// Commits an uploaded photograph and settles its objects' pending-upload rows.
     pub async fn insert_photograph(
         &self,
         user_id: Uuid,
         photograph: NewPhotograph,
+        uploads: &PendingUploads,
     ) -> Result<Photograph, PhotographyError> {
         let mut connection = self.connection().await?;
         connection
@@ -40,6 +48,7 @@ impl PhotographyRepository {
                     .returning(PhotographRecord::as_returning())
                     .get_result::<PhotographRecord>(&mut *connection)
                     .await?;
+                settle_pending_uploads(connection, uploads).await?;
                 Ok(row.into())
             })
             .await

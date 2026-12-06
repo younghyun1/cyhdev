@@ -2,18 +2,55 @@
 
 use diesel::{ExpressionMethods, NullableExpressionMethods, QueryDsl};
 use diesel_async::RunQueryDsl;
+use tracing::warn;
 use uuid::Uuid;
 
 use crate::{
     schema::media_object_cleanup,
     util::{
         media::{
-            cleanup::{DurableMediaCleanup, EnqueuedMediaCleanup, MediaCleanupRequest},
+            cleanup::{
+                DurableMediaCleanup, EnqueuedMediaCleanup, MediaCleanupRequest,
+                REASON_PENDING_UPLOAD,
+            },
             object_store::ObjectLocation,
+            pending_uploads::PendingUploads,
         },
         s3::AWS_S3_BUCKET_NAME,
     },
 };
+
+/// Removes a write's pending-upload rows in the caller's metadata transaction,
+/// which makes the metadata the record of those objects instead.
+///
+/// Fails with `RollbackTransaction` when a row is no longer pending: the write
+/// outlived the grace period and the retry job has taken its objects for
+/// abandoned, so committing the metadata would point at deleted objects.
+pub async fn settle_pending_uploads(
+    connection: &mut diesel_async::AsyncPgConnection,
+    uploads: &PendingUploads,
+) -> diesel::result::QueryResult<()> {
+    let cleanup_ids = uploads.cleanup_ids();
+    if cleanup_ids.is_empty() {
+        return Ok(());
+    }
+    let settled = diesel::delete(
+        media_object_cleanup::table
+            .filter(media_object_cleanup::media_object_cleanup_id.eq_any(cleanup_ids))
+            .filter(media_object_cleanup::media_object_cleanup_reason.eq(REASON_PENDING_UPLOAD)),
+    )
+    .execute(&mut *connection)
+    .await?;
+    if settled == cleanup_ids.len() {
+        Ok(())
+    } else {
+        warn!(
+            registered = cleanup_ids.len(),
+            settled, "Pending uploads were handed to cleanup before their metadata committed"
+        );
+        Err(diesel::result::Error::RollbackTransaction)
+    }
+}
 
 #[derive(diesel::Insertable)]
 #[diesel(table_name = media_object_cleanup)]

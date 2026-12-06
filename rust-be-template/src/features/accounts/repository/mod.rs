@@ -12,6 +12,7 @@ pub mod lifecycle;
 mod lifecycle_state;
 pub mod media_cleanup;
 pub mod media_cleanup_ledger;
+pub mod media_cleanup_pending;
 mod media_cleanup_records;
 pub mod oidc_identities;
 mod oidc_records;

@@ -4,8 +4,9 @@ use std::{collections::HashSet, future::Future, path::PathBuf, pin::Pin};
 
 use futures_util::{StreamExt, stream};
 
-use super::object_store::{
-    MediaObjectStore, ObjectLocation, ObjectStoreError, ObjectStoreOperation,
+use super::{
+    object_store::{MediaObjectStore, ObjectLocation, ObjectStoreError, ObjectStoreOperation},
+    pending_uploads::PendingUploads,
 };
 
 /// Database constraint and log-safety bound for persisted cleanup failures.
@@ -80,22 +81,40 @@ pub enum MediaWriteError<E> {
 pub type MediaWriteFuture<'a, T, E> =
     Pin<Box<dyn Future<Output = Result<MediaWriteSuccess<T>, MediaWriteError<E>>> + Send + 'a>>;
 
-/// Uploads new objects, commits their metadata, then removes superseded objects.
+/// Registers new objects, uploads them, commits their metadata, then removes
+/// superseded objects.
 ///
-/// A failed upload or database commit deletes every newly uploaded object. Old
-/// objects are never deleted until the database commit has made the new media
-/// authoritative. Cleanup failures remain explicit and are safe to retry.
-pub fn persist_media_objects<'a, T, E, PersistFuture>(
+/// `register` commits ledger rows naming every pending object before the first
+/// upload, and `persist` receives them to remove in its metadata transaction, so
+/// an exit at any point leaves each uploaded object named by a row or by
+/// metadata. A failed registration uploads nothing. A failed upload or database
+/// commit deletes every newly uploaded object and hands the rows to the retry
+/// job. Old objects are never deleted until the database commit has made the
+/// new media authoritative. Cleanup failures remain explicit and are safe to
+/// retry.
+pub fn persist_media_objects<'a, T, E, Register, Persist, PersistFuture>(
     store: &'a dyn MediaObjectStore,
     pending: &'a [PendingMediaObject],
-    persist: PersistFuture,
+    register: Register,
+    persist: Persist,
 ) -> MediaWriteFuture<'a, T, E>
 where
     T: Send + 'a,
     E: Send + 'a,
+    Register: Future<Output = Result<PendingUploads, E>> + Send + 'a,
+    Persist: FnOnce(PendingUploads) -> PersistFuture + Send + 'a,
     PersistFuture: Future<Output = Result<PersistedMedia<T>, E>> + Send + 'a,
 {
     Box::pin(async move {
+        let registered = match register.await {
+            Ok(registered) => registered,
+            Err(source) => {
+                return Err(MediaWriteError::Persistence {
+                    source,
+                    compensation_failures: Vec::new(),
+                });
+            }
+        };
         let mut uploaded = Vec::with_capacity(pending.len());
         for object in pending {
             if let Err(source) = store
@@ -113,6 +132,7 @@ where
                 }
                 let (_, compensation_failures) =
                     cleanup_objects(store, uploaded.iter().rev().cloned().collect()).await;
+                registered.release().await;
                 return Err(MediaWriteError::Upload {
                     source,
                     compensation_failures,
@@ -121,11 +141,13 @@ where
             uploaded.push(object.location.clone());
         }
 
-        let persisted = match persist.await {
+        let settled_by_commit = registered.clone();
+        let persisted = match persist(settled_by_commit).await {
             Ok(persisted) => persisted,
             Err(source) => {
                 let (_, compensation_failures) =
                     cleanup_objects(store, uploaded.iter().rev().cloned().collect()).await;
+                registered.release().await;
                 return Err(MediaWriteError::Persistence {
                     source,
                     compensation_failures,

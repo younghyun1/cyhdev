@@ -8,10 +8,22 @@ use tracing::{error, info, warn};
 use crate::features::accounts::service::account_service::AccountService;
 
 pub async fn retry_media_object_cleanup(account_service: Arc<AccountService>) {
-    let report = match account_service
-        .retry_media_object_cleanup(Timestamp::now())
-        .await
-    {
+    let now = Timestamp::now();
+    // Uploads whose process exited before their metadata committed become
+    // ordinary cleanup work first, so this same run can delete them.
+    match account_service.release_abandoned_uploads(now).await {
+        Ok(0) => {}
+        Ok(released) => {
+            warn!(
+                released,
+                "Deleting objects of uploads whose metadata never committed"
+            );
+        }
+        Err(source) => {
+            error!(error = %source, "Failed to release abandoned uploads to cleanup");
+        }
+    }
+    let report = match account_service.retry_media_object_cleanup(now).await {
         Ok(report) => report,
         Err(source) => {
             error!(error = %source, "Failed to run durable media cleanup retry");

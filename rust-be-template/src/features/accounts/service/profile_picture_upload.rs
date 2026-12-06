@@ -76,17 +76,23 @@ impl AccountService {
         let store = Arc::clone(&self.media_object_store);
         let account_service = Arc::clone(self);
         let persistence_service = Arc::clone(self);
-        let result = persist_media_objects(store.as_ref(), &pending, async move {
-            let replacement = persistence_service
-                .replace_profile_picture_metadata(user_id, image_type, &object_url)
-                .await?;
-            let superseded = replacement
-                .cleanup_objects
-                .iter()
-                .map(|cleanup| cleanup.location.clone())
-                .collect();
-            Ok::<_, AccountError>(PersistedMedia::new(replacement, superseded))
-        })
+        let register = account_service.register_pending_uploads(image_id, &pending);
+        let result = persist_media_objects(
+            store.as_ref(),
+            &pending,
+            register,
+            move |uploads| async move {
+                let replacement = persistence_service
+                    .replace_profile_picture_metadata(user_id, image_type, &object_url, &uploads)
+                    .await?;
+                let superseded = replacement
+                    .cleanup_objects
+                    .iter()
+                    .map(|cleanup| cleanup.location.clone())
+                    .collect();
+                Ok::<_, AccountError>(PersistedMedia::new(replacement, superseded))
+            },
+        )
         .await;
 
         match result {

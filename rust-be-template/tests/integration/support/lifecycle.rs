@@ -19,6 +19,7 @@ use rust_be_template::{
         comment_votes, comments, live_chat_messages, photograph_comment_votes, photograph_comments,
         photograph_votes, photographs, post_votes, posts,
     },
+    util::media::pending_uploads::PendingUploads,
 };
 
 use super::{
@@ -43,7 +44,13 @@ pub async fn seed_authored_content(
 ) -> TestResult<AuthoredContentFixture> {
     context
         .repository
-        .replace_profile_picture(user_id, 4, true, Some(PROFILE_OBJECT_URL))
+        .replace_profile_picture(
+            user_id,
+            4,
+            true,
+            Some(PROFILE_OBJECT_URL),
+            &PendingUploads::none(),
+        )
         .await?;
 
     let now = Timestamp::now();
