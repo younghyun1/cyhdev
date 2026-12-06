@@ -3,7 +3,7 @@
 
 use std::{fmt, path::PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{TaskError, TaskResult};
@@ -99,6 +99,9 @@ pub(super) enum CompiledStage {
 }
 
 impl CompiledStage {
+    /// Every compiled stage, in build order.
+    pub const ORDER: [Self; 3] = [Self::Baseline, Self::Instrumented, Self::Pgo];
+
     pub const fn stage(self) -> Stage {
         match self {
             Self::Baseline => Stage::Baseline,
@@ -111,7 +114,7 @@ impl CompiledStage {
 /// Lifecycle of `receipt.json`. A campaign leaves `Active` for `Accepted` or
 /// `Failed`; a re-benchmark leaves it for `WithinBudget`, `Regressed`, or
 /// `Failed` when its rounds stopped before anything was compared.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum ReceiptStatus {
     Active,

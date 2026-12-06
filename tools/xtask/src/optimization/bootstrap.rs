@@ -1,7 +1,7 @@
 //! Default operator build: fresh synthetic fixtures, then the existing accepted campaign.
 
 use super::{
-    bootstrap_inputs::{self, Inputs},
+    bootstrap_inputs::{self, EarlierRun, Inputs},
     bootstrap_resources::{self, Database, OwnedChild},
     campaign, inventory,
     process::{self, Signals},
@@ -19,22 +19,27 @@ use std::{
 pub(crate) fn run(root: &Path, arguments: &[String]) -> TaskResult<()> {
     match arguments {
         [] => managed(root, None),
-        [flag, previous] if flag == "--rebenchmark" => managed(root, Some(&root.join(previous))),
+        [flag, previous] if flag == "--rebenchmark" => {
+            managed(root, Some(EarlierRun::Rebenchmark(&root.join(previous))))
+        }
+        [flag, previous] if flag == "--resume" => {
+            managed(root, Some(EarlierRun::Resume(&root.join(previous))))
+        }
         [argument] if matches!(argument.as_str(), "--help" | "-h") => {
             println!(
-                "Usage: ./build_pgo_and_bolt.sh [CONFIG.json | --rebenchmark RUN_DIR]\nWithout a config: prepare fresh isolated PostgreSQL and synthetic providers, generate a unique campaign, run PGO+BOLT, and stop owned fixtures.\nWith a config: run manually prepared fixtures.\nWith --rebenchmark: prepare the same fresh fixtures and compare an earlier run's baseline, PGO and BOLT binaries in rotated rounds without compiling them.\nRequires native Linux x86-64, local Docker, PostgreSQL 18 client tools, OpenSSL, Node/npm, curl and oha. Existing services are never stopped."
+                "Usage: ./build_pgo_and_bolt.sh [CONFIG.json | --rebenchmark RUN_DIR | --resume RUN_DIR]\nWithout a config: prepare fresh isolated PostgreSQL and synthetic providers, generate a unique campaign, run PGO+BOLT, and stop owned fixtures.\nWith a config: run manually prepared fixtures.\nWith --rebenchmark: prepare the same fresh fixtures and compare an earlier run's baseline, PGO and BOLT binaries in rotated rounds without compiling them.\nWith --resume: prepare the same fresh fixtures and continue a failed run after the compiled stages it finished, with its builder image; only orchestrator and documentation changes may separate the two commits.\nRequires native Linux x86-64, local Docker, PostgreSQL 18 client tools, OpenSSL, Node/npm, curl and oha. Existing services are never stopped."
             );
             Ok(())
         }
         [config] => campaign::run(root, &["run".into(), config.clone()]),
         _ => Err(TaskError(
-            "usage: ./build_pgo_and_bolt.sh [CONFIG.json | --rebenchmark RUN_DIR]".into(),
+            "usage: ./build_pgo_and_bolt.sh [CONFIG.json | --rebenchmark RUN_DIR | --resume RUN_DIR]".into(),
         )),
     }
 }
 
-/// Runs a fresh campaign, or with `previous` re-benchmarks that run's binaries.
-fn managed(root: &Path, previous: Option<&Path>) -> TaskResult<()> {
+/// Runs a fresh campaign, or re-benchmarks or resumes `previous`.
+fn managed(root: &Path, previous: Option<EarlierRun>) -> TaskResult<()> {
     if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         return Err(TaskError(
             "managed PGO+BOLT builds require native Linux x86-64".into(),
@@ -42,11 +47,11 @@ fn managed(root: &Path, previous: Option<&Path>) -> TaskResult<()> {
     }
     process::revision(root)?;
     if let Some(previous) = previous
-        && !previous.join("surface.json").is_file()
+        && !previous.path().join("surface.json").is_file()
     {
         return Err(TaskError(format!(
             "{} is not a campaign run directory with surface.json",
-            previous.display()
+            previous.path().display()
         )));
     }
     let oha = bootstrap_inputs::prerequisites(root)?;
@@ -67,7 +72,7 @@ fn managed(root: &Path, previous: Option<&Path>) -> TaskResult<()> {
         // the release-profile inventory export.
         Some(previous) => {
             fs::copy(
-                previous.join("surface.json"),
+                previous.path().join("surface.json"),
                 inputs.directory.join("surface.json"),
             )
             .map_err(|error| TaskError(format!("cannot copy the earlier surface: {error}")))?;
@@ -175,7 +180,7 @@ fn execute(
     inputs: &Inputs,
     database: &Database,
     fixture: &Path,
-    previous: Option<&Path>,
+    previous: Option<EarlierRun>,
 ) -> TaskResult<()> {
     stage(bootstrap_inputs::command("docker", root).args(["pull", "postgres:18"]))?;
     let image = process::output(bootstrap_inputs::command("docker", root).args([
@@ -247,14 +252,10 @@ fn execute(
         .arg(inputs.runtime.join("environment.sh"))
         .arg(executable)
         .arg("optimize")
-        .arg(if previous.is_some() {
-            "rebenchmark"
-        } else {
-            "run"
-        })
+        .arg(previous.map_or("run", EarlierRun::command))
         .arg(inputs.directory.join("config.json"));
     if let Some(previous) = previous {
-        command.arg(previous);
+        command.arg(previous.path());
     }
     command
         .env("CYHDEV_OPT_LATEST_NIGHTLY", "1")

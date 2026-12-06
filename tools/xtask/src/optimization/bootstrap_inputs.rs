@@ -42,6 +42,31 @@ pub(super) fn command(program: impl AsRef<std::ffi::OsStr>, root: &Path) -> Comm
     command
 }
 
+/// An earlier run directory a managed build starts from.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum EarlierRun<'a> {
+    /// Re-measure its binaries without compiling.
+    Rebenchmark(&'a Path),
+    /// Continue a failed run from the stages it compiled.
+    Resume(&'a Path),
+}
+
+impl<'a> EarlierRun<'a> {
+    pub(super) const fn path(self) -> &'a Path {
+        match self {
+            Self::Rebenchmark(path) | Self::Resume(path) => path,
+        }
+    }
+
+    /// The `cargo xtask optimize` command that takes this run directory.
+    pub(super) const fn command(self) -> &'static str {
+        match self {
+            Self::Rebenchmark(_) => "rebenchmark",
+            Self::Resume(_) => "resume",
+        }
+    }
+}
+
 pub(super) struct Inputs {
     pub name: String,
     pub runtime: PathBuf,

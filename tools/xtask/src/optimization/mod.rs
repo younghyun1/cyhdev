@@ -24,6 +24,9 @@ mod nightly_tests;
 mod process;
 #[cfg(test)]
 mod process_tests;
+mod resume;
+#[cfg(test)]
+mod resume_tests;
 mod rounds;
 mod state;
 #[cfg(test)]
