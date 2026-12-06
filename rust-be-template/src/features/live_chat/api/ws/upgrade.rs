@@ -53,10 +53,8 @@ pub async fn live_chat_ws_handler(
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Response {
-    // Canonical form so an IPv4-mapped peer shares its IPv4 rate, cap, and ban keys.
-    let client_ip = extract_client_ip(&headers, socket_addr)
-        .unwrap_or_else(|| socket_addr.ip())
-        .to_canonical();
+    // Already canonical, so an IPv4-mapped peer shares its IPv4 rate, cap, and ban keys.
+    let client_ip = extract_client_ip(&headers, socket_addr);
     let service = state.live_chat_service();
     let sessions = state.session_service();
     let actor = resolve_actor(Arc::clone(&service), auth_status, auth_session, client_ip).await;

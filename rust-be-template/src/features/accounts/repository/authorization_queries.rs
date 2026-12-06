@@ -25,6 +25,7 @@ use crate::{
                 AuthorizationUserRow, PermissionDefinitionRow, RoleDefinitionRow,
                 RolePermissionBindingRow,
             },
+            lifecycle_state::not_deleted,
             sql_functions::lower,
         },
     },
@@ -57,8 +58,7 @@ impl AccountRepository {
                     .on(permissions::permission_id.eq(role_permissions::permission_id)),
             )
             .filter(user_roles::user_id.eq(user_id))
-            .filter(users::user_deleted_at.is_null())
-            .filter(users::user_hard_purged_at.is_null())
+            .filter(not_deleted())
             .filter(permissions::permission_name.eq(permission_name.as_ref()));
         diesel::select(diesel::dsl::exists(current_authority))
             .get_result::<bool>(&mut connection)
@@ -77,8 +77,7 @@ impl AccountRepository {
         ensure_current_younghyun(&mut connection, actor_user_id).await?;
         let mut query = users::table
             .inner_join(user_roles::table.inner_join(roles::table))
-            .filter(users::user_deleted_at.is_null())
-            .filter(users::user_hard_purged_at.is_null())
+            .filter(not_deleted())
             .filter(users::user_is_system_actor.eq(false))
             .select((
                 users::user_id,

@@ -52,11 +52,9 @@ pub(super) async fn lock_current_owner(
     match lock_active_superuser(connection, requester_id).await {
         Ok(()) => Ok(()),
         Err(ActiveUserWriteError::Database(error)) => Err(AccountError::Mutation(error)),
-        Err(
-            ActiveUserWriteError::Inactive
-            | ActiveUserWriteError::Denied
-            | ActiveUserWriteError::TargetNotFound,
-        ) => Err(AccountError::HardPurgeRequesterUnauthorized),
+        Err(ActiveUserWriteError::Inactive | ActiveUserWriteError::Denied) => {
+            Err(AccountError::HardPurgeRequesterUnauthorized)
+        }
     }
 }
 
@@ -78,15 +76,23 @@ pub(super) async fn lock_active_younghyun_authority(
 ///
 /// Deletion and role changes share this order so each observes the owner set left
 /// by the previous commit, even when separate processes issue the mutations.
+///
+/// `FOR UPDATE` without `OF` locks every table of a joined row in `FROM` order, so
+/// `users` is named first. Each owner's `users` row is then locked before its
+/// `user_roles` row, the order every content write and administrative check takes them
+/// in `crate::persistence::active_user`. In the other order, an owner whose own write
+/// held its `users` row while a role, permission, or deletion change locked the owner
+/// set would wait for the change while the change waited for it, and PostgreSQL would
+/// abort one of them as a deadlock.
 pub(super) async fn lock_active_younghyun_assignments(
     connection: &mut diesel_async::AsyncPgConnection,
 ) -> Result<Vec<Uuid>, diesel::result::Error> {
-    user_roles::table
-        .inner_join(users::table)
+    users::table
+        .inner_join(user_roles::table)
         .filter(user_roles::role_id.eq(RoleType::Younghyun.id()))
         .filter(not_deleted())
-        .order(user_roles::user_id.asc())
-        .select(user_roles::user_id)
+        .order(users::user_id.asc())
+        .select(users::user_id)
         .for_update()
         .load::<Uuid>(&mut *connection)
         .await

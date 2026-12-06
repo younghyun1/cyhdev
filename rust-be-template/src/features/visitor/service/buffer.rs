@@ -10,11 +10,7 @@ use super::visitor_service::{
 };
 
 impl VisitorService {
-    pub async fn enqueue(&self, ip: Option<IpAddr>) {
-        let ip = match ip {
-            Some(ip) => ip,
-            None => return,
-        };
+    pub async fn enqueue(&self, ip: IpAddr) {
         let info = match self.geo.lookup(ip) {
             Some(info) if info.latitude != 0.0 || info.longitude != 0.0 => info,
             Some(_) | None => return,

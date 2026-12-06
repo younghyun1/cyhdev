@@ -38,7 +38,7 @@ static SERVER_NAME_HEADER: LazyLock<HeaderValue> = LazyLock::new(|| {
 pub struct RequestLogContext {
     pub request_id: String,
     pub received_at: jiff::Timestamp,
-    pub client_ip: Option<IpAddr>,
+    pub client_ip: IpAddr,
 }
 
 #[derive(Debug, Clone)]
@@ -62,7 +62,7 @@ struct CompletedRequestLog<'a> {
     request_id: &'a str,
     method: &'a axum::http::Method,
     path: &'a str,
-    client_ip: Option<IpAddr>,
+    client_ip: IpAddr,
     actor: Option<RequestActor>,
     status: StatusCode,
     duration: std::time::Duration,

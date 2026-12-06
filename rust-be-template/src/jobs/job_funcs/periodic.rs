@@ -10,7 +10,7 @@
 use std::{future::Future, time::Duration};
 
 use jiff::Timestamp;
-use tracing::{debug, error, info, warn};
+use tracing::{Level, error, info, trace, warn};
 
 use super::{
     every_day::next_scheduled_day_mark, every_hour::next_scheduled_hour_mark,
@@ -22,6 +22,19 @@ use crate::util::time::{duration_formatter::format_duration, utc::delay_until};
 const MARK_RETRY_DELAY: Duration = Duration::from_secs(10);
 /// Longest gap between two "still running" warnings for one watched run.
 const WATCH_MAX_REPORT_INTERVAL: Duration = Duration::from_secs(60 * 60);
+
+/// Level of the line recorded for a run that finished before its next mark.
+///
+/// The log file admits the backend's DEBUG events, and a job that runs every second would
+/// add 86,400 lines a day to it, so the routine line of a sub-minute job is TRACE. Slow,
+/// overrunning, and cancelled runs are still reported at WARN and ERROR.
+pub(crate) const fn completed_run_level(period: Duration) -> Level {
+    if period.as_secs() < 60 {
+        Level::TRACE
+    } else {
+        Level::INFO
+    }
+}
 
 /// When a job runs, as an offset into each UTC second, minute, hour, or day.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -205,8 +218,7 @@ impl<C: SchedulerClock> Scheduler<C> {
                 overran = true,
                 "Scheduled task ran past its next mark; missed marks are skipped"
             ),
-            // One line a second per job would drown the other events at INFO.
-            (RunEnd::Completed, false) if period < Duration::from_secs(60) => debug!(
+            (RunEnd::Completed, false) if completed_run_level(period) == Level::TRACE => trace!(
                 task_name = job.name,
                 scheduled = %mark,
                 duration = ?duration,

@@ -11,7 +11,12 @@ use std::{
 
 use jiff::{SignedDuration, Timestamp};
 
-use super::{Cadence, PeriodicJob, RunEnd, RunLimit, Scheduler, SchedulerClock, Tick, watch_run};
+use tracing::Level;
+
+use super::{
+    Cadence, PeriodicJob, RunEnd, RunLimit, Scheduler, SchedulerClock, Tick, completed_run_level,
+    watch_run,
+};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -255,4 +260,14 @@ fn consecutive_marks_of_every_cadence_are_one_period_apart() -> TestResult {
         );
     }
     Ok(())
+}
+
+#[test]
+fn only_jobs_of_a_minute_or_longer_record_each_run_above_trace() {
+    let every_second = Cadence::EverySecond {
+        millisecond: 0,
+        microsecond: 0,
+    };
+    assert_eq!(completed_run_level(every_second.period()), Level::TRACE);
+    assert_eq!(completed_run_level(EVERY_MINUTE.period()), Level::INFO);
 }

@@ -33,49 +33,10 @@ mod tests {
 
     use super::run_detached;
     use crate::util::media::{
-        object_store::{MediaObjectStore, MediaObjectStoreFuture, ObjectLocation},
+        object_store::ObjectLocation,
         persistence::{PendingMediaObject, PersistedMedia, persist_media_objects},
+        test_store::{MediaEvent as Event, RecordingStore},
     };
-
-    #[derive(Clone, Debug, PartialEq, Eq)]
-    enum Event {
-        Upload(String),
-        Delete(String),
-    }
-
-    /// Records every call and signals after each upload.
-    struct RecordingStore {
-        events: Arc<Mutex<Vec<Event>>>,
-        uploaded: Arc<Notify>,
-    }
-
-    impl MediaObjectStore for RecordingStore {
-        fn put_file<'a>(
-            &'a self,
-            location: ObjectLocation,
-            _content_type: String,
-            _source: PathBuf,
-        ) -> MediaObjectStoreFuture<'a> {
-            Box::pin(async move {
-                self.events
-                    .lock()
-                    .await
-                    .push(Event::Upload(location.key().to_owned()));
-                self.uploaded.notify_one();
-                Ok(())
-            })
-        }
-
-        fn delete<'a>(&'a self, location: ObjectLocation) -> MediaObjectStoreFuture<'a> {
-            Box::pin(async move {
-                self.events
-                    .lock()
-                    .await
-                    .push(Event::Delete(location.key().to_owned()));
-                Ok(())
-            })
-        }
-    }
 
     struct Probe {
         events: Arc<Mutex<Vec<Event>>>,

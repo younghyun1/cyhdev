@@ -28,11 +28,7 @@ fn map_authority(result: Result<(), ActiveUserWriteError>) -> Result<(), Photogr
     match result {
         Ok(()) => Ok(()),
         Err(ActiveUserWriteError::Inactive) => Err(PhotographyError::InactiveAccount),
-        // The account locks never report a missing target, so it has no
-        // outcome of its own here and is answered like any other refusal.
-        Err(ActiveUserWriteError::Denied | ActiveUserWriteError::TargetNotFound) => {
-            Err(PhotographyError::Forbidden)
-        }
+        Err(ActiveUserWriteError::Denied) => Err(PhotographyError::Forbidden),
         Err(ActiveUserWriteError::Database(error)) => Err(PhotographyError::Query(error)),
     }
 }

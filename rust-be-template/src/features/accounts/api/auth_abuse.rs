@@ -45,10 +45,7 @@ pub async fn enforce_auth_ip_throttle(
 
 /// Resolves the throttled source address, falling back to the socket peer.
 pub(super) fn request_client_ip(headers: &HeaderMap, socket_addr: SocketAddr) -> IpAddr {
-    match extract_client_ip(headers, socket_addr) {
-        Some(client_ip) => client_ip,
-        None => socket_addr.ip(),
-    }
+    extract_client_ip(headers, socket_addr)
 }
 
 pub fn map_auth_throttle_rejection(rejection: AuthThrottleRejection) -> CodeErrorResp {

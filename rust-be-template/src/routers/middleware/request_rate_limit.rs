@@ -66,10 +66,7 @@ async fn enforce_request_rate_limit(
             return no_store(StatusCode::INTERNAL_SERVER_ERROR.into_response());
         }
     };
-    let client = match extract_client_ip(request.headers(), peer) {
-        Some(client) => client,
-        None => peer.ip(),
-    };
+    let client = extract_client_ip(request.headers(), peer);
     let origin = request
         .headers()
         .get(header::ORIGIN)

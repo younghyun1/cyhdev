@@ -1,6 +1,6 @@
 //! Authenticated bounded multipart adapter for profile-picture uploads.
 
-use std::sync::Arc;
+use std::{future::Future, sync::Arc};
 
 use axum::{
     Extension,
@@ -18,6 +18,7 @@ use crate::{
     init::state::ServerState,
     util::{
         media::{
+            detached::run_detached,
             image_upload::{has_file_extension, is_allowed_image_mime},
             staged_upload::{StageUploadError, StagedUpload, stage_file_field},
         },
@@ -43,12 +44,25 @@ pub async fn upload_profile_picture(
 ) -> HandlerResponse<ApiResponse<(), ()>> {
     let start = tokio_now();
     let upload = read_profile_picture(&mut multipart, user_id).await?;
-    state
-        .account_service()
-        .upload_profile_picture(user_id, upload)
-        .await
-        .map_err(map_upload_error)?;
+    let service = state.account_service();
+    finish_detached(async move { service.upload_profile_picture(user_id, upload).await }).await?;
     Ok(http_resp((), (), start))
+}
+
+/// Runs the profile-picture write on its own task and maps its outcome.
+///
+/// The write stores the object and then commits the row that names it. Once the object
+/// is in the bucket the write has to reach that commit or its compensation, so a client
+/// disconnect or the request deadline ends only this wait.
+async fn finish_detached<F>(write: F) -> HandlerResponse<()>
+where
+    F: Future<Output = Result<(), ProfilePictureUploadError>> + Send + 'static,
+{
+    match run_detached(write).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(error)) => Err(map_upload_error(error)),
+        Err(error) => Err(code_err(CodeError::JOIN_ERROR, error)),
+    }
 }
 
 async fn read_profile_picture(
@@ -129,9 +143,100 @@ fn map_upload_error(error: ProfilePictureUploadError) -> CodeErrorResp {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_PROFILE_PICTURE_BYTES, map_stage_error, validate_file_metadata};
-    use crate::{errors::code_error::CodeError, util::media::staged_upload::StageUploadError};
+    use std::{path::PathBuf, sync::Arc, time::Duration};
+
+    use tokio::sync::{Mutex, Notify};
     use uuid::Uuid;
+
+    use super::{
+        MAX_PROFILE_PICTURE_BYTES, finish_detached, map_stage_error, validate_file_metadata,
+    };
+    use crate::{
+        errors::code_error::CodeError,
+        features::accounts::service::profile_picture_upload::ProfilePictureUploadError,
+        util::media::{
+            object_store::{ObjectLocation, ObjectStoreError, ObjectStoreOperation},
+            persistence::{PendingMediaObject, PersistedMedia, persist_media_objects},
+            staged_upload::StageUploadError,
+            test_store::{MediaEvent, RecordingStore},
+        },
+    };
+
+    #[tokio::test]
+    async fn a_dropped_request_still_commits_the_stored_picture() -> Result<(), String> {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let uploaded = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let finished = Arc::new(Notify::new());
+        let store = RecordingStore {
+            events: Arc::clone(&events),
+            uploaded: Arc::clone(&uploaded),
+        };
+        let write = {
+            let (events, release, finished) = (
+                Arc::clone(&events),
+                Arc::clone(&release),
+                Arc::clone(&finished),
+            );
+            async move {
+                let pending = [PendingMediaObject {
+                    location: ObjectLocation::new("test-bucket", "images/picture.avif"),
+                    content_type: "image/avif".to_owned(),
+                    source: PathBuf::from("picture.avif"),
+                }];
+                let committed = persist_media_objects(&store, &pending, async {
+                    release.notified().await;
+                    events.lock().await.push(MediaEvent::Commit);
+                    Ok::<_, &'static str>(PersistedMedia::new((), Vec::new()))
+                })
+                .await;
+                finished.notify_one();
+                match committed {
+                    Ok(_) => Ok(()),
+                    Err(_) => Err(ProfilePictureUploadError::Processing(anyhow::anyhow!(
+                        "the test write failed"
+                    ))),
+                }
+            }
+        };
+        let mut request = Box::pin(finish_detached(write));
+        tokio::select! {
+            _ = &mut request => return Err("the upload finished before it was released".to_owned()),
+            () = uploaded.notified() => {}
+        }
+        // The client goes away once the object is stored and before its row is committed.
+        drop(request);
+        release.notify_one();
+        if tokio::time::timeout(Duration::from_secs(10), finished.notified())
+            .await
+            .is_err()
+        {
+            return Err("the detached upload never finished".to_owned());
+        }
+        assert_eq!(
+            *events.lock().await,
+            vec![
+                MediaEvent::Upload("images/picture.avif".to_owned()),
+                MediaEvent::Commit,
+            ]
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_failed_detached_write_keeps_its_error_code() {
+        let failed = finish_detached(async {
+            Err(ProfilePictureUploadError::Upload(ObjectStoreError::new(
+                ObjectStoreOperation::Upload,
+                "injected upload failure",
+                true,
+            )))
+        })
+        .await;
+        assert!(
+            matches!(failed, Err(response) if response.error_code == CodeError::FILE_UPLOAD_ERROR.error_code)
+        );
+    }
 
     #[test]
     fn metadata_requires_one_supported_named_image() {

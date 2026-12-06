@@ -6,8 +6,9 @@ use uuid::Uuid;
 
 use crate::{
     features::accounts::{
-        authorization_error::AuthorizationError, domain::forum_authority::ForumActorAuthority,
-        repository::account_repository::AccountRepository,
+        authorization_error::AuthorizationError,
+        domain::forum_authority::ForumActorAuthority,
+        repository::{account_repository::AccountRepository, lifecycle_state::not_deleted},
     },
     schema::{permissions, role_permissions, user_roles, users},
 };
@@ -23,8 +24,7 @@ impl AccountRepository {
         let active = exists(
             users::table
                 .filter(users::user_id.eq(user_id))
-                .filter(users::user_deleted_at.is_null())
-                .filter(users::user_hard_purged_at.is_null())
+                .filter(not_deleted())
                 .filter(users::user_is_email_verified.eq(true)),
         );
         let permission = user_roles::table

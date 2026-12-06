@@ -59,11 +59,9 @@ pub(super) async fn lock_active_user(
     match lock_verified_user_role(connection, user_id).await {
         Ok(role) => Ok(role),
         Err(ActiveUserWriteError::Database(error)) => Err(BlogError::Database(error)),
-        Err(
-            ActiveUserWriteError::Inactive
-            | ActiveUserWriteError::Denied
-            | ActiveUserWriteError::TargetNotFound,
-        ) => Err(BlogError::Unauthorized),
+        Err(ActiveUserWriteError::Inactive | ActiveUserWriteError::Denied) => {
+            Err(BlogError::Unauthorized)
+        }
     }
 }
 

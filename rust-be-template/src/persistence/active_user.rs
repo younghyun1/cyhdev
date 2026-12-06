@@ -7,6 +7,11 @@
 //! verified, non-system account that has not been hard purged
 //! ([`lock_verified_user_role`]). Merging the two would change which accounts
 //! may write photograph comments and votes, so they stay separate here.
+//!
+//! Every lock here takes the account's `users` row before its `user_roles`
+//! row. The owner-set lock that role, permission, and deletion changes take
+//! locks each owner's rows in the same order; the opposite order would let an
+//! owner's own write and such a change deadlock.
 
 use diesel::{ExpressionMethods, OptionalExtension, QueryDsl};
 use diesel_async::{AsyncPgConnection, RunQueryDsl};
@@ -23,10 +28,6 @@ pub enum ActiveUserWriteError {
     Inactive,
     #[error("authenticated account cannot mutate this content")]
     Denied,
-    /// Never produced by the locks in this module. It stays because callers
-    /// match this enum exhaustively; it can go once none of them names it.
-    #[error("content target does not exist")]
-    TargetNotFound,
     #[error("content write failed: {0}")]
     Database(#[from] diesel::result::Error),
 }

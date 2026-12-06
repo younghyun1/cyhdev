@@ -174,10 +174,8 @@ async fn lock_active_superuser(
         Ok(role) if role.is_superuser() => Ok(()),
         Ok(_) => Err(WasmError::Unauthorized),
         Err(ActiveUserWriteError::Database(error)) => Err(WasmError::Database(error)),
-        Err(
-            ActiveUserWriteError::Inactive
-            | ActiveUserWriteError::Denied
-            | ActiveUserWriteError::TargetNotFound,
-        ) => Err(WasmError::Unauthorized),
+        Err(ActiveUserWriteError::Inactive | ActiveUserWriteError::Denied) => {
+            Err(WasmError::Unauthorized)
+        }
     }
 }

@@ -7,7 +7,10 @@ use super::super::{
 };
 use super::tests::{query, service, wire};
 use super::*;
-use std::time::Duration;
+use std::{
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     time::Instant,
@@ -86,5 +89,56 @@ async fn refresh_gives_up_when_the_slot_stays_taken_past_its_bound() -> anyhow::
     assert_eq!(accepted.load(std::sync::atomic::Ordering::SeqCst), 1);
     server.abort();
     tokio::fs::remove_file(&path).await?;
+    Ok(())
+}
+
+/// A refresh clears its flight slot and publishes its outcome under the slot lock, so a
+/// caller that finds a flight in the slot always joins one that is still running. Were the
+/// outcome published first, a caller arriving between the two would adopt a failure settled
+/// before it asked and report a stale `Busy` while the slot was already free again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_settled_refresh_is_never_offered_to_a_later_caller() -> anyhow::Result<()> {
+    const REFRESHES: usize = 400;
+    let backend = Arc::new(service(
+        std::env::temp_dir().join("unused-settled-refresh.sock"),
+    )?);
+    // An unreported reservation outlasts the refresh wait, so every refresh fails at once.
+    drop(backend.world.gate.try_begin(Duration::from_secs(3600))?);
+    let stop = Arc::new(AtomicBool::new(false));
+    // Stands in for callers arriving at every moment: it holds the slot lock most of the
+    // time, the way a caller does while it decides whether to join the running flight.
+    let watcher = {
+        let backend = Arc::clone(&backend);
+        let stop = Arc::clone(&stop);
+        tokio::spawn(async move {
+            let mut settled_flights = 0_usize;
+            while !stop.load(Ordering::Relaxed) {
+                {
+                    let slot = backend.refresh[0].lock().await;
+                    tokio::task::yield_now().await;
+                    if slot
+                        .as_ref()
+                        .is_some_and(|flight| flight.borrow().is_some())
+                    {
+                        settled_flights += 1;
+                    }
+                }
+                tokio::task::yield_now().await;
+            }
+            settled_flights
+        })
+    };
+    for _ in 0..REFRESHES {
+        assert!(matches!(
+            backend.profile("minecraft:overworld").await,
+            Err(MapError::Busy)
+        ));
+    }
+    stop.store(true, Ordering::Relaxed);
+    assert_eq!(
+        watcher.await?,
+        0,
+        "a refresh outcome was offered to callers as a running flight"
+    );
     Ok(())
 }

@@ -36,7 +36,11 @@ source	w3-account-oidc	rust-be-template/tests/integration/postgres/account_oidc.
 source	w3-authorization	rust-be-template/tests/integration/postgres/authorization_admin.rs	1	1048576
 source	w3-content-linearization	rust-be-template/tests/integration/postgres/content_write_linearization.rs	1	1048576
 source	w3-cache-consistency	rust-be-template/tests/integration/postgres/cache_consistency.rs	1	1048576
-source	w3-forum	rust-be-template/tests/integration/postgres/forum.rs	1	1048576
+source	w3-forum	rust-be-template/tests/integration/postgres/forum/retention.rs	1	1048576
+source	w3-forum-moderation	rust-be-template/tests/integration/postgres/forum/moderation.rs	1	1048576
+source	w3-forum-lifecycle	rust-be-template/tests/integration/postgres/forum/lifecycle.rs	1	1048576
+source	w3-forum-activity	rust-be-template/tests/integration/postgres/forum/activity.rs	1	1048576
+source	w3-forum-down-guard	rust-be-template/tests/integration/postgres/forum/down_guard.rs	1	1048576
 source	w3-media-cleanup	rust-be-template/tests/integration/media_cleanup_compensation.rs	1	1048576
 source	w3-migration-guards	rust-be-template/tests/integration/postgres/migration_guards.rs	1	1048576
 source	w3-photography	rust-be-template/tests/integration/postgres/photography_invariants.rs	1	1048576
