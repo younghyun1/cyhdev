@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
+use std::time::Duration;
 
 use tokio::sync::{Mutex, mpsc, watch};
 use tracing::{debug, warn};
@@ -83,6 +84,8 @@ pub struct RtcPeer {
     /// Set once when teardown begins, so the Left broadcast and `pc.close()`
     /// happen exactly once across the WS-disconnect and connection-failed paths.
     torn_down: AtomicBool,
+    /// Set once that teardown has given back the slot and actor key.
+    teardown_finished: watch::Sender<bool>,
 }
 
 impl RtcPeer {
@@ -113,6 +116,7 @@ impl RtcPeer {
             remote_candidates: AtomicUsize::new(0),
             negotiation: Mutex::new(NegotiationState::default()),
             torn_down: AtomicBool::new(false),
+            teardown_finished: watch::channel(false).0,
         })
     }
 
@@ -185,6 +189,20 @@ impl RtcPeer {
         self.torn_down.load(Ordering::SeqCst)
     }
 
+    /// Marks the end of teardown, after the slot and actor key were given back.
+    pub(super) fn finish_teardown(&self) {
+        self.teardown_finished.send_replace(true);
+    }
+
+    /// Waits at most `limit` for teardown to finish; returns whether it did.
+    pub async fn wait_for_teardown(&self, limit: Duration) -> bool {
+        let mut finished = self.teardown_finished.subscribe();
+        matches!(
+            tokio::time::timeout(limit, finished.wait_for(|done| *done)).await,
+            Ok(Ok(_))
+        )
+    }
+
     /// Roster entry for this peer.
     pub fn participant(&self) -> RtcParticipant {
         RtcParticipant {
@@ -222,6 +240,14 @@ impl RtcPeer {
         tokio::spawn(async move {
             room.handle_peer_dropped(connection_id).await;
         });
+    }
+
+    /// Holds the lock `close` takes, so a test can stop a teardown midway.
+    #[cfg(test)]
+    pub(crate) async fn hold_close(
+        &self,
+    ) -> tokio::sync::MutexGuard<'_, HashMap<String, Arc<dyn RtpSender>>> {
+        self.subscribed.lock().await
     }
 
     /// Close the underlying peer connection.

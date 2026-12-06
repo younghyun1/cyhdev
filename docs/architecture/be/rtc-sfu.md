@@ -67,7 +67,7 @@ A session description that still fails to encode is not skipped. The relay sends
 ## Negotiation flow
 1. Client sends Join with an offer. The SFU creates the peer, registers `on_track`/`on_ice_candidate`, sets the remote offer, adds existing publishers' local tracks, creates and sets the answer, and replies Answer. It then sends the Roster and broadcasts PeerState(joined).
 2. When the new peer's tracks arrive (`on_track`), the SFU builds their `TrackLocalStaticRTP`, adds it to every other peer, and renegotiates each by sending an SFU Offer; those peers reply Answer.
-3. Leave (or disconnect) removes the peer's tracks from others, renegotiates them, closes the `RTCPeerConnection`, records the participant leave, and broadcasts PeerState(left). The SFU is the only offerer for steps 2 and 3, so there is no glare.
+3. Leave (or disconnect) removes the peer's tracks from others, renegotiates them, closes the `RTCPeerConnection`, records the participant leave, and broadcasts PeerState(left). The SFU is the only offerer for steps 2 and 3, so there is no glare. When the SFU already began tearing the peer down on its own task (`peer_dropped`, a full signal queue, `sdp_too_large`), the connection's Leave waits, for at most five seconds, until that teardown has given back the slot and actor key; a Join that follows on the same connection would otherwise be refused with `already_in_call`.
 
 Per-peer renegotiation is coalesced by the peer's negotiation state to prevent overlapping offers, and an answer that arrives with no outstanding SFU offer is ignored. Mute/camera toggles never renegotiate; they only flip `track.enabled` client-side and emit MediaState for other clients' UI.
 
