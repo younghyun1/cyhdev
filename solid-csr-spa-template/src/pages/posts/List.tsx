@@ -403,32 +403,34 @@ export default function PostsList() {
 
         <Show when={postItems().length > 0}>
           <ul class="blog-list">
-            <For each={postItems()}>
+            {/* A refetch answers with new objects for posts already listed; keyed by
+                id, each row keeps its element and only its values change. */}
+            <For each={postItems()} keyed={(post) => post.post_id}>
               {(post) => {
                 const score = () =>
-                  (post.total_upvotes ?? 0) - (post.total_downvotes ?? 0);
+                  (post().total_upvotes ?? 0) - (post().total_downvotes ?? 0);
                 return (
                   <li class="blog-row">
                     <a
-                      href={`/blog/${encodeURIComponent(post.post_slug || post.post_id)}`}
+                      href={`/blog/${encodeURIComponent(post().post_slug || post().post_id)}`}
                       class="blog-row-title"
                       dir="auto"
                     >
-                      {post.post_title}
+                      {post().post_title}
                     </a>
-                    <Show when={post.post_summary}>
-                      <p class="blog-row-summary" dir="auto">{post.post_summary}</p>
+                    <Show when={post().post_summary}>
+                      <p class="blog-row-summary" dir="auto">{post().post_summary}</p>
                     </Show>
                     <div class="blog-row-meta">
                       <UserBadge
-                        userName={post.user_name ?? t("common.unknown")}
-                        profilePictureUrl={post.user_profile_picture_url}
-                        countryFlag={post.user_country_flag}
+                        userName={post().user_name ?? t("common.unknown")}
+                        profilePictureUrl={post().user_profile_picture_url}
+                        countryFlag={post().user_country_flag}
                         size="sm"
                       />
                       <span aria-hidden="true">·</span>
                       <span>
-                        {new Date(post.post_created_at).toLocaleDateString(locale())}
+                        {new Date(post().post_created_at).toLocaleDateString(locale())}
                       </span>
                       <span aria-hidden="true">·</span>
                       {/* A signed number stays in one piece beside right-to-left text. */}
@@ -437,18 +439,18 @@ export default function PostsList() {
                       </bdi>
                       <span aria-hidden="true">·</span>
                       <span>
-                        {post.post_view_count ?? 0} {t("common.views")}
+                        {post().post_view_count ?? 0} {t("common.views")}
                       </span>
                       <span aria-hidden="true">·</span>
                       <span>
-                        {post.post_share_count ?? 0} {t("common.shares")}
+                        {post().post_share_count ?? 0} {t("common.shares")}
                       </span>
-                      <Show when={!post.post_is_published}>
+                      <Show when={!post().post_is_published}>
                         <span class="blog-row-draft">{t("common.draft")}</span>
                       </Show>
-                      <Show when={post.post_tags && post.post_tags.length > 0}>
+                      <Show when={post().post_tags && post().post_tags.length > 0}>
                         <span class="blog-row-tags">
-                          <For each={post.post_tags}>
+                          <For each={post().post_tags}>
                             {(tag) => (
                               <button
                                 type="button"
@@ -468,12 +470,12 @@ export default function PostsList() {
                       <Show
                         when={
                           user()?.user_info?.user_id &&
-                          post.user_id === user()?.user_info?.user_id
+                          post().user_id === user()?.user_info?.user_id
                         }
                       >
                         <button
                           class={`${pageStyles.buttonGhost} blog-row-delete`}
-                          onClick={(e) => handleDeletePost(e, post.post_id)}
+                          onClick={(e) => handleDeletePost(e, post().post_id)}
                         >
                           {t("common.delete")}
                         </button>
