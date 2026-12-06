@@ -46,6 +46,10 @@ impl AccountRepository {
 
     /// Reads the credentials and the role in one round trip, so a successful login needs no
     /// second query before creating its session.
+    ///
+    /// A system actor is never a login candidate. Its stored hash is not a password hash,
+    /// so matching it would turn a login attempt into a verification fault instead of the
+    /// ordinary rejection an unknown email gets.
     pub async fn login_account_by_email(
         &self,
         email: &str,
@@ -55,6 +59,7 @@ impl AccountRepository {
             .left_join(user_roles::table)
             .filter(lower(users::user_email).eq(lower(email)))
             .filter(users::user_deleted_at.is_null())
+            .filter(users::user_is_system_actor.eq(false))
             .select((AccountRecord::as_select(), user_roles::role_id.nullable()))
             .first::<(AccountRecord, Option<Uuid>)>(&mut connection)
             .await

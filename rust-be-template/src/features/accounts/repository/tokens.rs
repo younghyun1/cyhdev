@@ -26,6 +26,11 @@ use crate::{
 };
 
 impl AccountRepository {
+    /// Replaces the account's reset capability, or returns `None` when no account may
+    /// receive one.
+    ///
+    /// A system actor is skipped like an absent account: it has no password to reset and
+    /// its address is not a mailbox.
     pub async fn issue_password_reset_token(
         &self,
         user_email: &str,
@@ -40,6 +45,7 @@ impl AccountRepository {
                     let account = users::table
                         .filter(lower(users::user_email).eq(lower(user_email)))
                         .filter(users::user_deleted_at.is_null())
+                        .filter(users::user_is_system_actor.eq(false))
                         .select((users::user_id, users::user_email))
                         .for_update()
                         .first::<(Uuid, String)>(&mut *connection)
