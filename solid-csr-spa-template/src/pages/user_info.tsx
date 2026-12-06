@@ -3,7 +3,7 @@ import { Loading, Show, createMemo } from "solid-js";
 import { userApi } from "../services/all_api";
 import { pageStyles } from "../styles/pageStyles";
 import { locale, t, tx } from "../state/i18n";
-import { isolateAuto } from "../components/admin/operations/operationsFormat";
+import { isolateAuto } from "../utils/bidi";
 
 export default function UserInfoPage() {
   const params = useParams<{ userName: string }>();

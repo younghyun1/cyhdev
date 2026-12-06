@@ -10,7 +10,7 @@ import type {
 } from "../generated";
 import { pageStyles } from "../styles/pageStyles";
 import { t } from "../state/i18n";
-import { isolateAuto } from "../components/admin/operations/operationsFormat";
+import { isolateAuto } from "../utils/bidi";
 import { passwordProblem } from "../utils/passwordRules";
 
 function SignupPage() {

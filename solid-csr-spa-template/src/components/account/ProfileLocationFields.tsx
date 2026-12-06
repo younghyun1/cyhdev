@@ -5,7 +5,7 @@ import type {
   IsoLanguage,
 } from "../../generated";
 import { t } from "../../state/i18n";
-import { isolateAuto } from "../admin/operations/operationsFormat";
+import { isolateAuto } from "../../utils/bidi";
 import { pageStyles } from "../../styles/pageStyles";
 
 type ProfileLocationFieldsProps = {

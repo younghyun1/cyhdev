@@ -6,6 +6,7 @@ import { ACCENTS, accent, setAccent } from "../state/accent";
 import { t, tx } from "../state/i18n";
 import { motionEnabled, toggleMotion } from "../state/motion";
 import { theme, toggleThemeFrom } from "../state/theme";
+import { isolateAuto } from "../utils/bidi";
 import { rankByQuery } from "../utils/fuzzyMatch";
 import { MobileDialog } from "./MobileDialog";
 import { ARCHIVE_NAV_LINK, NAV_LINKS } from "./PublicNavigation";
@@ -28,7 +29,7 @@ type PaletteEntry = {
  * chevron points along the reading direction without a per-language swap.
  */
 function breadcrumb(parent: string, child: string): string {
-  return `\u2068${parent}\u2069 \u203A \u2068${child}\u2069`;
+  return `${isolateAuto(parent)} \u203A ${isolateAuto(child)}`;
 }
 
 const GROUP_LABELS: Readonly<Record<Group, UiTextKey>> = {

@@ -17,6 +17,7 @@ import {
 import BuildDetails, { Ltr } from "./BuildDetails";
 import { postgresVersion } from "../utils/statusMetadata";
 import { t } from "../state/i18n";
+import { isolateLtr } from "../utils/bidi";
 import { createMediaQuery } from "../utils/mediaQuery";
 import { MobileDialog } from "./MobileDialog";
 import SystemStatusDetails, {
@@ -115,10 +116,9 @@ const BottomBar: Component = () => {
   const mobileSummary = createMemo(() => {
     const health = healthState();
     if (!health) return `${t("bottom_bar.site_status")}: …`;
-    // Each value is a left-to-right isolate (LRI ... PDI) so digits and units keep their
+    // Each value is a left-to-right isolate so digits and units keep their
     // order beside translated labels in a right-to-left sentence.
-    const value = (text: string | number) => `\u2066${text}\u2069`;
-    return `${t("bottom_bar.up")} ${value(liveUptime())} · ${value(health.responses_handled)} ${t("bottom_bar.responses")} · ${value(health.users_logged_in)} ${t("bottom_bar.sessions")}`;
+    return `${t("bottom_bar.up")} ${isolateLtr(liveUptime())} · ${isolateLtr(health.responses_handled)} ${t("bottom_bar.responses")} · ${isolateLtr(health.users_logged_in)} ${t("bottom_bar.sessions")}`;
   });
 
   return (

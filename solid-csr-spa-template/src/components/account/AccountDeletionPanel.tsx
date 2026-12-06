@@ -4,7 +4,7 @@ import type { DeleteAccountResponse } from "../../generated";
 import { authApi } from "../../services/all_api";
 import { sessionAnonymous, sessionLeaving } from "../../state/auth";
 import { locale, t, tx } from "../../state/i18n";
-import { isolateAuto } from "../admin/operations/operationsFormat";
+import { isolateAuto } from "../../utils/bidi";
 import { pageStyles } from "../../styles/pageStyles";
 
 const REDIRECT_DELAY_MS = 5_000;

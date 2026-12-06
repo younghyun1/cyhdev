@@ -2,6 +2,7 @@ import { createSignal, createMemo, Loading, Show } from "solid-js";
 import { geoIpApi, type IpInfo } from "../services/all_api";
 import { pageStyles } from "../styles/pageStyles";
 import { t, tx } from "../state/i18n";
+import { isolateLtr } from "../utils/bidi";
 
 export default function GeoIpInfo() {
   const [ipInput, setIpInput] = createSignal("");
@@ -184,7 +185,7 @@ export default function GeoIpInfo() {
             <IpInfoDisplay
               info={ipInfo()!}
               // The isolate keeps an IPv6 address in order inside a right-to-left heading.
-              title={tx("geo.results_for", { ip: `\u2066${ipInfo()!.ip}\u2069` })}
+              title={tx("geo.results_for", { ip: isolateLtr(ipInfo()!.ip) })}
             />
           </Show>
         </section>

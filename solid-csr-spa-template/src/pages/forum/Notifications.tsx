@@ -1,7 +1,7 @@
 import { For, Show, createSignal, onSettled } from "solid-js";
 
 import { ForumAvatar } from "../../components/forum/ForumAuthor";
-import { isolateUserText } from "../../components/forum/isolate";
+import { isolateAuto } from "../../utils/bidi";
 import ForumTime from "../../components/forum/ForumTime";
 import { forumApi } from "../../services/contracts/forum";
 import type {
@@ -146,8 +146,8 @@ export default function ForumNotificationsPage() {
                     <div class="forum-notification__main">
                       <p class="forum-notification__body">
                         {tx("forum.notifications.topic_reply", {
-                          actor: isolateUserText(actor()),
-                          topic: isolateUserText(title()),
+                          actor: isolateAuto(actor()),
+                          topic: isolateAuto(title()),
                         })}
                       </p>
                       <div class="forum-notification__meta">

@@ -2,7 +2,7 @@ import { For, Show, createEffect, createMemo, createSignal, onSettled, untrack }
 import { useSearchParams } from "@solidjs/router";
 
 import ForumTopicRow from "../../components/forum/ForumTopicRow";
-import { isolateUserText } from "../../components/forum/isolate";
+import { isolateAuto } from "../../utils/bidi";
 import { forumApi } from "../../services/contracts/forum";
 import type {
   ForumCapabilitiesResponse,
@@ -188,7 +188,7 @@ export default function ForumListPage() {
         </Show>
         <Show when={activeSearch()}>
           <div class="forum-search-summary">
-            <span>{tx("forum.search.results", { query: isolateUserText(activeSearch()) })}</span>
+            <span>{tx("forum.search.results", { query: isolateAuto(activeSearch()) })}</span>
             <button
               class="forum-text-button"
               type="button"

@@ -4,7 +4,7 @@ import type {
   ProfilePictureHistoryItem,
 } from "../../generated";
 import { locale, t, tx } from "../../state/i18n";
-import { isolateAuto } from "../admin/operations/operationsFormat";
+import { isolateAuto } from "../../utils/bidi";
 import { pageStyles } from "../../styles/pageStyles";
 
 const MAX_VISIBLE_HISTORY = 8;

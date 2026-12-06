@@ -26,6 +26,7 @@ import "leaflet-geosearch/dist/geosearch.css";
 import { pageStyles } from "../../styles/pageStyles";
 import { t, tx } from "../../state/i18n";
 import { appendPhotograph } from "../../utils/avifThumbnail";
+import { isolateLtr } from "../../utils/bidi";
 
 const MAX_FILES_PER_BATCH = 50;
 const SWIPE_THRESHOLD_PX = 40;
@@ -388,8 +389,8 @@ export default function BatchUploadFields(props: BatchUploadFieldsProps) {
             >
               {tx("photos.selected", {
                 // Isolates keep the sign and decimals in order inside a right-to-left sentence.
-                lat: `\u2066${current()!.lat?.toFixed(5) ?? ""}\u2069`,
-                lon: `\u2066${current()!.lon?.toFixed(5) ?? ""}\u2069`,
+                lat: isolateLtr(current()!.lat?.toFixed(5) ?? ""),
+                lon: isolateLtr(current()!.lon?.toFixed(5) ?? ""),
               })}
             </Show>
           </p>

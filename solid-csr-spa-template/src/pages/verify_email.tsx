@@ -3,7 +3,7 @@ import { useNavigate } from "@solidjs/router";
 
 import type { VerifyUserEmailResponse } from "../generated";
 import { authApi } from "../services/all_api";
-import { isolateAuto } from "../components/admin/operations/operationsFormat";
+import { isolateAuto } from "../utils/bidi";
 import { locale, t, tx } from "../state/i18n";
 import { pageStyles } from "../styles/pageStyles";
 import {
