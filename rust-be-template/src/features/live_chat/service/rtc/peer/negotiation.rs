@@ -19,17 +19,22 @@ use crate::features::live_chat::domain::rtc::RtcServerSignal;
 /// wedge the peer's negotiation.
 const STALE_OFFER_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Coalescing renegotiation state. `making_offer` is set while an SFU offer is
-/// outstanding (awaiting the client's answer); a renegotiation requested in that
-/// window sets `pending` and is replayed once the answer arrives. `offer_at`
-/// timestamps the outstanding offer so a never-answered offer (backgrounded tab,
-/// lost answer) goes stale and is replaced on the next renegotiation rather than
-/// wedging the peer forever.
-#[derive(Default)]
-pub(super) struct NegotiationState {
-    making_offer: bool,
-    pending: bool,
-    offer_at: Option<Instant>,
+/// Coalescing renegotiation state: either no SFU offer is outstanding, or one
+/// is awaiting the client's answer.
+#[derive(Debug, Default, Eq, PartialEq)]
+pub(super) enum NegotiationState {
+    #[default]
+    Stable,
+    AwaitingAnswer {
+        /// When the outstanding offer was made, so a never-answered offer
+        /// (backgrounded tab, lost answer) goes stale and is replaced on the
+        /// next renegotiation rather than wedging the peer forever.
+        offered_at: Instant,
+        /// A renegotiation was requested while this offer was outstanding and
+        /// must run once the answer arrives. A replacement offer is built from
+        /// the connection's current tracks, so it starts with nothing to replay.
+        replay: bool,
+    },
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -43,33 +48,43 @@ enum OfferStart {
 
 impl NegotiationState {
     fn begin_offer(&mut self, now: Instant) -> OfferStart {
-        let start = if self.making_offer {
-            let stale = self
-                .offer_at
-                .map(|sent_at| now.saturating_duration_since(sent_at) >= STALE_OFFER_TIMEOUT)
-                .unwrap_or(true);
-            if !stale {
-                self.pending = true;
-                return OfferStart::Coalesced;
-            }
-            OfferStart::ReplaceStale
-        } else {
-            OfferStart::Start
+        let fresh = Self::AwaitingAnswer {
+            offered_at: now,
+            replay: false,
         };
-        self.making_offer = true;
-        self.offer_at = Some(now);
-        start
+        match self {
+            Self::Stable => {
+                *self = fresh;
+                OfferStart::Start
+            }
+            Self::AwaitingAnswer { offered_at, replay } => {
+                if now.saturating_duration_since(*offered_at) < STALE_OFFER_TIMEOUT {
+                    *replay = true;
+                    OfferStart::Coalesced
+                } else {
+                    *self = fresh;
+                    OfferStart::ReplaceStale
+                }
+            }
+        }
     }
 
     /// Settle the outstanding offer; true when a coalesced request must replay.
     fn finish_offer(&mut self) -> bool {
-        self.abandon_offer();
-        std::mem::take(&mut self.pending)
+        match std::mem::take(self) {
+            Self::Stable => false,
+            Self::AwaitingAnswer { replay, .. } => replay,
+        }
     }
 
+    /// Drop an offer that was never delivered, along with any replay it owed:
+    /// the next renegotiation builds a complete offer from current tracks.
     fn abandon_offer(&mut self) {
-        self.making_offer = false;
-        self.offer_at = None;
+        *self = Self::Stable;
+    }
+
+    fn is_awaiting_answer(&self) -> bool {
+        matches!(self, Self::AwaitingAnswer { .. })
     }
 }
 
@@ -106,9 +121,9 @@ impl RtcPeer {
     }
 
     /// Start (or coalesce) an SFU-initiated renegotiation offer. If an offer is
-    /// already outstanding and still fresh, the request is marked pending and
-    /// replayed when the answer arrives; if the outstanding offer has gone stale
-    /// (never answered) it is replaced. The offer is queued without waiting.
+    /// already outstanding and still fresh, the request is marked for replay
+    /// when the answer arrives; if the outstanding offer has gone stale (never
+    /// answered) it is replaced. The offer is queued without waiting.
     pub async fn renegotiate(self: &Arc<Self>) {
         // Spawned fan-out or teardown work can outlive this peer's teardown.
         if self.is_torn_down() {
@@ -146,7 +161,7 @@ impl RtcPeer {
     /// An answer with no outstanding offer is ignored: applying it would fail
     /// or, worse, replay pending work the client never asked for.
     pub async fn accept_answer(self: &Arc<Self>, sdp: String) {
-        if !self.negotiation.lock().await.making_offer {
+        if !self.negotiation.lock().await.is_awaiting_answer() {
             debug!(connection_id = %self.connection_id, "Ignored RTC answer without an outstanding offer");
             return;
         }
@@ -184,7 +199,7 @@ mod tests {
         assert_eq!(state.begin_offer(now), OfferStart::Coalesced);
         assert_eq!(state.begin_offer(now), OfferStart::Coalesced);
         assert!(state.finish_offer());
-        assert!(!state.making_offer);
+        assert_eq!(state, NegotiationState::Stable);
         assert!(!state.finish_offer());
     }
 
@@ -195,7 +210,31 @@ mod tests {
         assert_eq!(state.begin_offer(now), OfferStart::Start);
         let later = now + STALE_OFFER_TIMEOUT;
         assert_eq!(state.begin_offer(later), OfferStart::ReplaceStale);
-        assert_eq!(state.offer_at, Some(later));
+        assert_eq!(
+            state,
+            NegotiationState::AwaitingAnswer {
+                offered_at: later,
+                replay: false,
+            }
+        );
+    }
+
+    #[test]
+    fn a_replaced_stale_offer_owes_no_replay() {
+        let now = Instant::now();
+        let mut state = NegotiationState::default();
+        assert_eq!(state.begin_offer(now), OfferStart::Start);
+        // A request coalesced into the offer that then goes unanswered.
+        assert_eq!(state.begin_offer(now), OfferStart::Coalesced);
+        let later = now + STALE_OFFER_TIMEOUT;
+        assert_eq!(state.begin_offer(later), OfferStart::ReplaceStale);
+        // The replacement already carries that request's tracks.
+        assert!(!state.finish_offer());
+
+        // A request coalesced into a later offer still replays.
+        assert_eq!(state.begin_offer(later), OfferStart::Start);
+        assert_eq!(state.begin_offer(later), OfferStart::Coalesced);
+        assert!(state.finish_offer());
     }
 
     #[test]
@@ -204,7 +243,7 @@ mod tests {
         let mut state = NegotiationState::default();
         assert_eq!(state.begin_offer(now), OfferStart::Start);
         state.abandon_offer();
-        assert!(!state.making_offer);
+        assert!(!state.is_awaiting_answer());
         assert_eq!(state.begin_offer(now), OfferStart::Start);
     }
 }

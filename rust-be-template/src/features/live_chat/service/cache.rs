@@ -25,6 +25,8 @@ mod typing;
 
 #[cfg(test)]
 mod retained_identity_tests;
+#[cfg(test)]
+mod timeline_tests;
 
 pub use crate::features::live_chat::domain::actor::{ChatActor, ChatActorKey};
 pub use ban::CachedLiveChatBan;
@@ -53,6 +55,12 @@ pub struct LiveChatCache {
     messages_by_id: HashMap<Uuid, Arc<CachedChatMessage>>,
     timeline: TreeIndex<ChatTimelineKey, Uuid>,
     eviction_queue: Mutex<VecDeque<ChatEvictionKey>>,
+    /// Creation time, in microseconds, of the newest message the byte budget
+    /// has evicted; `i64::MIN` until the first eviction. Eviction follows
+    /// insertion order, which can differ from timeline order when two sends
+    /// commit close together, so only messages created after this point are
+    /// known to be cached without gaps.
+    evicted_through_micros: AtomicI64,
     typing_by_actor: HashMap<ChatActorKey, TypingState>,
     /// Set while a coalesced typing broadcast is scheduled.
     typing_broadcast_pending: AtomicBool,
@@ -91,6 +99,7 @@ impl LiveChatCache {
             messages_by_id: HashMap::new(),
             timeline: TreeIndex::new(),
             eviction_queue: Mutex::new(VecDeque::new()),
+            evicted_through_micros: AtomicI64::new(i64::MIN),
             typing_by_actor: HashMap::new(),
             typing_broadcast_pending: AtomicBool::new(false),
             typing_broadcast_at_millis: AtomicI64::new(0),

@@ -9,7 +9,7 @@ use crate::schema::{live_chat_call_participants, live_chat_calls};
 use super::{
     super::{domain::actor::ChatActor, error::LiveChatError},
     live_chat_repository::LiveChatRepository,
-    messages::lock_active_user_for_call,
+    messages::lock_active_user,
     records::{NewCallRecord, NewParticipantRecord},
 };
 
@@ -24,7 +24,7 @@ impl LiveChatRepository {
         connection
             .transaction::<Uuid, LiveChatError, _>(async move |connection| {
                 if let Some(user_id) = user_id {
-                    lock_active_user_for_call(connection, user_id).await?;
+                    lock_active_user(connection, user_id).await?;
                 }
                 diesel::insert_into(live_chat_calls::table)
                     .values(NewCallRecord {
@@ -66,7 +66,7 @@ impl LiveChatRepository {
         connection
             .transaction::<Uuid, LiveChatError, _>(async move |connection| {
                 if let Some(user_id) = actor.user_id {
-                    lock_active_user_for_call(connection, user_id).await?;
+                    lock_active_user(connection, user_id).await?;
                 }
                 diesel::insert_into(live_chat_call_participants::table)
                     .values(NewParticipantRecord {

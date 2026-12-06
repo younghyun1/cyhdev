@@ -2,6 +2,13 @@
 
 use super::actor::ChatActor;
 
+/// Error code sent when the SFU ends a call on its own: the peer's media
+/// connection failed or its signal queue overflowed. The WebSocket stays open,
+/// so without it the browser would keep showing a call nobody carries.
+pub const RTC_ERROR_PEER_DROPPED: &str = "peer_dropped";
+/// Message that accompanies [`RTC_ERROR_PEER_DROPPED`].
+pub const RTC_ERROR_PEER_DROPPED_MESSAGE: &str = "The call connection was lost.";
+
 /// Kind of media track used for publisher bookkeeping.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MediaKind {

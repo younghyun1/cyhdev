@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use axum::extract::ws::Message;
 use jiff::Timestamp;
 use tokio::time::Instant;
@@ -8,9 +6,9 @@ use uuid::Uuid;
 
 use super::{
     ConnectionContext, LIVE_CHAT_MAX_MESSAGE_CHARS,
-    event_budget::{BudgetDecision, ClientEventBudget, PING_FRAME_COST, event_cost},
-    persistence::{persist_live_chat_ban, persist_message},
+    event_budget::{BudgetDecision, ClientEventBudget, control_frame_cost, event_cost},
     protocol::{DecodedLiveChatClientEvent, decode_client_frame, send_error, send_event},
+    rtc::RtcSession,
 };
 use crate::features::live_chat::service::cache::{LiveChatServerEvent, MessageRateDecision};
 
@@ -79,20 +77,22 @@ impl FrameGuard {
 pub(super) async fn handle_client_frame(
     context: &ConnectionContext,
     guard: &mut FrameGuard,
+    rtc: &mut RtcSession,
     message: Message,
 ) -> FrameOutcome {
-    match &message {
-        Message::Close(_) => return FrameOutcome::Close,
-        // Liveness only: the reader already moved the idle deadline.
-        Message::Pong(_) => return FrameOutcome::Continue,
-        // tungstenite queues the Pong reply itself; only meter the request.
-        Message::Ping(_) => {
-            return match guard.admit(context, PING_FRAME_COST).await {
-                Admission::Close => FrameOutcome::Close,
-                Admission::Admitted | Admission::Dropped => FrameOutcome::Continue,
-            };
-        }
-        Message::Text(_) | Message::Binary(_) => {}
+    if matches!(message, Message::Close(_)) {
+        return FrameOutcome::Close;
+    }
+    // Control frames need no handling here: tungstenite queues the Pong reply
+    // to a Ping, and the reader already moved the idle deadline for either
+    // one, so a Pong counts as liveness even when its budget is spent. They
+    // are only metered, which bounds the one frame type that would otherwise
+    // be read at wire speed without limit.
+    if let Some(cost) = control_frame_cost(&message) {
+        return match guard.admit(context, cost).await {
+            Admission::Close => FrameOutcome::Close,
+            Admission::Admitted | Admission::Dropped => FrameOutcome::Continue,
+        };
     }
     if let Some(user_id) = context.actor.user_id
         && context.service.cache.is_connected_user_disabled(user_id)
@@ -145,7 +145,7 @@ pub(super) async fn handle_client_frame(
             )
             .await;
         }
-        DecodedLiveChatClientEvent::Rtc(signal) => context.rtc.dispatch(signal).await,
+        DecodedLiveChatClientEvent::Rtc(signal) => rtc.dispatch(signal).await,
     }
     FrameOutcome::Continue
 }
@@ -176,7 +176,7 @@ async fn handle_send_message(
     {
         MessageRateDecision::Allowed => {}
         MessageRateDecision::Abnormal => {
-            if let Some(ban) = persist_live_chat_ban(Arc::clone(service), actor, client_ip).await {
+            if let Some(ban) = service.persist_abuse_ban(actor, client_ip).await {
                 let _ = service.cache.cache_ban(ban).await;
             }
             send_error(
@@ -217,7 +217,7 @@ async fn handle_send_message(
         return FrameOutcome::Continue;
     }
 
-    let persisted = match persist_message(Arc::clone(service), actor, body).await {
+    let persisted = match service.persist_message(actor, body).await {
         Some(message) => message,
         None => {
             send_error(

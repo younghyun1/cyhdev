@@ -7,40 +7,41 @@
 use std::net::IpAddr;
 use std::sync::Arc;
 
-use tokio::sync::{Mutex, mpsc};
-use tracing::error;
 use uuid::Uuid;
 
 use crate::features::live_chat::{
     domain::{
         actor::ChatActor,
-        message::DEFAULT_LIVE_CHAT_ROOM,
-        rtc::{RtcClientSignal, RtcPeerPhase, RtcServerSignal},
+        rtc::{
+            RTC_ERROR_PEER_DROPPED, RTC_ERROR_PEER_DROPPED_MESSAGE, RtcClientSignal, RtcPeerPhase,
+        },
     },
     service::{
         live_chat_service::LiveChatService,
-        rtc::{
-            peer::{RtcPeer, RtcPeerEventHandler, RtcPeerIdentity},
-            room::{RtcRoom, RtcRoomAcquire},
-        },
+        rtc::{peer::RtcPeer, room::RtcRoom},
     },
 };
 
 use super::LiveChatWireProtocol;
 use super::protocol::OutboundSender;
 
-/// Bound on the per-peer outbound signal channel (SDP/ICE to one client).
-const RTC_SIGNAL_QUEUE: usize = 64;
-
-/// Mutable per-connection RTC state, guarded by a mutex on [`RtcSession`].
-#[derive(Default)]
-pub(super) struct RtcSessionInner {
-    pub(super) room: Option<Arc<RtcRoom>>,
-    pub(super) peer: Option<Arc<RtcPeer>>,
-    pub(super) participant_id: Option<Uuid>,
+/// A call this connection has joined: its room, its peer in that room, and
+/// the participant row that records the stay.
+pub(super) struct JoinedCall {
+    pub(super) room: Arc<RtcRoom>,
+    pub(super) peer: Arc<RtcPeer>,
+    pub(super) participant_id: Uuid,
 }
 
-/// RTC state bound to a single live-chat WebSocket connection.
+/// Whether the connection is in a call. The parts of a joined call exist
+/// together or not at all, so they are one value rather than three options.
+pub(super) enum RtcSessionState {
+    Idle,
+    Joined(JoinedCall),
+}
+
+/// RTC state bound to a single live-chat WebSocket connection. Only that
+/// connection's reader task uses it, so the state needs no lock.
 pub(super) struct RtcSession {
     pub(super) service: Arc<LiveChatService>,
     pub(super) connection_id: Uuid,
@@ -48,7 +49,7 @@ pub(super) struct RtcSession {
     pub(super) client_ip: IpAddr,
     pub(super) out: OutboundSender,
     pub(super) wire_protocol: LiveChatWireProtocol,
-    pub(super) inner: Mutex<RtcSessionInner>,
+    pub(super) state: RtcSessionState,
 }
 
 impl RtcSession {
@@ -67,12 +68,25 @@ impl RtcSession {
             client_ip,
             out,
             wire_protocol,
-            inner: Mutex::new(RtcSessionInner::default()),
+            state: RtcSessionState::Idle,
+        }
+    }
+
+    /// The joined call while its peer is alive.
+    ///
+    /// The SFU tears a peer down in memory when its media fails or its signal
+    /// queue overflows. The session stays joined until [`Self::leave`] closes
+    /// the participant row, but signals for the dead peer are dropped rather
+    /// than applied to a closed connection.
+    pub(super) fn live(&self) -> Option<&JoinedCall> {
+        match &self.state {
+            RtcSessionState::Joined(call) if !call.peer.is_torn_down() => Some(call),
+            RtcSessionState::Joined(_) | RtcSessionState::Idle => None,
         }
     }
 
     /// Route one inbound client signal.
-    pub(super) async fn dispatch(&self, signal: RtcClientSignal) {
+    pub(super) async fn dispatch(&mut self, signal: RtcClientSignal) {
         if let Some(user_id) = self.actor.user_id
             && self.service.cache.is_connected_user_disabled(user_id)
         {
@@ -84,6 +98,13 @@ impl RtcSession {
             .await;
             return;
         }
+        let for_current_call = !matches!(
+            signal,
+            RtcClientSignal::Join { .. } | RtcClientSignal::Leave
+        );
+        if for_current_call && self.end_dropped_call().await {
+            return;
+        }
         match signal {
             RtcClientSignal::Join {
                 sdp,
@@ -91,157 +112,49 @@ impl RtcSession {
                 want_video,
             } => self.handle_join(sdp, want_audio, want_video).await,
             RtcClientSignal::Answer { sdp } => {
-                if let Some(peer) = self.current_peer().await {
-                    peer.accept_answer(sdp).await;
+                if let Some(call) = self.live() {
+                    call.peer.accept_answer(sdp).await;
                 }
             }
             RtcClientSignal::Ice(candidate) => {
-                if let Some(peer) = self.current_peer().await {
-                    peer.add_ice(candidate).await;
+                if let Some(call) = self.live() {
+                    call.peer.add_ice(candidate).await;
                 }
             }
             RtcClientSignal::Leave => self.leave().await,
             RtcClientSignal::MediaState { mic_on, cam_on } => {
-                let (room, peer) = self.current_room_peer().await;
-                if let (Some(room), Some(peer)) = (room, peer) {
-                    peer.set_media_state(mic_on, cam_on);
-                    room.broadcast_peer_state(&peer.participant(), RtcPeerPhase::Joined);
+                if let Some(call) = self.live() {
+                    call.peer.set_media_state(mic_on, cam_on);
+                    call.room
+                        .broadcast_peer_state(&call.peer.participant(), RtcPeerPhase::Joined);
                 }
             }
         }
+    }
+
+    /// Close out a call whose peer the SFU already tore down, and tell the
+    /// client. Returns whether there was one.
+    ///
+    /// The room sends the same error when it drops the peer, but it cannot
+    /// when the reason was a full signal queue. A client that still sends
+    /// answers, candidates, or media state for the dead peer is unaware, so
+    /// this reply is the second chance, and leaving here closes the
+    /// participant row without waiting for the socket to end.
+    async fn end_dropped_call(&mut self) -> bool {
+        let dropped = matches!(
+            &self.state,
+            RtcSessionState::Joined(call) if call.peer.is_torn_down()
+        );
+        if dropped {
+            self.leave().await;
+            self.send_error(RTC_ERROR_PEER_DROPPED, RTC_ERROR_PEER_DROPPED_MESSAGE)
+                .await;
+        }
+        dropped
     }
 
     /// Authoritative teardown on WS disconnect: leave the call if joined.
-    pub(super) async fn teardown(&self) {
+    pub(super) async fn teardown(&mut self) {
         self.leave().await;
-    }
-
-    async fn handle_join(&self, sdp: String, want_audio: bool, want_video: bool) {
-        if self.current_peer().await.is_some() {
-            // Already in the call; ignore duplicate join.
-            return;
-        }
-        // A peer the SFU tore down (failed media or an overflowing signal
-        // queue) still holds its participant row; close it before rejoining.
-        self.leave().await;
-
-        let engine = match self.service.rtc.engine() {
-            Some(engine) => engine,
-            None => {
-                self.send_error("rtc_disabled", "Calls are not available.")
-                    .await;
-                return;
-            }
-        };
-
-        if self
-            .service
-            .is_actor_banned(self.actor.user_id, self.client_ip)
-            .await
-        {
-            self.send_error("banned", "Live chat access denied.").await;
-            return;
-        }
-
-        // Acquire reserves a participant slot atomically (enforces the cap and
-        // keeps the room alive against concurrent GC). Every failure path below
-        // must release_slot() so the reservation is not leaked.
-        let room = match self
-            .service
-            .rtc
-            .acquire_room(DEFAULT_LIVE_CHAT_ROOM, self.actor.user_id)
-            .await
-        {
-            RtcRoomAcquire::Acquired(room) => room,
-            RtcRoomAcquire::Full => {
-                self.send_error("room_full", "The call is full.").await;
-                return;
-            }
-            RtcRoomAcquire::Unavailable => {
-                self.send_error("rtc_unavailable", "Call could not be started.")
-                    .await;
-                return;
-            }
-        };
-
-        let peer_event_handler = RtcPeerEventHandler::new();
-        let pc = match engine.new_peer_connection(peer_event_handler.clone()).await {
-            Ok(pc) => pc,
-            Err(e) => {
-                error!(error = %e, "Failed to create RTC peer connection");
-                self.send_error("rtc_unavailable", "Call could not be started.")
-                    .await;
-                room.release_slot();
-                self.service.rtc.remove_room_if_empty(&room.room_key).await;
-                return;
-            }
-        };
-
-        let participant_id = match self
-            .service
-            .rtc
-            .participant_join(room.call_id, &self.actor, want_audio, want_video)
-            .await
-        {
-            Some(id) => id,
-            None => {
-                if let Err(e) = pc.close().await {
-                    error!(error = %e, "Failed to close peer connection after persist failure");
-                }
-                self.send_error("persist_failed", "Call could not be started.")
-                    .await;
-                room.release_slot();
-                self.service.rtc.remove_room_if_empty(&room.room_key).await;
-                return;
-            }
-        };
-
-        let (rtc_signal_tx, rtc_signal_rx) = mpsc::channel::<RtcServerSignal>(RTC_SIGNAL_QUEUE);
-        self.spawn_signal_relay(rtc_signal_rx);
-
-        let peer = RtcPeer::new(
-            RtcPeerIdentity {
-                connection_id: self.connection_id,
-                actor: self.actor.clone(),
-                participant_id,
-            },
-            pc,
-            rtc_signal_tx,
-            engine.candidate_policy(),
-            want_audio,
-            want_video,
-        );
-        peer.attach_handlers(&peer_event_handler, Arc::downgrade(&room))
-            .await;
-
-        let answer = match peer.answer_join_offer(sdp).await {
-            Some(answer) => answer,
-            None => {
-                peer.close().await;
-                self.service.rtc.participant_leave(participant_id).await;
-                self.send_error("sdp_failed", "Could not negotiate the call.")
-                    .await;
-                room.release_slot();
-                self.service.rtc.remove_room_if_empty(&room.room_key).await;
-                return;
-            }
-        };
-        // The queue is new, so it only rejects when the connection is closing.
-        let _ = peer.send_signal(RtcServerSignal::Answer { sdp: answer });
-
-        room.register_peer(peer.clone()).await;
-        {
-            let mut inner = self.inner.lock().await;
-            inner.room = Some(room.clone());
-            inner.peer = Some(peer.clone());
-            inner.participant_id = Some(participant_id);
-        }
-
-        let participants = room.roster().await;
-        let _ = peer.send_signal(RtcServerSignal::Roster { participants });
-        room.broadcast_peer_state(&peer.participant(), RtcPeerPhase::Joined);
-
-        // Deliver existing publishers to the newcomer (SFU-offered renegotiation).
-        room.subscribe_new_peer(peer).await;
     }
 }

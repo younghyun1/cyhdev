@@ -78,22 +78,36 @@ impl LiveChatService {
         Ok(())
     }
 
+    /// One page of room history, oldest first: the newest messages, or the
+    /// messages immediately older than `before`.
+    ///
+    /// Pages are served from the message cache whenever it holds them. Cached
+    /// messages already carry the sender's flag and profile picture from when
+    /// they were cached and are rewritten when an account is deleted, so such
+    /// a page needs no database round trip. Only a cursor page the cache
+    /// cannot prove complete reads PostgreSQL and is enriched there.
     pub async fn page_messages(
         &self,
         before: Option<Uuid>,
         limit: usize,
     ) -> Result<Vec<CachedChatMessage>, LiveChatError> {
         let limit = limit.clamp(1, 100);
-        let mut messages = match before {
-            Some(before) => self
-                .repository
-                .messages_before(before, limit)
-                .await?
-                .into_iter()
-                .map(|message| CachedChatMessage::from_persisted(message, &self.guest_identity))
-                .collect(),
-            None => self.cache.get_recent_chat_messages(limit).await,
+        let Some(before) = before else {
+            let mut messages = self.cache.get_recent_chat_messages(limit).await;
+            self.cache.anonymize_messages_for_public(&mut messages);
+            return Ok(messages);
         };
+        if let Some(mut messages) = self.cache.cached_page_before(before, limit).await {
+            self.cache.anonymize_messages_for_public(&mut messages);
+            return Ok(messages);
+        }
+        let mut messages = self
+            .repository
+            .messages_before(before, limit)
+            .await?
+            .into_iter()
+            .map(|message| CachedChatMessage::from_persisted(message, &self.guest_identity))
+            .collect::<Vec<_>>();
         self.enrich_messages(&mut messages).await?;
         Ok(messages)
     }
@@ -134,6 +148,18 @@ impl LiveChatService {
         }
         let count = bans.len();
         self.cache.sync_bans(bans, source_complete).await;
+        let stats = self.cache.ban_stats();
+        info!(
+            user_entries = stats.user_entries,
+            ip_entries = stats.ip_entries,
+            max_entries_per_index = stats.max_entries_per_index,
+            complete = stats.complete,
+            hits = stats.hits,
+            misses = stats.misses,
+            database_read_throughs = stats.database_read_throughs,
+            rejected_admissions = stats.rejected_admissions,
+            "Synchronized live chat ban indexes"
+        );
         Ok(count)
     }
 

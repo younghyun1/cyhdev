@@ -12,7 +12,7 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 use crate::features::live_chat::{
-    domain::actor::ChatActor,
+    domain::{actor::ChatActor, message::DEFAULT_LIVE_CHAT_ROOM, rtc::RtcServerSignal},
     service::{
         cache::{LiveChatBroadcast, LiveChatServerEvent},
         live_chat_service::LiveChatService,
@@ -90,7 +90,15 @@ pub(super) fn spawn_writer(inputs: WriterInputs) -> JoinHandle<()> {
                     }
                     Err(broadcast::error::RecvError::Lagged(skipped)) => {
                         warn!(skipped, %connection_id, "Live chat broadcast receiver lagged; resyncing client");
-                        match resync_frame(&service, &actor, wire_protocol).await {
+                        // The skipped broadcasts may hold call changes as well
+                        // as messages, so both views are replaced: a fresh
+                        // Hello, then the call roster.
+                        if let Some(hello) = resync_frame(&service, &actor, wire_protocol).await
+                            && !send_with_timeout(&mut sink, hello, connection_id).await
+                        {
+                            break;
+                        }
+                        match call_roster_frame(&service, wire_protocol).await {
                             Some(message) => message,
                             None => continue,
                         }
@@ -108,6 +116,24 @@ pub(super) fn spawn_writer(inputs: WriterInputs) -> JoinHandle<()> {
         }
         let _ = tokio::time::timeout(LIVE_CHAT_CLOSE_TIMEOUT, sink.close()).await;
     })
+}
+
+/// Who is in the call right now, as a frame for one connection.
+///
+/// PeerState broadcasts only carry changes, so a connection needs this
+/// snapshot whenever it may have missed some: when it opens, and after its
+/// broadcast receiver lagged. It is sent to every connection, in a call or
+/// not, and even when empty, which is how a client drops participants whose
+/// departure it never saw. Take it after subscribing to broadcasts: a change
+/// made after the snapshot is then still delivered, after this frame.
+pub(super) async fn call_roster_frame(
+    service: &LiveChatService,
+    wire_protocol: LiveChatWireProtocol,
+) -> Option<Message> {
+    let participants = service.rtc.roster(DEFAULT_LIVE_CHAT_ROOM).await;
+    let mut roster = LiveChatServerEvent::Rtc(RtcServerSignal::Roster { participants });
+    service.cache.anonymize_event_for_public(&mut roster);
+    encode_event(&roster, wire_protocol)
 }
 
 /// A lagged receiver missed broadcasts; a fresh Hello replaces the client's view.

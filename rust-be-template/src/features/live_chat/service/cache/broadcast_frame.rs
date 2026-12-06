@@ -27,10 +27,6 @@ impl LiveChatBroadcast {
         })
     }
 
-    pub fn event(&self) -> &LiveChatServerEvent {
-        &self.event
-    }
-
     /// Shared binary frame; `encode` runs only for the first caller and a
     /// `None` result (encoding failure) is cached as well.
     pub fn binary_frame(

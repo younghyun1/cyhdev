@@ -49,18 +49,6 @@ pub fn encode_server_event(event: &LiveChatServerEvent) -> anyhow::Result<Vec<u8
                 writer.write_actor(actor)?;
             }
         }
-        LiveChatServerEvent::Typing {
-            actor,
-            is_typing,
-            expires_at,
-        } => {
-            writer.write_u8(SERVER_TYPING_SET);
-            writer.write_time(*expires_at);
-            writer.write_u8(u8::from(*is_typing));
-            if *is_typing {
-                writer.write_actor(actor)?;
-            }
-        }
         LiveChatServerEvent::Presence { connected_count } => {
             writer.write_u8(SERVER_PRESENCE);
             writer.write_u32(saturating_u32(*connected_count));

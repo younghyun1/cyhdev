@@ -17,7 +17,6 @@ export function CallControls() {
           <button
             class={pageStyles.buttonPrimary}
             type="button"
-            disabled={rtc.callState() === "joining"}
             onClick={() => void rtc.joinCall()}
           >
             {t("call.join")}

@@ -17,11 +17,11 @@ mod actor_resolution;
 mod event_budget;
 mod log_throttle;
 mod message_handler;
-mod persistence;
 mod presence;
 mod protocol;
 mod registration;
 mod rtc;
+mod rtc_join;
 mod rtc_teardown;
 mod upgrade;
 #[cfg(test)]
@@ -34,7 +34,7 @@ use protocol::{OutboundSender, encode_event};
 use registration::RegisteredLiveChatConnection;
 use rtc::RtcSession;
 pub use upgrade::live_chat_ws_handler;
-use writer::{WriterInputs, send_with_timeout, spawn_writer};
+use writer::{WriterInputs, call_roster_frame, send_with_timeout, spawn_writer};
 
 /// Bound on the per-connection outbound frame queue feeding the writer task.
 const LIVE_CHAT_OUTBOUND_QUEUE: usize = 128;
@@ -70,7 +70,6 @@ struct ConnectionContext {
     client_ip: IpAddr,
     wire_protocol: LiveChatWireProtocol,
     connection_id: Uuid,
-    rtc: Arc<RtcSession>,
 }
 
 async fn handle_live_chat_socket(
@@ -109,6 +108,14 @@ async fn handle_live_chat_socket(
         cleanup_live_chat_connection(service, connection_id, &actor).await;
         return;
     }
+    // Also ahead of the writer: `broadcasts` was subscribed before this
+    // snapshot, so the call changes it buffers apply on top of the roster.
+    if let Some(roster) = call_roster_frame(&service, wire_protocol).await
+        && !send_with_timeout(&mut sink, roster, connection_id).await
+    {
+        cleanup_live_chat_connection(service, connection_id, &actor).await;
+        return;
+    }
 
     // The writer owns the sink; a slow database persist on the read side never
     // stalls delivery of other users' broadcasts to this client.
@@ -127,14 +134,16 @@ async fn handle_live_chat_socket(
         connected_count: service.cache.connected_count(),
     });
 
-    let rtc_session = Arc::new(RtcSession::new(
+    // Call state belongs to this task alone: frames are handled one at a time
+    // and teardown runs after the read loop, so it is passed by reference.
+    let mut rtc_session = RtcSession::new(
         Arc::clone(&service),
         connection_id,
         actor.clone(),
         client_ip,
         out_tx.clone(),
         wire_protocol,
-    ));
+    );
     let context = ConnectionContext {
         out: out_tx,
         service: Arc::clone(&service),
@@ -142,9 +151,15 @@ async fn handle_live_chat_socket(
         client_ip,
         wire_protocol,
         connection_id,
-        rtc: Arc::clone(&rtc_session),
     };
-    read_frames(&context, stream, disconnect_rx, session_end).await;
+    read_frames(
+        &context,
+        &mut rtc_session,
+        stream,
+        disconnect_rx,
+        session_end,
+    )
+    .await;
 
     // Tear down any active call for this connection before the socket closes.
     rtc_session.teardown().await;
@@ -177,6 +192,7 @@ async fn session_ended(session_end: &mut Option<SessionEnd>) {
 /// nothing arrives within the idle timeout.
 async fn read_frames(
     context: &ConnectionContext,
+    rtc: &mut RtcSession,
     mut stream: SplitStream<WebSocket>,
     mut disconnect_rx: tokio::sync::watch::Receiver<bool>,
     mut session_end: Option<SessionEnd>,
@@ -208,7 +224,7 @@ async fn read_frames(
             inbound = stream.next() => match inbound {
                 Some(Ok(message)) => {
                     idle.as_mut().reset(tokio::time::Instant::now() + LIVE_CHAT_IDLE_TIMEOUT);
-                    match handle_client_frame(context, &mut guard, message).await {
+                    match handle_client_frame(context, &mut guard, rtc, message).await {
                         FrameOutcome::Continue => {}
                         FrameOutcome::Close => return,
                     }

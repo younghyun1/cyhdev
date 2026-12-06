@@ -1,6 +1,6 @@
 //! Bounded post-commit identity invalidation for retained live-chat state.
 
-use std::{sync::Arc, sync::atomic::Ordering};
+use std::{collections::HashMap, sync::Arc, sync::atomic::Ordering};
 
 use tracing::error;
 use uuid::Uuid;
@@ -78,6 +78,9 @@ impl LiveChatCache {
             })
             .await;
 
+        // Message id to its size after the rewrite. Request-local and bounded
+        // by the number of cached messages.
+        let mut retained_sizes: HashMap<Uuid, usize> = HashMap::with_capacity(message_ids.len());
         for message_id in message_ids {
             let mut byte_sizes = None;
             let _ = self
@@ -103,11 +106,22 @@ impl LiveChatCache {
                 self.total_bytes
                     .fetch_sub(previous_bytes - retained_bytes, Ordering::SeqCst);
             }
-            for entry in eviction_queue.iter_mut() {
-                if entry.live_chat_message_id == message_id {
-                    entry.estimated_bytes = retained_bytes;
-                    break;
-                }
+            retained_sizes.insert(message_id, retained_bytes);
+        }
+
+        // Eviction removes a message only while its queue entry still matches
+        // the message's size, so every rewritten entry needs the new size.
+        // One pass over the queue for the whole account: a scan per message
+        // would hold this lock, and so every chat send, for the product of
+        // the account's messages and the cache size.
+        let mut remaining = retained_sizes.len();
+        for entry in eviction_queue.iter_mut() {
+            if remaining == 0 {
+                break;
+            }
+            if let Some(retained_bytes) = retained_sizes.get(&entry.live_chat_message_id) {
+                entry.estimated_bytes = *retained_bytes;
+                remaining -= 1;
             }
         }
         self.evict_over_budget(&mut eviction_queue).await;
@@ -137,9 +151,6 @@ impl LiveChatCache {
             | LiveChatServerEvent::MessageAck { message, .. } => {
                 self.anonymize_message_if_disabled(message);
             }
-            LiveChatServerEvent::Typing { actor, .. } => {
-                self.anonymize_actor_if_disabled(actor);
-            }
             LiveChatServerEvent::TypingSet { actors, .. } => {
                 for actor in actors {
                     self.anonymize_actor_if_disabled(actor);
@@ -150,6 +161,14 @@ impl LiveChatCache {
             | LiveChatServerEvent::MessageDeleted { .. }
             | LiveChatServerEvent::HeartbeatAck { .. }
             | LiveChatServerEvent::Error { .. } => {}
+        }
+    }
+
+    /// Apply current deletion markers to messages read from the cache for a
+    /// public response, as [`Self::anonymize_event_for_public`] does for events.
+    pub fn anonymize_messages_for_public(&self, messages: &mut [super::CachedChatMessage]) {
+        for message in messages {
+            self.anonymize_message_if_disabled(message);
         }
     }
 

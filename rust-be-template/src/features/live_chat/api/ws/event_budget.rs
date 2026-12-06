@@ -8,6 +8,7 @@
 
 use std::time::Duration;
 
+use axum::extract::ws::Message;
 use tokio::time::Instant;
 
 use super::protocol::DecodedLiveChatClientEvent;
@@ -24,8 +25,23 @@ const MAX_CONSECUTIVE_REJECTIONS: u16 = 64;
 /// Spacing between `rate_limited` notices so rejections cannot amplify output.
 const REJECTION_NOTICE_INTERVAL: Duration = Duration::from_secs(2);
 
-/// Cost of one Ping control frame; tungstenite answers each with a Pong.
-pub(super) const PING_FRAME_COST: u32 = 1;
+/// Cost of one Ping or Pong control frame.
+const CONTROL_FRAME_COST: u32 = 1;
+
+/// Token cost of a control frame, or `None` for frames that carry an event
+/// or end the connection.
+///
+/// Ping is metered because tungstenite answers each one with a Pong. Pong is
+/// metered because it is otherwise the only frame a client could stream at
+/// wire speed forever: it does no work beyond moving the idle deadline, but
+/// reading it still costs the connection's reader. A browser sends one Pong
+/// per server Ping, far below the refill rate.
+pub(super) fn control_frame_cost(message: &Message) -> Option<u32> {
+    match message {
+        Message::Ping(_) | Message::Pong(_) => Some(CONTROL_FRAME_COST),
+        Message::Text(_) | Message::Binary(_) | Message::Close(_) => None,
+    }
+}
 
 /// Token cost by event kind, weighted by the server work each one causes.
 pub(super) fn event_cost(event: &DecodedLiveChatClientEvent) -> u32 {
@@ -107,6 +123,40 @@ impl ClientEventBudget {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ping_and_pong_are_metered_and_data_frames_are_costed_by_event() {
+        use axum::body::Bytes;
+
+        assert_eq!(
+            control_frame_cost(&Message::Ping(Bytes::new())),
+            Some(CONTROL_FRAME_COST)
+        );
+        assert_eq!(
+            control_frame_cost(&Message::Pong(Bytes::new())),
+            Some(CONTROL_FRAME_COST)
+        );
+        assert_eq!(control_frame_cost(&Message::Binary(Bytes::new())), None);
+        assert_eq!(control_frame_cost(&Message::Text("{}".into())), None);
+        assert_eq!(control_frame_cost(&Message::Close(None)), None);
+    }
+
+    #[test]
+    fn a_pong_flood_is_rejected_and_then_closes_the_connection() {
+        let start = Instant::now();
+        let mut budget = ClientEventBudget::new(start);
+        for _ in 0..BUCKET_CAPACITY_TOKENS {
+            assert_eq!(
+                budget.spend(CONTROL_FRAME_COST, start),
+                BudgetDecision::Admit
+            );
+        }
+        let mut decision = BudgetDecision::Admit;
+        for _ in 0..MAX_CONSECUTIVE_REJECTIONS {
+            decision = budget.spend(CONTROL_FRAME_COST, start);
+        }
+        assert_eq!(decision, BudgetDecision::Close);
+    }
 
     #[test]
     fn burst_is_bounded_and_refills_over_time() {

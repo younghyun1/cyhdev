@@ -60,11 +60,6 @@ impl RtcEngine {
         })
     }
 
-    /// Maximum participants allowed per room call.
-    pub fn max_participants(&self) -> usize {
-        self.config.max_participants
-    }
-
     /// Remote ICE candidate policy for peers on this engine.
     pub fn candidate_policy(&self) -> RemoteCandidatePolicy {
         self.candidate_policy

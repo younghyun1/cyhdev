@@ -10,18 +10,25 @@ use uuid::Uuid;
 
 use super::peer::RtcPeer;
 use super::publication::RtcPublication;
+use super::room_actors::RoomActors;
 use crate::features::live_chat::{
-    domain::rtc::{RtcParticipant, RtcPeerPhase, RtcServerSignal},
+    domain::actor::ChatActorKey,
+    domain::rtc::{
+        RTC_ERROR_PEER_DROPPED, RTC_ERROR_PEER_DROPPED_MESSAGE, RtcParticipant, RtcPeerPhase,
+        RtcServerSignal,
+    },
     service::cache::{LiveChatBroadcast, LiveChatServerEvent},
 };
 
 /// Result of acquiring a room slot for a join: a reserved room, or a refusal.
 pub enum RtcRoomAcquire {
-    /// A room with a reserved participant slot (release it on every failure or
-    /// on leave).
+    /// A room with a participant slot and the actor's key reserved; give both
+    /// back with [`RtcRoom::release_participant`] on every failure and on leave.
     Acquired(Arc<RtcRoom>),
     /// The room is at `max_participants`.
     Full,
+    /// Another connection with the same actor key is in the call or joining.
+    ActorPresent,
     /// The SFU is disabled or a backing call row could not be opened.
     Unavailable,
 }
@@ -37,6 +44,8 @@ pub struct RtcRoom {
     pub room_key: String,
     pub call_id: Uuid,
     peers: scc::HashMap<Uuid, Arc<RtcPeer>>,
+    /// Actor keys holding a slot; see [`RoomActors`].
+    actors: RoomActors,
     broadcast_tx: broadcast::Sender<Arc<LiveChatBroadcast>>,
     occupancy: AtomicUsize,
     max_participants: usize,
@@ -55,6 +64,7 @@ impl RtcRoom {
             room_key,
             call_id,
             peers: scc::HashMap::new(),
+            actors: RoomActors::default(),
             broadcast_tx,
             occupancy: AtomicUsize::new(0),
             max_participants,
@@ -64,7 +74,9 @@ impl RtcRoom {
 
     /// Try to reserve a participant slot, failing if the room is at capacity.
     /// Atomic against concurrent joins, so the cap is enforced (not advisory).
-    pub fn try_reserve(&self) -> bool {
+    /// Only the registry reserves a bare slot; a join holds a slot and its
+    /// actor key together.
+    pub(super) fn try_reserve(&self) -> bool {
         let mut current = self.occupancy.load(Ordering::SeqCst);
         loop {
             if current >= self.max_participants {
@@ -82,8 +94,23 @@ impl RtcRoom {
         }
     }
 
+    /// Claim the actor's key for a join that already holds a slot. False when
+    /// another peer of the same actor is in the call or joining.
+    pub(super) fn try_reserve_actor(&self, actor_key: &ChatActorKey) -> bool {
+        self.actors.reserve(actor_key)
+    }
+
+    /// Give back everything a join reserved: the actor's key, then the slot.
+    /// The key goes first so the actor is never refused a slot it just freed.
+    /// Every path that ends a reservation calls this, so the two cannot be
+    /// released apart and a leaked key cannot lock an actor out of the room.
+    pub fn release_participant(&self, actor_key: &ChatActorKey) {
+        self.actors.release(actor_key);
+        self.release_slot();
+    }
+
     /// Release a previously reserved slot. Saturating so it never underflows.
-    pub fn release_slot(&self) {
+    pub(super) fn release_slot(&self) {
         let _ = self
             .occupancy
             .try_update(Ordering::SeqCst, Ordering::SeqCst, |value| {
@@ -106,16 +133,6 @@ impl RtcRoom {
     /// Whether the room has been removed from the registry.
     pub fn is_removed(&self) -> bool {
         self.removed.load(Ordering::SeqCst)
-    }
-
-    /// Number of peers currently registered in the room.
-    pub fn peer_count(&self) -> usize {
-        self.peers.len()
-    }
-
-    /// True when no peers remain registered.
-    pub fn is_empty(&self) -> bool {
-        self.peers.is_empty()
     }
 
     /// Register a joined peer under its connection id.
@@ -195,7 +212,7 @@ impl RtcRoom {
     }
 
     /// Remove a peer and run its teardown exactly once: broadcast Left, close the
-    /// peer connection, and release its reserved slot. Idempotent across the
+    /// peer connection, and release its reserved slot and actor key. Idempotent across the
     /// WS-disconnect and connection-failed paths (the `begin_teardown` guard and
     /// the single registry removal ensure the broadcast/close/release run once).
     pub async fn teardown_peer(&self, connection_id: Uuid) {
@@ -233,7 +250,8 @@ impl RtcRoom {
                     }
                 });
             }
-            self.release_slot();
+            // The peer's own key, not the anonymized copy that is broadcast.
+            self.release_participant(&peer.actor.actor_key);
             self.broadcast_peer_state(&participant, RtcPeerPhase::Left);
         }
     }
@@ -241,7 +259,19 @@ impl RtcRoom {
     /// In-memory teardown for a peer whose connection failed. The authoritative
     /// teardown (with DB participant-leave and room GC) runs on WS disconnect;
     /// this keeps the registry correct if media dies while the socket lingers.
+    ///
+    /// The client is told first, on its own signal queue, because nothing
+    /// else reaches it: the Left broadcast names an actor, not a connection,
+    /// so a client cannot tell from it that its own call ended. A queue that
+    /// overflowed cannot take the error; that client learns from the reply
+    /// to its next call signal instead.
     pub async fn handle_peer_dropped(self: &Arc<Self>, connection_id: Uuid) {
+        if let Some(peer) = self.get_peer(connection_id).await {
+            let _ = peer.send_signal(RtcServerSignal::Error {
+                code: RTC_ERROR_PEER_DROPPED.to_owned(),
+                message: RTC_ERROR_PEER_DROPPED_MESSAGE.to_owned(),
+            });
+        }
         self.teardown_peer(connection_id).await;
         debug!(
             connection_id = %connection_id,

@@ -1,4 +1,4 @@
-import { For, Show } from "solid-js";
+import { For, Show, onCleanup } from "solid-js";
 import { pageStyles } from "../../styles/pageStyles";
 import { useRtc } from "../../state/rtc";
 import { CallControls } from "./CallControls";
@@ -10,6 +10,12 @@ export function CallPanel() {
   const rtc = useRtc();
   const inCall = () =>
     rtc.callState() === "joining" || rtc.callState() === "in_call";
+
+  // A call belongs to this panel: the only controls and the only media
+  // elements live here. Without it the camera and microphone would keep
+  // publishing with no way to mute or leave and no remote audio, for as long
+  // as another page happened to keep the chat socket open.
+  onCleanup(() => rtc.leaveCall());
 
   return (
     <div class={pageStyles.callPanel}>
@@ -33,15 +39,19 @@ export function CallPanel() {
             camOn={rtc.camOn()}
             muted={true}
           />
-          <For each={rtc.remoteTiles()}>
+          {/* Keyed by participant, not by row object: the tile list is rebuilt
+              on every roster or stream change, and rows keyed by identity
+              would remount every video element each time, interrupting
+              everyone's audio and video whenever one person mutes. */}
+          <For each={rtc.remoteTiles()} keyed={(tile) => tile.streamId}>
             {(tile) => (
               <VideoTile
-                stream={tile.stream}
-                label={tile.participant.actor.display_name}
-                profilePictureUrl={tile.participant.actor.user_profile_picture_url}
-                countryFlag={tile.participant.actor.country_flag}
-                micOn={tile.participant.mic_on}
-                camOn={tile.participant.cam_on}
+                stream={tile().stream}
+                label={tile().participant.actor.display_name}
+                profilePictureUrl={tile().participant.actor.user_profile_picture_url}
+                countryFlag={tile().participant.actor.country_flag}
+                micOn={tile().participant.mic_on}
+                camOn={tile().participant.cam_on}
               />
             )}
           </For>

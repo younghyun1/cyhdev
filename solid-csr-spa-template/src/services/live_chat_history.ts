@@ -106,3 +106,82 @@ export function mergeLatest<T>(
     })
     .slice(-limit);
 }
+
+/**
+ * Where the window stands relative to the live tail. A window that no longer
+ * reaches the newest message is detached and buffers live messages until the
+ * latest page is reloaded; the buffer travels with the mode so it cannot
+ * outlive it.
+ */
+export type WindowMode<T> =
+  | { kind: "live" }
+  | { kind: "detached"; buffer: T[] }
+  | { kind: "resyncing"; buffer: T[] };
+
+/** The window stopped reaching the newest message. */
+export function detachWindow<T>(mode: WindowMode<T>): WindowMode<T> {
+  return mode.kind === "live" ? { kind: "detached", buffer: [] } : mode;
+}
+
+/** Hold a live message the window cannot show. A live window holds nothing. */
+export function bufferWhileAway<T>(
+  mode: WindowMode<T>,
+  item: T,
+  limit = LIVE_CHAT_DETACHED_BUFFER_LIMIT,
+): WindowMode<T> {
+  if (mode.kind === "live") return mode;
+  return { kind: mode.kind, buffer: bufferDetached(mode.buffer, item, limit) };
+}
+
+/** Start reloading the latest page, or null when no reload should start. */
+export function beginResync<T>(mode: WindowMode<T>): WindowMode<T> | null {
+  return mode.kind === "detached" ? { kind: "resyncing", buffer: mode.buffer } : null;
+}
+
+/** A failed reload stays detached and keeps everything buffered so far. */
+export function failResync<T>(mode: WindowMode<T>): WindowMode<T> {
+  return mode.kind === "resyncing" ? { kind: "detached", buffer: mode.buffer } : mode;
+}
+
+/**
+ * What the message list should do after its next render. It is one value that
+ * the render consumes, so an intent meant for one update can never be applied
+ * to a later, unrelated one.
+ */
+export type ScrollIntent =
+  | { kind: "none" }
+  | { kind: "bottom" }
+  | { kind: "preserve"; offsetFromBottom: number };
+
+export const NO_SCROLL: ScrollIntent = { kind: "none" };
+export const SCROLL_TO_BOTTOM: ScrollIntent = { kind: "bottom" };
+
+/**
+ * Keep the reader on the same message while a page is added above it. Measure
+ * immediately before the update that prepends the page: a measurement taken
+ * earlier is consumed by whatever renders first, such as a live message that
+ * arrives while the page is still loading.
+ */
+export function preserveScroll(scrollHeight: number, scrollTop: number): ScrollIntent {
+  return { kind: "preserve", offsetFromBottom: scrollHeight - scrollTop };
+}
+
+/** The scroll position a render applies for an intent, or null to leave the list alone. */
+export function scrollTopAfterRender(
+  intent: ScrollIntent,
+  scrollHeight: number,
+): number | null {
+  switch (intent.kind) {
+    case "none":
+      return null;
+    case "bottom":
+      return scrollHeight;
+    case "preserve":
+      return scrollHeight - intent.offsetFromBottom;
+  }
+}
+
+/** Drop a preserve intent whose prepend never happened; other intents stand. */
+export function abandonPreserve(intent: ScrollIntent): ScrollIntent {
+  return intent.kind === "preserve" ? NO_SCROLL : intent;
+}

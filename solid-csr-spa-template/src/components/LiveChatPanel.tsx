@@ -9,7 +9,6 @@ import {
 } from "solid-js";
 import { liveChatApi } from "../services/live_chat";
 import {
-  encodePingFrame,
   encodeSendMessageFrame,
   encodeTypingFrame,
 } from "../services/live_chat_binary";
@@ -36,11 +35,21 @@ import DeleteMessageButton from "./chat/DeleteMessageButton";
 import { rememberDeletedMessage } from "../services/live_chat_moderation";
 import {
   LIVE_CHAT_HISTORY_LIMIT,
+  NO_SCROLL,
+  SCROLL_TO_BOTTOM,
+  type ScrollIntent,
+  type WindowMode,
   type WindowUpdate,
+  abandonPreserve,
   appendLive,
-  bufferDetached,
+  beginResync,
+  bufferWhileAway,
+  detachWindow,
+  failResync,
   mergeLatest,
+  preserveScroll,
   prependOlder,
+  scrollTopAfterRender,
   trimOldest,
 } from "../services/live_chat_history";
 import {
@@ -225,15 +234,19 @@ export default function LiveChatPanel(props: { mode: LiveChatPanelMode }) {
   let typingExpiryTimer: number | undefined;
   let typingActive = false;
   let messagesScrollEl: HTMLDivElement | undefined;
-  let shouldScrollAfterRender = true;
-  let preserveScrollOffsetAfterRender: number | null = null;
-  // Set when the window stops reaching the newest message (see
-  // services/live_chat_history). Live messages then wait in a bounded buffer
-  // until the reader returns to the bottom or sends, and the latest page is
-  // merged back in.
-  let detached = false;
-  let detachedBuffer: LiveChatMessageItem[] = [];
-  let resyncing = false;
+  // Consumed by the next render of the list; see services/live_chat_history.
+  let scrollIntent: ScrollIntent = SCROLL_TO_BOTTOM;
+  // Leaves "live" when the window stops reaching the newest message. Live
+  // messages then wait in the mode's bounded buffer until the reader returns
+  // to the bottom or sends, and the latest page is merged back in.
+  let windowMode: WindowMode<LiveChatMessageItem> = { kind: "live" };
+  // Identifies the latest-page reload in flight. A greeting or a later reload
+  // moves it on, so a response for a window that was since replaced is dropped.
+  let resyncAttempt = 0;
+
+  // Read through a call: TypeScript keeps the narrowing of a reassigned local
+  // across awaits and across calls that may have replaced it.
+  const currentWindowMode = (): WindowMode<LiveChatMessageItem> => windowMode;
 
   const isVisibleMessage = (message: LiveChatMessageItem) =>
     !deletedMessageIds.has(message.live_chat_message_id) && !message.message_deleted_at;
@@ -253,23 +266,29 @@ export default function LiveChatPanel(props: { mode: LiveChatPanelMode }) {
       setNextBeforeMessageId(oldestSentMessageId(update.list));
       setHasMore(true);
     }
-    if (update?.detached) detached = true;
+    if (update?.detached) windowMode = detachWindow(windowMode);
     return update;
   };
 
+  /** Reload the latest page into a detached window; does nothing otherwise. */
   const resyncLatest = async () => {
-    if (resyncing) return;
-    resyncing = true;
+    const resyncing = beginResync(windowMode);
+    if (!resyncing) return;
+    windowMode = resyncing;
+    resyncAttempt += 1;
+    const attempt = resyncAttempt;
+    setError(null);
     try {
       const response = await liveChatApi.getMessages({ limit: PAGE_SIZE });
+      const mode = currentWindowMode();
+      if (attempt !== resyncAttempt || mode.kind !== "resyncing") return;
       const latest = mergeLatest(
         response.data.items.filter(isVisibleMessage),
-        detachedBuffer.filter(isVisibleMessage),
+        mode.buffer.filter(isVisibleMessage),
         messageOrderKey,
       );
-      detached = false;
-      detachedBuffer = [];
-      scheduleBottomScroll();
+      windowMode = { kind: "live" };
+      scrollIntent = SCROLL_TO_BOTTOM;
       updateWindow((prev) =>
         trimOldest<LiveChatMessageView>([
           ...latest.map((message) => ({ kind: "sent" as const, message })),
@@ -280,8 +299,12 @@ export default function LiveChatPanel(props: { mode: LiveChatPanelMode }) {
       setHasMore(response.data.has_more);
     } catch (err) {
       console.error("Failed to load the latest live chat messages:", err);
-    } finally {
-      resyncing = false;
+      if (attempt !== resyncAttempt) return;
+      // Stay detached with the buffer intact, and say so: without a message
+      // the window silently stops following the conversation until the reader
+      // scrolls or sends again.
+      windowMode = failResync(currentWindowMode());
+      setError(t("live_chat.connection_failed"));
     }
   };
 
@@ -342,33 +365,21 @@ export default function LiveChatPanel(props: { mode: LiveChatPanelMode }) {
     return remaining <= AUTO_SCROLL_BOTTOM_THRESHOLD_PX;
   };
 
-  const scheduleBottomScroll = () => {
-    shouldScrollAfterRender = true;
-  };
-
-  const restoreOrScrollAfterRender = () => {
+  const applyScrollIntentAfterRender = () => {
     window.requestAnimationFrame(() => {
       if (!messagesScrollEl) return;
-      if (preserveScrollOffsetAfterRender !== null) {
-        messagesScrollEl.scrollTop =
-          messagesScrollEl.scrollHeight - preserveScrollOffsetAfterRender;
-        preserveScrollOffsetAfterRender = null;
-        return;
-      }
-
+      const scrollTop = scrollTopAfterRender(scrollIntent, messagesScrollEl.scrollHeight);
+      scrollIntent = NO_SCROLL;
       // Scroll only this list: the panel can sit below the fold on the home
       // page, where scrollIntoView would drag the whole document to it.
-      if (shouldScrollAfterRender) {
-        messagesScrollEl.scrollTop = messagesScrollEl.scrollHeight;
-        shouldScrollAfterRender = false;
-      }
+      if (scrollTop !== null) messagesScrollEl.scrollTop = scrollTop;
     });
   };
 
   // The list itself, not its length: a full window keeps the same length as
   // messages arrive.
   createEffect(visibleMessages, () => {
-    restoreOrScrollAfterRender();
+    applyScrollIntentAfterRender();
   });
 
   // Surface transport errors from the shared socket and clear them on recovery.
@@ -385,12 +396,12 @@ export default function LiveChatPanel(props: { mode: LiveChatPanelMode }) {
 
   const applyGreeting = (greeting: LiveChatGreeting) => {
     setActor(greeting.actor);
-    detached = false;
-    detachedBuffer = [];
+    windowMode = { kind: "live" };
+    resyncAttempt += 1;
     setMessages(
       greeting.recentMessages.filter(isVisibleMessage).slice(-LIVE_CHAT_HISTORY_LIMIT).map((message) => ({ kind: "sent", message })),
     );
-    scheduleBottomScroll();
+    scrollIntent = SCROLL_TO_BOTTOM;
     setNextBeforeMessageId(greeting.recentMessages[0]?.live_chat_message_id ?? null);
     setHasMore(greeting.hasOlder);
     setConnectedCount(greeting.connectedCount);
@@ -404,21 +415,21 @@ export default function LiveChatPanel(props: { mode: LiveChatPanelMode }) {
       case "message": {
         const message = event.message;
         if (!isVisibleMessage(message)) break;
-        if (detached) {
-          detachedBuffer = bufferDetached(detachedBuffer, message);
+        if (windowMode.kind !== "live") {
+          windowMode = bufferWhileAway(windowMode, message);
           break;
         }
         // A scroll still pending means the last message has not rendered yet, so
         // in a burst the measured distance would wrongly say the reader left.
-        const atLiveEdge = shouldScrollAfterRender || isNearBottom();
+        const atLiveEdge = scrollIntent.kind === "bottom" || isNearBottom();
         const update = updateWindow((prev) =>
           containsSentMessage(prev, message.live_chat_message_id)
             ? null
             : appendLive<LiveChatMessageView>(prev, { kind: "sent", message }, atLiveEdge),
         );
-        // An unchanged list renders nothing, so nothing would clear the flag.
-        if (update) shouldScrollAfterRender = atLiveEdge;
-        if (update?.detached) detachedBuffer = bufferDetached(detachedBuffer, message);
+        // An unchanged list renders nothing, so nothing would consume the intent.
+        if (update && atLiveEdge) scrollIntent = SCROLL_TO_BOTTOM;
+        if (update?.detached) windowMode = bufferWhileAway(currentWindowMode(), message);
         break;
       }
       case "message_ack":
@@ -426,7 +437,7 @@ export default function LiveChatPanel(props: { mode: LiveChatPanelMode }) {
           setMessages((current) => current.filter((item) => item.kind !== "pending" || item.client_message_id !== event.client_message_id));
           break;
         }
-        scheduleBottomScroll();
+        scrollIntent = SCROLL_TO_BOTTOM;
         // The sender is at the live edge, so any overflow drops the oldest.
         updateWindow((prev) =>
           trimOldest(replacePendingMessage(prev, event.client_message_id, event.message)),
@@ -434,16 +445,6 @@ export default function LiveChatPanel(props: { mode: LiveChatPanelMode }) {
         break;
       case "message_deleted":
         removeMessage(event.live_chat_message_id);
-        break;
-      case "typing":
-        setTypingActors((prev) => {
-          const key = actorKey(event.actor);
-          const withoutActor = prev.filter((item) => actorKey(item) !== key);
-          return event.is_typing ? [...withoutActor, event.actor] : withoutActor;
-        });
-        if (event.is_typing) {
-          scheduleTypingExpiry(event.expires_at);
-        }
         break;
       case "typing_set":
         setTypingActors(event.actors);
@@ -460,10 +461,8 @@ export default function LiveChatPanel(props: { mode: LiveChatPanelMode }) {
       case "heartbeat_ack":
         break;
       case "error":
-        if (event.code !== "heartbeat_ack") {
-          setError(event.message);
-          setMessages(markPendingMessagesFailed);
-        }
+        setError(event.message);
+        setMessages(markPendingMessagesFailed);
         break;
       case "rtc":
         // Handled by the RTC context; ignored here.
@@ -485,8 +484,6 @@ export default function LiveChatPanel(props: { mode: LiveChatPanelMode }) {
             );
           case "typing":
             return socket.send(encodeTypingFrame(event.is_typing));
-          case "heartbeat":
-            return socket.send(encodePingFrame(parseHeartbeatNonce(event.nonce)));
         }
       }
       return socket.send(JSON.stringify(event));
@@ -499,14 +496,6 @@ export default function LiveChatPanel(props: { mode: LiveChatPanelMode }) {
 
   const sendTyping = (isTyping: boolean) => {
     sendEvent({ type: "typing", is_typing: isTyping });
-  };
-
-  const parseHeartbeatNonce = (nonce: string): bigint => {
-    try {
-      return BigInt(nonce);
-    } catch {
-      return 0n;
-    }
   };
 
   const clearTypingTimers = () => {
@@ -577,8 +566,8 @@ export default function LiveChatPanel(props: { mode: LiveChatPanelMode }) {
     const currentActor = actor();
     // Sending returns the reader to the live edge; a detached window first
     // reloads the latest page, which keeps this pending entry.
-    if (detached) void resyncLatest();
-    scheduleBottomScroll();
+    void resyncLatest();
+    scrollIntent = SCROLL_TO_BOTTOM;
     updateWindow((prev) =>
       trimOldest<LiveChatMessageView>([
         ...prev,
@@ -603,10 +592,6 @@ export default function LiveChatPanel(props: { mode: LiveChatPanelMode }) {
   const loadOlder = async () => {
     const before = nextBeforeMessageId();
     if (!before || loadingOlder()) return;
-    if (messagesScrollEl) {
-      preserveScrollOffsetAfterRender =
-        messagesScrollEl.scrollHeight - messagesScrollEl.scrollTop;
-    }
     setLoadingOlder(true);
     setError(null);
     try {
@@ -614,6 +599,16 @@ export default function LiveChatPanel(props: { mode: LiveChatPanelMode }) {
         limit: PAGE_SIZE,
         before_message_id: before,
       });
+      // Measured now, not before the request: a live message rendered while
+      // the page was loading would have consumed an earlier measurement and
+      // left the page itself to jump, and a failed request would have left
+      // one behind for an unrelated render.
+      if (messagesScrollEl) {
+        scrollIntent = preserveScroll(
+          messagesScrollEl.scrollHeight,
+          messagesScrollEl.scrollTop,
+        );
+      }
       // The reader is at the top: keep the page just loaded and drop the
       // newest entries instead, detaching the window from the live tail.
       updateWindow((prev) =>
@@ -628,6 +623,7 @@ export default function LiveChatPanel(props: { mode: LiveChatPanelMode }) {
       setHasMore(response.data.has_more);
     } catch (err) {
       console.error("Failed to load older live chat messages:", err);
+      scrollIntent = abandonPreserve(scrollIntent);
       setError(t("live_chat.load_older_failed"));
     } finally {
       setLoadingOlder(false);
@@ -694,7 +690,7 @@ export default function LiveChatPanel(props: { mode: LiveChatPanelMode }) {
         ref={messagesScrollEl}
         class="live-chat-messages"
         onScroll={() => {
-          if (detached && isNearBottom()) void resyncLatest();
+          if (windowMode.kind === "detached" && isNearBottom()) void resyncLatest();
         }}
       >
         <Show when={isFull() && hasMore()}>
