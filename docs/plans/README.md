@@ -6,13 +6,13 @@ For resumable work, follow the status and handoff fields in [documentation instr
 
 ## Current Plans
 
-- [Workspace improvement pass, December 6](2026-12-06-improvement-pass.md)
 - [Port the EU5 Location Filter from Slint to iced](2026-11-24-eu5-iced-port.md)
 - [Minecraft live integration fixes](2026-09-28-minecraft-live-fixes.md)
 - [Live chat](live-chat.md)
 
 ## Completed
 
+- [Workspace improvement pass, December 6](2026-12-06-improvement-pass.md)
 - [Dependency upgrade, December 6](2026-12-06-dependency-upgrade.md)
 - [Backend query round-trip pass](2026-11-27-query-pipelining.md)
 - [Dependency upgrade, November 23](2026-11-23-dependency-upgrade.md)

@@ -26,6 +26,8 @@ This folder holds workspace-level implementation notes, plans, and engineering c
 - [November 21 dependency upgrade: stable Solid 2 and current Rust crates](plans/2026-11-21-dependency-upgrade.md)
 - [November 21 KCNA archive integration and three more languages](plans/2026-11-21-kcna-archive-integration.md)
 - [November 21 AVIF photographs stored as uploaded](plans/2026-11-21-avif-photograph-passthrough.md)
+- [December 6 improvement pass: reviewed fixes across every area, packed Geo-IP tables](plans/2026-12-06-improvement-pass.md)
+- [December 6 dependency upgrade](plans/2026-12-06-dependency-upgrade.md)
 - `architecture/be/` - backend architecture and boundary conventions.
 - `design/fe/` - frontend interaction and visual design.
 - `plans/` - implementation plans before code changes begin.
