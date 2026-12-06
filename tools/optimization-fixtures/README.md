@@ -4,7 +4,7 @@ This workspace Rust binary supplies synthetic PostgreSQL accounts/content/retent
 
 For an automatically managed campaign, run `./build_pgo_and_bolt.sh` from a clean committed workspace. It prepares a fresh private runtime, isolated PostgreSQL 18 container, inventory, and unique config, supervises the providers, runs the optimization campaign, and removes its owned processes/container afterward. See the [optimization runbook](../optimization/README.md) for prerequisites, resource limits, and retained failure diagnostics. The following instructions apply to manually managed fixtures.
 
-Use the dedicated PostgreSQL listener at `127.0.0.1:35432` with user `optimization_fixture`, a password beginning with `optimization-fixture-`, and a database named `cyhdev_optimization_*`. No socket/query overrides or other database listener is admitted. The database role needs create/drop database privileges in this disposable instance. PostgreSQL client tools, OpenSSL, the checked-in public Geo-IP bundles, locked frontend dependencies, and Chromium must be available.
+Use the dedicated PostgreSQL listener at `127.0.0.1:35432` with user `optimization_fixture`, a password beginning with `optimization-fixture-`, and a database named `cyhdev_optimization_*`. No socket/query overrides or other database listener is admitted. The database role needs create/drop database privileges in this disposable instance. PostgreSQL client tools, OpenSSL, the local Geo-IP bundles `rust-be-template/geo_ipv4.db` and `geo_ipv6.db` (ignored by Git), locked frontend dependencies, and Chromium must be available.
 
 Run from the workspace root:
 

@@ -1,178 +1,105 @@
-use bitcode::{Decode, Encode};
-use std::io::Read;
-use std::path::Path;
+//! Builds a Geo-IP bundle from an IP2Location LITE CSV file.
+//!
+//! Usage: `process_ip2location_dbs -ipv [4|6] <csv> <output-bundle>`. The CSV may
+//! be the DB9 or the DB11 edition; DB11's time zone column is ignored. The
+//! output is the packed bundle format the backend loads, written at zstd level
+//! 22; see `docs/architecture/be/geo-ip.md`.
+
 use std::{
-    collections::BTreeMap,
     fs::File,
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader},
+    path::Path,
+    process::ExitCode,
+    time::Instant,
 };
 
-#[derive(Encode, Decode, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub enum IpRangeKey {
-    V4(u32),
-    V6(u128),
-}
+use rust_be_template::features::geo::repository::geo_ip_bundle::{
+    address::RangeAddress,
+    builder::TableBuilder,
+    source_csv::{CsvLayout, parse_row},
+    writer::{BUNDLE_ZSTD_LEVEL, encode_bundle, write_bundle_file},
+};
 
-#[derive(Encode, Decode, Debug, Clone)]
-pub struct RawIpEntry {
-    start: IpRangeKey,
-    end: IpRangeKey,
-    country_code: String,
-    country_name: String,
-    state: String,
-    city: String,
-    lat: f64,
-    lon: f64,
-    postal: String,
-}
+const USAGE: &str = "Usage: process_ip2location_dbs -ipv [4|6] <csv> <output-bundle>";
 
-#[derive(Encode, Decode, Debug, Clone)]
-pub struct RawGeoIpBundle {
-    entries: BTreeMap<IpRangeKey, RawIpEntry>,
-}
-
-fn main() {
-    match run() {
-        Ok(()) => {}
-        Err(e) => {
-            eprintln!("Failed to process IP2Location database: {e}");
-            std::process::exit(1);
+fn main() -> ExitCode {
+    let arguments: Vec<String> = std::env::args().collect();
+    let result = match arguments.as_slice() {
+        [_, flag, family, input, output] if flag == "-ipv" && family == "4" => {
+            convert::<u32>(Path::new(input), Path::new(output))
+        }
+        [_, flag, family, input, output] if flag == "-ipv" && family == "6" => {
+            convert::<u128>(Path::new(input), Path::new(output))
+        }
+        _ => {
+            eprintln!("{USAGE}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("Failed to process IP2Location database: {error}");
+            ExitCode::FAILURE
         }
     }
 }
 
-#[allow(clippy::manual_unwrap_or_default)]
-fn parse_or_zero<T>(raw: &str) -> T
-where
-    T: std::str::FromStr + Default,
-{
-    match raw.parse::<T>() {
-        Ok(value) => value,
-        Err(_) => T::default(),
-    }
-}
-
-fn run() -> anyhow::Result<()> {
-    // Arguments: -ipv [4|6] <geocsv> <output-bundle>
-    let args: Vec<String> = std::env::args().collect();
-    if args.len() != 5 || args[1] != "-ipv" || (args[2] != "4" && args[2] != "6") {
-        eprintln!("Usage: {} -ipv [4|6] <geocsv> <output-bundle>", args[0]);
-        std::process::exit(1);
-    }
-    let is_ipv6 = args[2] == "6";
-    let input_path = &args[3];
-    let output_path = &args[4];
-
-    // 1) Load CSV into RAM
-    let mut raw_csv_data = Vec::new();
-    {
-        let file = File::open(Path::new(input_path))?;
-        let mut reader = BufReader::new(file);
-        reader.read_to_end(&mut raw_csv_data)?;
-    }
-    let input_kib = raw_csv_data.len() as f64 / 1024.0;
-    println!("Input file size: {input_kib:.2} KiB");
-
-    // Parse CSV into RawIpEntry structs
-    let mut raw_ip_map = BTreeMap::<IpRangeKey, RawIpEntry>::new();
-    let reader = BufReader::new(&raw_csv_data[..]);
-    for line in reader.lines() {
-        #[allow(clippy::question_mark)]
-        let line = match line {
-            Ok(line) => line,
-            Err(e) => return Err(e.into()),
-        };
+fn convert<A: RangeAddress>(input: &Path, output: &Path) -> anyhow::Result<()> {
+    let started = Instant::now();
+    let reader = BufReader::new(File::open(input)?);
+    let mut builder = TableBuilder::<A>::new();
+    let mut layout: Option<CsvLayout> = None;
+    let mut rows: usize = 0;
+    for (index, line) in reader.lines().enumerate() {
+        let line = line?;
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        let mut fields = vec![];
-        let mut tmp = String::new();
-        let mut quoted = false;
-        for c in line.chars() {
-            match c {
-                '"' if !quoted => quoted = true,
-                '"' if quoted => quoted = false,
-                ',' if !quoted => {
-                    fields.push(tmp.clone());
-                    tmp.clear();
-                }
-                _ => tmp.push(c),
+        let at = format!("{}:{}", input.display(), index + 1);
+        let (row_layout, row) = match parse_row(line) {
+            Ok(parsed) => parsed,
+            Err(error) => anyhow::bail!("{at}: {error}"),
+        };
+        match layout {
+            None => layout = Some(row_layout),
+            Some(expected) if expected != row_layout => {
+                anyhow::bail!("{at}: a {row_layout:?} row in a {expected:?} file")
             }
+            Some(_) => {}
         }
-        if !tmp.is_empty() {
-            fields.push(tmp.clone());
-        }
-        if fields.len() < 9 {
-            continue;
-        }
-
-        let (start, end) = if is_ipv6 {
-            (
-                IpRangeKey::V6(parse_or_zero::<u128>(&fields[0])),
-                IpRangeKey::V6(parse_or_zero::<u128>(&fields[1])),
-            )
-        } else {
-            (
-                IpRangeKey::V4(parse_or_zero::<u32>(&fields[0])),
-                IpRangeKey::V4(parse_or_zero::<u32>(&fields[1])),
-            )
+        let (Some(first), Some(last)) = (A::from_u128(row.first), A::from_u128(row.last)) else {
+            anyhow::bail!("{at}: the range does not fit an IPv{} address", A::FAMILY);
         };
-
-        let country_code_str = fields[2].to_owned();
-        let country_name_str = fields[3].to_owned();
-        let state_str = fields[4].to_owned();
-        let city_str = fields[5].to_owned();
-        let lat = parse_or_zero::<f64>(&fields[6]);
-        let lon = parse_or_zero::<f64>(&fields[7]);
-        let postal_str = fields[8].to_owned();
-
-        let raw_entry = RawIpEntry {
-            start: start.clone(),
-            end,
-            country_code: country_code_str,
-            country_name: country_name_str,
-            state: state_str,
-            city: city_str,
-            lat,
-            lon,
-            postal: postal_str,
-        };
-        raw_ip_map.insert(start, raw_entry);
-    }
-
-    // 2) bitcode encode
-    let raw_bundle = RawGeoIpBundle {
-        entries: raw_ip_map,
-    };
-    let raw_encoded = bitcode::encode(&raw_bundle);
-    let raw_encoded_kib = raw_encoded.len() as f64 / 1024.0;
-    println!("Bitcode encoded size: {raw_encoded_kib:.2} KiB");
-
-    // 3) zstd 22 compress
-    let mut out_file = File::create(output_path)?;
-    let mut encoder = zstd::Encoder::new(&mut out_file, 22)?;
-    // One worker when the parallelism query fails or does not fit zstd's u32.
-    let workers = std::thread::available_parallelism()
-        .map_or(1, |count| u32::try_from(count.get()).unwrap_or(1));
-    match encoder.multithread(workers) {
-        Ok(()) => {}
-        Err(e) => eprintln!("Could not enable zstd multithreading: {e}"),
-    }
-    match encoder.long_distance_matching(true) {
-        Ok(()) => {}
-        Err(e) => eprintln!("Could not enable zstd long-distance matching: {e}"),
-    }
-    encoder.write_all(&raw_encoded)?;
-    let _encoder = encoder.finish()?;
-    let out_file_size = match std::fs::metadata(output_path) {
-        Ok(metadata) => metadata.len(),
-        Err(e) => {
-            eprintln!("Could not read output metadata: {e}");
-            0
+        if let Err(error) = builder.push(first, last, &row.location()) {
+            anyhow::bail!("{at}: {error}");
         }
+        rows += 1;
+    }
+    let parsed = started.elapsed();
+    let table = builder.finish()?;
+    let header = *table.header();
+    let started = Instant::now();
+    let bundle = encode_bundle(&table, BUNDLE_ZSTD_LEVEL)?;
+    let compressed = started.elapsed();
+    write_bundle_file(output, &bundle)?;
+    let edition = match layout {
+        Some(CsvLayout::Db9) => "DB9",
+        Some(CsvLayout::Db11) => "DB11",
+        None => "no",
     };
-    let compressed_kib = out_file_size as f64 / 1024.0;
-    println!("Compressed size: {compressed_kib:.2} KiB");
+    println!(
+        "{rows} {edition} rows read in {parsed:?}; {} left to the IPv4 table",
+        table.routed_ranges()
+    );
+    println!(
+        "{} pieces, {} locations, {} strings; payload {} bytes, bundle {} bytes at level {BUNDLE_ZSTD_LEVEL} in {compressed:?}",
+        header.range_count,
+        header.location_count,
+        header.string_count,
+        table.payload_len(),
+        bundle.len()
+    );
     Ok(())
 }

@@ -252,11 +252,11 @@ WORKDIR /app
 COPY --from=smoke-build /bin/server /app/server
 COPY --from=smoke-build /bin/minecraft-seed /app/minecraft-seed
 COPY tools/minecraft-seed/LICENSE tools/minecraft-seed/THIRD_PARTY_NOTICES.md /app/minecraft-seed-licenses/
-COPY --chmod=0444 rust-be-template/new_bundle_ipv4.db rust-be-template/new_bundle_ipv6.db /app/
+COPY --chmod=0444 rust-be-template/geo_ipv4.db rust-be-template/geo_ipv6.db /app/
 RUN test -x /app/server \
     && test -x /app/minecraft-seed \
-    && test -s /app/new_bundle_ipv4.db \
-    && test -s /app/new_bundle_ipv6.db \
+    && test -s /app/geo_ipv4.db \
+    && test -s /app/geo_ipv6.db \
     && (ldd /app/server >/tmp/server-ldd.txt 2>&1 || true) \
     && ! grep -q "not found" /tmp/server-ldd.txt \
     && rm /tmp/server-ldd.txt \
@@ -325,7 +325,7 @@ COPY --from=build --chmod=0555 /bin/server /bin/server
 COPY --from=build --chmod=0555 /bin/minecraft-seed /bin/minecraft-seed
 COPY --chmod=0444 tools/minecraft-seed/LICENSE tools/minecraft-seed/THIRD_PARTY_NOTICES.md /bin/minecraft-seed-licenses/
 COPY --from=build --chmod=0444 /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-COPY --chmod=0444 rust-be-template/new_bundle_ipv4.db rust-be-template/new_bundle_ipv6.db /bin/
+COPY --chmod=0444 rust-be-template/geo_ipv4.db rust-be-template/geo_ipv6.db /bin/
 
 # Set non-secret defaults. Inject database and service credentials at runtime.
 ENV HOST_IP="0.0.0.0"

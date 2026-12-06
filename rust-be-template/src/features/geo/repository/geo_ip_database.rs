@@ -1,119 +1,121 @@
-//! Memory-mapped, compressed Geo-IP database storage and lookup.
+//! Geo-IP lookup over packed IPv4 and IPv6 range tables.
+//!
+//! The tables load from the bundle files described in
+//! `docs/architecture/be/geo-ip.md` and stay read-only for the process lifetime.
 
-use std::{collections::BTreeMap, fs::File, net::IpAddr, path::Path};
+use std::{
+    net::IpAddr,
+    path::Path,
+    time::{Duration, Instant},
+};
 
 use crate::features::geo::domain::geo_ip::IpInfo;
-use bitcode::Decode;
-use internment::Intern;
-use memmap2::MmapOptions;
 
-#[derive(Decode, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub enum IpRangeKey {
-    V4(u32),
-    V6(u128),
-}
+use super::geo_ip_bundle::{
+    error::{BundleError, BundleFileError},
+    reader::read_bundle,
+    table::{LocationView, RangeTable},
+};
 
-#[derive(Decode)]
-struct RawIpEntry {
-    start: IpRangeKey,
-    end: IpRangeKey,
-    country_code: String,
-    country_name: String,
-    state: String,
-    city: String,
-    lat: f64,
-    lon: f64,
-    postal: String,
-}
-
-#[derive(Decode)]
-struct RawGeoIpBundle {
-    entries: BTreeMap<IpRangeKey, RawIpEntry>,
-}
-
-pub struct IpEntry {
-    end: IpRangeKey,
-    country_code: Intern<String>,
-    country_name: Intern<String>,
-    state: Intern<String>,
-    city: Intern<String>,
-    postal: Intern<String>,
-    latitude: f64,
-    longitude: f64,
-}
-
-impl IpEntry {
-    fn contains(&self, ip: IpAddr) -> bool {
-        match (ip, &self.end) {
-            (IpAddr::V4(address), IpRangeKey::V4(end)) => u32::from(address) <= *end,
-            (IpAddr::V6(address), IpRangeKey::V6(end)) => u128::from(address) <= *end,
-            _ => false,
-        }
-    }
-}
+/// Bundle files, relative to the backend's working directory. They differ from
+/// the previous format's `new_bundle_ipv4.db` and `new_bundle_ipv6.db`, so a
+/// checkout of either format finds its own files.
+pub const IPV4_BUNDLE: &str = "geo_ipv4.db";
+pub const IPV6_BUNDLE: &str = "geo_ipv6.db";
 
 pub struct GeoIpDatabases {
-    v4: BTreeMap<IpRangeKey, IpEntry>,
-    v6: BTreeMap<IpRangeKey, IpEntry>,
+    v4: RangeTable<u32>,
+    v6: RangeTable<u128>,
 }
 
 impl GeoIpDatabases {
-    pub fn load_default() -> anyhow::Result<(Self, std::time::Duration)> {
-        let start = std::time::Instant::now();
-        let v4 = load_database(Path::new("./new_bundle_ipv4.db"))?;
-        let v6 = load_database(Path::new("./new_bundle_ipv6.db"))?;
-        Ok((Self { v4, v6 }, start.elapsed()))
+    pub fn new(v4: RangeTable<u32>, v6: RangeTable<u128>) -> Self {
+        Self { v4, v6 }
     }
 
+    /// Loads the bundles from the working directory and reports how long it took.
+    pub fn load_default() -> anyhow::Result<(Self, Duration)> {
+        let started = Instant::now();
+        let databases = Self::load(Path::new(IPV4_BUNDLE), Path::new(IPV6_BUNDLE))?;
+        Ok((databases, started.elapsed()))
+    }
+
+    /// Loads the bundles off the async runtime, since decompressing and
+    /// validating them is CPU-bound for about a second, and logs the outcome.
+    pub async fn load_at_startup() -> anyhow::Result<Self> {
+        let (databases, elapsed) = tokio::task::spawn_blocking(Self::load_default).await??;
+        tracing::info!(
+            elapsed = ?elapsed,
+            ipv4_ranges = databases.v4.piece_starts().len(),
+            ipv6_ranges = databases.v6.piece_starts().len(),
+            retained_bytes = databases.retained_bytes(),
+            "Geo-IP databases loaded"
+        );
+        Ok(databases)
+    }
+
+    /// Loads both bundles, the IPv6 one on a second thread since the two are
+    /// independent and each takes a noticeable part of startup.
+    pub fn load(v4: &Path, v6: &Path) -> Result<Self, BundleFileError> {
+        let (v4_table, v6_table) = std::thread::scope(|scope| {
+            let v6_loader = scope.spawn(|| read_bundle::<u128>(v6));
+            let v4_table = read_bundle::<u32>(v4);
+            let v6_table = match v6_loader.join() {
+                Ok(result) => result,
+                Err(_) => Err(BundleFileError {
+                    path: v6.to_path_buf(),
+                    reason: BundleError::LoaderPanicked,
+                }),
+            };
+            (v4_table, v6_table)
+        });
+        Ok(Self::new(v4_table?, v6_table?))
+    }
+
+    /// The location of `ip`. An IPv4-mapped IPv6 address (`::ffff:a.b.c.d`)
+    /// is that IPv4 address written in IPv6 form, so the IPv4 table answers it;
+    /// the IPv6 table keeps no ranges in that block.
+    pub fn locate(&self, ip: IpAddr) -> Option<LocationView<'_>> {
+        match ip {
+            IpAddr::V4(address) => self.v4.lookup(u32::from(address)),
+            IpAddr::V6(address) => match address.to_ipv4_mapped() {
+                Some(mapped) => self.v4.lookup(u32::from(mapped)),
+                None => self.v6.lookup(u128::from(address)),
+            },
+        }
+    }
+
+    /// The response for `ip`, which keeps the address as it was asked for.
     pub fn lookup(&self, ip: IpAddr) -> Option<IpInfo> {
-        let candidate = match ip {
-            IpAddr::V4(address) => self.v4.range(..=IpRangeKey::V4(address.into())).next_back(),
-            IpAddr::V6(address) => self.v6.range(..=IpRangeKey::V6(address.into())).next_back(),
-        };
-        candidate
-            .filter(|(_, entry)| entry.contains(ip))
-            .map(|(_, entry)| IpInfo {
-                ip: ip.to_string(),
-                country_code: entry.country_code.to_string(),
-                country_name: entry.country_name.to_string(),
-                state: entry.state.to_string(),
-                city: entry.city.to_string(),
-                postal: entry.postal.to_string(),
-                latitude: entry.latitude,
-                longitude: entry.longitude,
-            })
-    }
-}
-
-fn load_database(path: &Path) -> anyhow::Result<BTreeMap<IpRangeKey, IpEntry>> {
-    let file = File::open(path)?;
-    // The deployment database files are immutable for the process lifetime;
-    // mapping avoids a second compressed-file allocation before zstd decode.
-    let mapped = unsafe { MmapOptions::new().map(&file)? };
-    let decompressed = zstd::stream::decode_all(&mapped[..])?;
-    let raw: RawGeoIpBundle = bitcode::decode(&decompressed)?;
-    drop(decompressed);
-    Ok(raw
-        .entries
-        .into_iter()
-        .map(|(key, raw)| {
-            (
-                key,
-                IpEntry {
-                    end: raw.end,
-                    country_code: Intern::new(raw.country_code),
-                    country_name: Intern::new(raw.country_name),
-                    state: Intern::new(raw.state),
-                    city: Intern::new(raw.city),
-                    postal: Intern::new(raw.postal),
-                    latitude: raw.lat,
-                    longitude: raw.lon,
-                },
-            )
+        self.locate(ip).map(|location| IpInfo {
+            ip: ip.to_string(),
+            country_code: location.country_code.to_owned(),
+            country_name: location.country_name.to_owned(),
+            state: location.state.to_owned(),
+            city: location.city.to_owned(),
+            postal: location.postal.to_owned(),
+            latitude: location.latitude.degrees(),
+            longitude: location.longitude.degrees(),
         })
-        .collect())
+    }
+
+    pub fn ipv4(&self) -> &RangeTable<u32> {
+        &self.v4
+    }
+
+    pub fn ipv6(&self) -> &RangeTable<u128> {
+        &self.v6
+    }
+
+    pub fn retained_bytes(&self) -> usize {
+        self.v4.retained_bytes() + self.v6.retained_bytes()
+    }
 }
 
 #[cfg(test)]
-#[path = "geo_ip_database_layout_tests.rs"]
-mod layout_report;
+#[path = "geo_ip_database_tests.rs"]
+mod tests;
+
+#[cfg(test)]
+#[path = "geo_ip_database_report_tests.rs"]
+mod report;

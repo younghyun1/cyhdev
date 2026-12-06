@@ -82,10 +82,10 @@ pub(super) fn prerequisites(root: &Path) -> TaskResult<PathBuf> {
             "managed fixtures require PostgreSQL 18 client tools to match postgres:18".into(),
         ));
     }
-    for name in ["new_bundle_ipv4.db", "new_bundle_ipv6.db"] {
+    for name in ["geo_ipv4.db", "geo_ipv6.db"] {
         if !root.join("rust-be-template").join(name).is_file() {
             return Err(TaskError(format!(
-                "optimization prerequisite is missing: public Geo-IP bundle {name}"
+                "optimization prerequisite is missing: Geo-IP bundle rust-be-template/{name}"
             )));
         }
     }
