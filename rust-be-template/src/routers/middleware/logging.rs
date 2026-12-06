@@ -107,7 +107,6 @@ pub async fn log_middleware(
         }
     }
 
-    request.extensions_mut().insert(now);
     request.extensions_mut().insert(RequestLogContext {
         request_id: request_id.clone(),
         received_at: now,
