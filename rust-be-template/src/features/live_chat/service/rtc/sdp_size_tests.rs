@@ -4,7 +4,6 @@
 //! is bounded by the largest offer. The offer for a subscriber carries two
 //! media sections for every other participant.
 
-use std::net::{Ipv4Addr, UdpSocket};
 use std::sync::Arc;
 
 use rtc::media_stream::MediaStreamTrack;
@@ -17,9 +16,10 @@ use webrtc::media_stream::track_local::TrackLocal;
 use webrtc::media_stream::track_local::static_rtp::TrackLocalStaticRTP;
 use webrtc::peer_connection::PeerConnection;
 
-use super::config::{MAX_ROOM_PARTICIPANTS, RtcConfig};
+use super::config::MAX_ROOM_PARTICIPANTS;
 use super::engine::RtcEngine;
 use super::peer::RtcPeerEventHandler;
+use super::test_engine::loopback_engine;
 use crate::features::live_chat::{
     api::binary_codec::encode_server_event, domain::rtc::RtcServerSignal,
     service::cache::LiveChatServerEvent,
@@ -28,22 +28,6 @@ use crate::features::live_chat::{
 /// Bytes left in the frame for what the measurement cannot produce: the ICE
 /// candidate lines the SFU adds once it has gathered its host candidate.
 const REQUIRED_HEADROOM_BYTES: usize = 1024;
-
-/// An engine with the production codec and interceptor setup on a free
-/// loopback port, so the test cannot collide with a running backend.
-async fn engine() -> anyhow::Result<RtcEngine> {
-    let probe = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))?;
-    let udp_port_start = probe.local_addr()?.port();
-    drop(probe);
-    RtcEngine::new(RtcConfig {
-        enabled: true,
-        public_ip: "127.0.0.1".to_owned(),
-        udp_port_start,
-        max_participants: 4,
-        turn: None,
-    })
-    .await
-}
 
 fn coding(ssrc: u32, rtx_ssrc: Option<u32>, codec: RTCRtpCodec) -> RTCRtpEncodingParameters {
     RTCRtpEncodingParameters {
@@ -170,7 +154,7 @@ fn offer_frame(sdp: String) -> anyhow::Result<Vec<u8>> {
 
 #[tokio::test]
 async fn the_largest_accepted_room_fits_a_signaling_frame() -> anyhow::Result<()> {
-    let engine = engine().await?;
+    let engine = loopback_engine().await?;
     for participants in [2, 8, 16, MAX_ROOM_PARTICIPANTS] {
         let sdp = renegotiation_offer(&engine, participants).await?;
         println!("participants={participants} offer_bytes={}", sdp.len());
@@ -188,7 +172,7 @@ async fn the_largest_accepted_room_fits_a_signaling_frame() -> anyhow::Result<()
 
 #[tokio::test]
 async fn an_offer_beyond_the_frame_is_refused_by_the_codec() -> anyhow::Result<()> {
-    let engine = engine().await?;
+    let engine = loopback_engine().await?;
     // Twice the accepted room is far past the limit under any codec mix.
     let sdp = renegotiation_offer(&engine, 2 * MAX_ROOM_PARTICIPANTS).await?;
     assert!(sdp.len() > usize::from(u16::MAX));

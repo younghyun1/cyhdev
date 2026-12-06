@@ -78,6 +78,25 @@ const RtcContext = createContext<RtcContextValue>();
 // server's rate limit or its answer was lost.
 const NEGOTIATION_TIMEOUT_MS = 15_000;
 
+// Longest a new join waits for the server's reply to an earlier join on this
+// socket. A join the rate limit dropped gets no reply at all.
+const EARLIER_JOIN_REPLY_TIMEOUT_MS = 15_000;
+
+// Error codes the server sends in reply to a join, in place of an answer.
+const JOIN_REPLY_ERROR_CODES = new Set([
+  "rtc_disabled",
+  "rtc_unavailable",
+  "room_full",
+  "sdp_failed",
+  "persist_failed",
+  "banned",
+  "duplicate_join",
+  "already_in_call",
+  "account_deleted",
+  // The answer itself did not fit a signaling frame.
+  "sdp_too_large",
+]);
+
 // Error codes that end the local call.
 const FATAL_RTC_ERROR_CODES = new Set([
   "rtc_disabled",
@@ -139,6 +158,14 @@ export const RtcProvider: ParentComponent = (props) => {
   let phase: CallPhase = { kind: "idle" };
   // Numbers each join so a stale attempt recognizes that it was replaced.
   let attempts = 0;
+  // The attempt whose join the server has not replied to yet. The server reads
+  // one socket's signals in order and replies to every join it receives with
+  // one answer or one error, so the next such reply belongs to this attempt,
+  // even after the attempt ended. A join sent after a timeout would otherwise
+  // be handed the late reply to the one before it.
+  let unanswered: number | null = null;
+  // Joins waiting for that reply before they send their own.
+  const replyWaiters = new Set<() => void>();
   const [phaseView, setPhaseView] = createSignal<CallPhase>(phase);
   const [callError, setCallError] = createSignal<string | null>(null);
   const [micOn, setMicOn] = createSignal(true);
@@ -193,6 +220,46 @@ export const RtcProvider: ParentComponent = (props) => {
   });
 
   const participantCount = createMemo(() => roster().length);
+
+  /** Marks the outstanding join as replied to and releases waiting joins. */
+  const settleJoin = () => {
+    unanswered = null;
+    for (const wake of [...replyWaiters]) wake();
+  };
+
+  /**
+   * Resolves once no earlier join awaits its reply, or after
+   * EARLIER_JOIN_REPLY_TIMEOUT_MS, when that join is taken as dropped.
+   */
+  const earlierJoinReplied = (): Promise<void> => {
+    const awaited = unanswered;
+    if (awaited === null) return Promise.resolve();
+    return new Promise((resolve) => {
+      const wake = () => {
+        window.clearTimeout(timer);
+        replyWaiters.delete(wake);
+        resolve();
+      };
+      const timer = window.setTimeout(() => {
+        if (unanswered === awaited) unanswered = null;
+        wake();
+      }, EARLIER_JOIN_REPLY_TIMEOUT_MS);
+      replyWaiters.add(wake);
+    });
+  };
+
+  /**
+   * Takes the reply to the outstanding join and says whether it belongs to the
+   * attempt still negotiating. A reply to an attempt that already ended is
+   * consumed here and must not touch the current one.
+   */
+  const takeJoinReply = (): boolean => {
+    const answered = unanswered;
+    if (answered === null) return false;
+    settleJoin();
+    const current = currentPhase();
+    return current.kind === "negotiating" && current.attempt === answered;
+  };
 
   const sendRtc = (signal: RtcClientSignal): boolean => {
     if (socket.isBinary()) {
@@ -318,7 +385,9 @@ export const RtcProvider: ParentComponent = (props) => {
   const handleRtcSignal = async (signal: RtcServerSignal) => {
     switch (signal.kind) {
       case "answer":
-        await applyAnswer(signal.sdp);
+        // The server answers only joins. An answer with no join outstanding,
+        // or for an attempt that ended, carries another peer's parameters.
+        if (takeJoinReply()) await applyAnswer(signal.sdp);
         break;
       case "offer":
         await answerOffer(signal.sdp);
@@ -348,6 +417,15 @@ export const RtcProvider: ParentComponent = (props) => {
         setRoster(signal.participants);
         break;
       case "error":
+        // A refused join from an attempt that already ended must neither end
+        // a newer attempt nor replace the reason already shown.
+        if (
+          unanswered !== null &&
+          JOIN_REPLY_ERROR_CODES.has(signal.code) &&
+          !takeJoinReply()
+        ) {
+          return;
+        }
         // The server only reports errors about a join it received. One that
         // arrives in any other phase is about a call this client already
         // ended, and must neither end a newer attempt nor replace the reason
@@ -384,6 +462,10 @@ export const RtcProvider: ParentComponent = (props) => {
       end(t("call.permission_denied"));
       return;
     }
+    // An earlier join on this socket that ended before its reply arrived
+    // still gets one; the new join is sent only after it, so that reply is
+    // not mistaken for this attempt's.
+    await earlierJoinReplied();
     if (!stillIn("acquiring")) {
       // The camera prompt resolved after Leave or a reset; release the devices.
       stopTracks(stream);
@@ -437,7 +519,11 @@ export const RtcProvider: ParentComponent = (props) => {
         want_video: true,
       });
       // Nothing reached the server, so there is nothing to tell it.
-      if (!sent) end(t("call.not_connected"), false);
+      if (!sent) {
+        end(t("call.not_connected"), false);
+        return;
+      }
+      unanswered = attempt;
     } catch (err) {
       if (!stillIn("negotiating")) return;
       console.error("Failed to create call offer:", err);
@@ -480,6 +566,8 @@ export const RtcProvider: ParentComponent = (props) => {
     () => socket.connectionState(),
     (state) => {
       if (state !== "closed" && state !== "error") return;
+      // Replies to joins on the old socket will never arrive.
+      settleJoin();
       // A dropped socket took the SFU peer with it, and there is nobody to tell.
       end(null, false);
       // Without a socket the roster can no longer follow the room. The next
@@ -488,7 +576,13 @@ export const RtcProvider: ParentComponent = (props) => {
     },
   );
 
-  onCleanup(() => release(true));
+  // Both steps write no signal, which Solid refuses from a component's cleanup:
+  // settleJoin wakes any join still waiting for an earlier reply so it can see
+  // the call is gone, and release ends the call itself.
+  onCleanup(() => {
+    settleJoin();
+    release(true);
+  });
 
   const value: RtcContextValue = {
     callState,

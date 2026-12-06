@@ -125,6 +125,7 @@ final class WorldDataBridge implements AutoCloseable {
         int scanned = 0;
         int missing = 0;
         boolean truncated = false;
+        var structureVisibility = new StructureVisibility((chunkX, chunkZ) -> visible(context, chunkX, chunkZ));
         for (int dz = 0; dz < request.height(); dz++) {
             for (int dx = 0; dx < request.width(); dx++) {
                 checkActive(client, expires);
@@ -139,16 +140,23 @@ final class WorldDataBridge implements AutoCloseable {
                 switch (request) {
                     case WorldProtocol.Area area -> {
                         sampleArea(snapshot, context, area.y(), cells);
+                        SavedStructures.Result saved;
                         try {
-                            SavedStructures.Result saved = SavedStructures.read(context.regionDirectory(), x, z);
-                            truncated |= saved.truncated();
-                            for (WorldProtocol.Structure structure : saved.structures()) {
+                            saved = SavedStructures.read(context.regionDirectory(), x, z);
+                        } catch (IOException error) {
+                            // A concurrent world save can replace region data; keep terrain results and show incomplete structures.
+                            saved = new SavedStructures.Result(List.of(), true);
+                        }
+                        truncated |= saved.truncated();
+                        if (!saved.structures().isEmpty()) {
+                            // A visible start chunk can own bounds that reach hidden terrain; squaremap is read on the server thread.
+                            List<WorldProtocol.Structure> found = saved.structures();
+                            StructureVisibility.Shown shown = sync(() -> structureVisibility.filter(found), client, expires);
+                            truncated |= shown.unchecked();
+                            for (WorldProtocol.Structure structure : shown.structures()) {
                                 if (structures.size() < WorldProtocol.MAX_STRUCTURES) structures.add(structure);
                                 else if (!structures.contains(structure)) truncated = true;
                             }
-                        } catch (IOException error) {
-                            // A concurrent world save can replace region data; keep terrain results and show incomplete structures.
-                            truncated = true;
                         }
                     }
                     case WorldProtocol.Blocks blocks -> {

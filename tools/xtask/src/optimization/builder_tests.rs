@@ -102,6 +102,19 @@ fn campaign_containers_run_under_an_init_that_forwards_cancellation() -> crate::
     Ok(())
 }
 
+/// A signal that lands between steps only sets the cancellation flag, so the
+/// next container must refuse to start: its Docker client would never see the
+/// signal, and the container could outlive the campaign.
+#[test]
+fn no_campaign_container_starts_after_cancellation() {
+    let refusal =
+        match container::base_unless("sha256:synthetic", Path::new("/native run"), &|| true) {
+            Ok(command) => format!("started {:?}", command.get_program()),
+            Err(error) => error.to_string(),
+        };
+    assert_eq!(refusal, "campaign interrupted");
+}
+
 #[cfg(unix)]
 #[test]
 fn wrapper_preserves_root_arguments_freshness_request_and_exit_status()

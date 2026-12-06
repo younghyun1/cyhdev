@@ -10,7 +10,8 @@ use super::archive_service::KcnaArchiveService;
 use crate::features::kcna_archive::error::ArchiveError;
 
 impl KcnaArchiveService {
-    /// One page of results with snippets and facet counts.
+    /// One page of results with snippets. Only the first page (offset 0) carries
+    /// facet counts; later pages leave them empty.
     pub async fn search(&self, params: QueryParams) -> Result<SearchResponse, ArchiveError> {
         self.query(move |archive| archive.search(&params)).await
     }

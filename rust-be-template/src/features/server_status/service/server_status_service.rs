@@ -43,20 +43,31 @@ pub struct HostStats {
 pub struct HostStatsFeed {
     samples: tokio::sync::watch::Receiver<SystemInfo>,
     memory_total: u64,
+    /// Whether a sample was published since this feed subscribed. The value held
+    /// at subscription time may be the seed or a figure from before an idle period.
+    measured: bool,
 }
 
 impl HostStatsFeed {
-    /// The newest sample; repeats the previous one until the next is taken.
-    pub fn latest(&self) -> HostStats {
+    /// The newest sample, or `None` until one has been measured for this feed.
+    /// After that it repeats the previous sample until the next is taken.
+    pub fn latest(&mut self) -> Option<HostStats> {
+        if !self.measured {
+            match self.samples.has_changed() {
+                Ok(true) => self.measured = true,
+                // A closed channel means the service is gone; there is nothing to send.
+                Ok(false) | Err(_) => return None,
+            }
+        }
         let SystemInfo {
             cpu_usage,
             memory_usage,
-        } = *self.samples.borrow();
-        HostStats {
+        } = *self.samples.borrow_and_update();
+        Some(HostStats {
             cpu_usage: cpu_usage as f32,
             memory_total: self.memory_total,
             memory_free: self.memory_total.saturating_sub(memory_usage),
-        }
+        })
     }
 }
 
@@ -169,9 +180,43 @@ impl ServerStatusService {
 
     /// Subscribes one host-statistics socket to the sample stream.
     pub fn subscribe_host_stats(&self) -> HostStatsFeed {
-        HostStatsFeed {
-            samples: self.system.subscribe(),
-            memory_total: self.system.total_memory(),
+        HostStatsFeed::new(&self.system)
+    }
+}
+
+impl HostStatsFeed {
+    fn new(system: &SystemInfoState) -> Self {
+        Self {
+            samples: system.subscribe(),
+            memory_total: system.total_memory(),
+            measured: false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HostStatsFeed, SystemInfoState};
+
+    #[tokio::test]
+    async fn a_feed_offers_no_sample_until_one_is_measured_for_it() {
+        let state = SystemInfoState::new();
+        let mut feed = HostStatsFeed::new(&state);
+        // The seed value is never offered.
+        assert!(feed.latest().is_none());
+        // The first reading only sets the CPU baseline.
+        state.update().await;
+        assert!(feed.latest().is_none());
+        state.update().await;
+        let first = feed.latest();
+        assert!(first.is_some_and(|stats| stats.memory_free < stats.memory_total));
+        // Between samples the newest one repeats.
+        assert!(feed.latest().is_some());
+
+        // A socket that joins a running stream waits for the next sample only.
+        let mut late = HostStatsFeed::new(&state);
+        assert!(late.latest().is_none());
+        state.update().await;
+        assert!(late.latest().is_some());
     }
 }

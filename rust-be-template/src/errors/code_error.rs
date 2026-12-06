@@ -141,7 +141,7 @@ impl IntoResponse for CodeError {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
+    use std::{collections::HashMap, path::Path};
 
     /// Every file that declares `CodeError` constants. The browser switches on these
     /// numbers and they are assigned by hand, so a file added under `code_error/` must be
@@ -205,6 +205,44 @@ mod tests {
             }
         }
         assert_eq!(owners.len(), total);
+    }
+
+    /// The uniqueness check only sees the catalog, so a code written anywhere else could
+    /// reuse a catalog number with another meaning. Every literal code must live in the
+    /// catalog; a feature that needs a distinct meaning adds a constant there.
+    #[test]
+    fn no_error_code_is_declared_outside_the_catalog() -> Result<(), String> {
+        let source_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let catalog = source_root.join("errors").join("code_error");
+        let mut found = Vec::new();
+        for entry in walkdir::WalkDir::new(&source_root) {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => return Err(format!("cannot walk the sources: {error}")),
+            };
+            let path = entry.path();
+            if path.starts_with(&catalog)
+                || path.extension().is_none_or(|extension| extension != "rs")
+            {
+                continue;
+            }
+            let source = match std::fs::read_to_string(path) {
+                Ok(source) => source,
+                Err(error) => return Err(format!("cannot read {}: {error}", path.display())),
+            };
+            for (number, line) in source.lines().enumerate() {
+                if !declared_codes(line).is_empty() {
+                    found.push(format!("{}:{}", path.display(), number + 1));
+                }
+            }
+        }
+        if found.is_empty() {
+            Ok(())
+        } else {
+            Err(format!(
+                "error codes declared outside the catalog: {found:?}"
+            ))
+        }
     }
 
     #[test]

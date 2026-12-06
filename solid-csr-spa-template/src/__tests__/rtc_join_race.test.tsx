@@ -32,6 +32,8 @@ const harness = vi.hoisted(() => ({
   rejectAnswer: false,
   refuseAnswerFrames: false,
   peers: [] as FakePeer[],
+  /** Every remote description applied, with the index of the peer it went to. */
+  remoteDescriptions: [] as { peer: number; type: string; sdp: string }[],
 }));
 
 vi.mock("../state/live_chat_socket", async () => {
@@ -68,6 +70,7 @@ vi.mock("../services/rtc", async (importOriginal) => {
         harness.resolveMedia = resolve;
       }),
     createPeerConnection: () => {
+      const index = harness.peers.length;
       const connection = {
         onicecandidate: null,
         ontrack: null,
@@ -84,10 +87,15 @@ vi.mock("../services/rtc", async (importOriginal) => {
           }),
         setLocalDescription: () => Promise.resolve(),
         createAnswer: () => Promise.resolve({ type: "answer" as const, sdp: "v=0" }),
-        setRemoteDescription: () =>
-          harness.rejectAnswer
-            ? Promise.reject(new Error("answer rejected"))
-            : Promise.resolve(),
+        setRemoteDescription: (description: RTCSessionDescriptionInit) => {
+          if (harness.rejectAnswer) return Promise.reject(new Error("answer rejected"));
+          harness.remoteDescriptions.push({
+            peer: index,
+            type: description.type,
+            sdp: description.sdp ?? "",
+          });
+          return Promise.resolve();
+        },
       };
       const peer: FakePeer = {
         close: connection.close,
@@ -192,6 +200,7 @@ function expectReleased(rtc: ReturnType<typeof useRtc>, tracks: FakeTrack[]): vo
 beforeEach(() => {
   harness.frames = [];
   harness.peers = [];
+  harness.remoteDescriptions = [];
   harness.resolveMedia = null;
   harness.deferOffer = false;
   harness.rejectAnswer = false;
@@ -553,5 +562,100 @@ describe("call panel ownership", () => {
 
     expect(rtc.callState()).toBe("idle");
     expect(harness.frames).toHaveLength(0);
+  });
+});
+
+describe("replies to an earlier join", () => {
+  /**
+   * Lets the first join time out, then starts a second one up to its camera.
+   * The pending join is wrapped: an async function would wait for a returned promise.
+   */
+  async function retryAfterTimeout(
+    rtc: ReturnType<typeof useRtc>,
+  ): Promise<{ retry: Promise<void> }> {
+    await sendJoin(rtc);
+    vi.advanceTimersByTime(15_000);
+    flush();
+    expect(rtc.callState()).toBe("idle");
+    const retry = rtc.joinCall();
+    flush();
+    harness.resolveMedia?.(fakeStream().stream);
+    await settle();
+    return { retry };
+  }
+
+  it("waits for a timed-out join's late answer and never applies it", async () => {
+    vi.useFakeTimers();
+    const rtc = renderRtc();
+    const { retry } = await retryAfterTimeout(rtc);
+    // The server still owes the first join a reply, so the second waits.
+    expect(joinFrames()).toHaveLength(1);
+    expect(rtc.callState()).toBe("joining");
+
+    harness.emit?.({ type: "rtc", kind: "answer", sdp: "first" });
+    await retry;
+    flush();
+    expect(joinFrames()).toHaveLength(2);
+    expect(rtc.callState()).toBe("joining");
+
+    harness.emit?.({ type: "rtc", kind: "answer", sdp: "second" });
+    await settle();
+    expect(rtc.callState()).toBe("in_call");
+    expect(harness.remoteDescriptions).toEqual([{ peer: 1, type: "answer", sdp: "second" }]);
+  });
+
+  it("does not end the next attempt with a timed-out join's late refusal", async () => {
+    vi.useFakeTimers();
+    const rtc = renderRtc();
+    const { retry } = await retryAfterTimeout(rtc);
+
+    harness.emit?.({
+      type: "rtc",
+      kind: "error",
+      code: "persist_failed",
+      message: "Call could not be started.",
+    });
+    await retry;
+    flush();
+    expect(joinFrames()).toHaveLength(2);
+    expect(rtc.callState()).toBe("joining");
+    expect(rtc.callError()).toBeNull();
+
+    harness.emit?.({ type: "rtc", kind: "answer", sdp: "second" });
+    await settle();
+    expect(rtc.callState()).toBe("in_call");
+  });
+
+  it("sends the next join once the earlier reply is overdue", async () => {
+    vi.useFakeTimers();
+    const rtc = renderRtc();
+    const { retry } = await retryAfterTimeout(rtc);
+    expect(joinFrames()).toHaveLength(1);
+
+    // A join the rate limit dropped is never answered.
+    vi.advanceTimersByTime(15_000);
+    await retry;
+    flush();
+    expect(joinFrames()).toHaveLength(2);
+  });
+
+  it("drops an answer that arrives before this attempt sent its join", async () => {
+    harness.deferOffer = true;
+    const rtc = renderRtc();
+    const joining = rtc.joinCall();
+    flush();
+    harness.resolveMedia?.(fakeStream().stream);
+    await vi.waitFor(() => expect(harness.peers).toHaveLength(1));
+    flush();
+
+    harness.emit?.({ type: "rtc", kind: "answer", sdp: "stray" });
+    await settle();
+    expect(rtc.callState()).toBe("joining");
+    expect(harness.remoteDescriptions).toEqual([]);
+
+    harness.peers[0]?.resolveOffer?.();
+    await joining;
+    flush();
+    expect(joinFrames()).toHaveLength(1);
   });
 });

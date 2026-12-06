@@ -17,12 +17,23 @@ const FAST: SocketTiming = SocketTiming {
 };
 
 async fn connect() -> Result<WebSocketStream<TcpStream>, Box<dyn Error>> {
+    serve(|| Some(Bytes::from_static(&[7; 20]))).await
+}
+
+/// Serves one socket whose samples come from `sample`.
+async fn serve<F>(sample: F) -> Result<WebSocketStream<TcpStream>, Box<dyn Error>>
+where
+    F: FnMut() -> Option<Bytes> + Clone + Send + Sync + 'static,
+{
     let app = Router::new().route(
         "/ws",
-        get(|websocket: WebSocketUpgrade| async move {
-            bounded_upgrade(websocket).on_upgrade(|socket| {
-                stream_samples(socket, FAST, || async { Bytes::from_static(&[7; 20]) })
-            })
+        get(move |websocket: WebSocketUpgrade| {
+            let mut sample = sample.clone();
+            async move {
+                bounded_upgrade(websocket).on_upgrade(move |socket| {
+                    stream_samples(socket, FAST, move || std::future::ready(sample()))
+                })
+            }
         }),
     );
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
@@ -69,6 +80,48 @@ async fn responsive_client_keeps_receiving_samples_past_the_idle_timeout() -> Te
         "session ended while the client was responsive"
     );
     assert!(samples >= 10, "received {samples} samples");
+    Ok(())
+}
+
+/// Until the first measurement exists, ticks send nothing, yet pings keep a
+/// responsive client connected; the first sample follows as soon as it does.
+#[tokio::test]
+async fn ticks_without_a_sample_send_nothing_and_keep_the_socket() -> TestResult {
+    let ready = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let measured = std::sync::Arc::clone(&ready);
+    let mut socket = serve(move || {
+        measured
+            .load(std::sync::atomic::Ordering::SeqCst)
+            .then(|| Bytes::from_static(&[9; 20]))
+    })
+    .await?;
+    let mut pings = 0;
+    let waiting = timeout(FAST.idle_timeout * 2, async {
+        while let Some(Ok(message)) = socket.next().await {
+            match message {
+                Message::Binary(_) => return Err("a sample arrived before any was measured"),
+                Message::Ping(_) => pings += 1,
+                _ => {}
+            }
+        }
+        Ok(())
+    })
+    .await;
+    // Running past the idle timeout means the pongs kept the socket open.
+    assert!(waiting.is_err(), "session ended or sent early: {waiting:?}");
+    assert!(pings >= 2, "received {pings} pings");
+
+    ready.store(true, std::sync::atomic::Ordering::SeqCst);
+    let first = timeout(FAST.idle_timeout, async {
+        while let Some(Ok(message)) = socket.next().await {
+            if let Message::Binary(bytes) = message {
+                return Some(bytes);
+            }
+        }
+        None
+    })
+    .await;
+    assert!(matches!(first, Ok(Some(bytes)) if bytes.as_ref() == [9; 20]));
     Ok(())
 }
 

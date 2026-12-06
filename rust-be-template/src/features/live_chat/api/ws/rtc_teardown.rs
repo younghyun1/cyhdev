@@ -28,14 +28,7 @@ impl RtcSession {
             .actor
             .user_id
             .filter(|user_id| self.service.cache.is_connected_user_disabled(*user_id));
-        match deleted_user_id {
-            Some(user_id) => {
-                call.room
-                    .teardown_deleted_user_peer(self.connection_id, user_id)
-                    .await
-            }
-            None => call.room.teardown_peer(self.connection_id).await,
-        }
+        call.room.leave_peer(&call.peer, deleted_user_id).await;
         self.service
             .rtc
             .participant_leave(call.participant_id)

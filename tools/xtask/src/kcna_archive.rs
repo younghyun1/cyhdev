@@ -142,7 +142,7 @@ pub(crate) fn validate_destination(
     let name = final_directory(destination);
     // A root, a home directory or a parent is never where a snapshot lives,
     // whatever the operator vouched for.
-    if matches!(name, "" | "~" | "." | "..") {
+    if matches!(name, "" | "." | "..") || names_home_directory(remote_path(destination)) {
         return Err(TaskError(format!(
             "`{destination}` names a root, home or parent directory, and the push deletes remote files that are not in the snapshot; name the snapshot directory itself"
         )));
@@ -155,13 +155,46 @@ pub(crate) fn validate_destination(
     Ok(())
 }
 
+/// Whether `path` is a home directory in any spelling rsync or a remote shell
+/// accepts: `~` or `~user`, and the home layouts of Linux and macOS
+/// (`/root`, `/home/user`, `/var/home/user`, `/Users/user`), after empty and
+/// `.` segments and any `..` are resolved.
+fn names_home_directory(path: &str) -> bool {
+    let mut segments: Vec<&str> = Vec::new();
+    for segment in path.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                // Above the root, or above a relative start: refused as a parent.
+                if segments.pop().is_none() {
+                    return true;
+                }
+            }
+            segment => segments.push(segment),
+        }
+    }
+    let absolute = path.starts_with('/');
+    match segments.as_slice() {
+        [first] if first.starts_with('~') => true,
+        ["root"] => absolute,
+        ["home" | "Users", _] => absolute,
+        ["var", "home", _] => absolute,
+        _ => false,
+    }
+}
+
+/// An rsync target without the `host:` prefix of a remote one.
+fn remote_path(destination: &str) -> &str {
+    match destination.rsplit_once(':') {
+        Some((_, path)) => path,
+        None => destination,
+    }
+}
+
 /// Last directory name of an rsync target, without the `host:` prefix of a
 /// remote one and without trailing slashes.
 fn final_directory(destination: &str) -> &str {
-    let path = match destination.rsplit_once(':') {
-        Some((_, path)) => path,
-        None => destination,
-    };
+    let path = remote_path(destination);
     let trimmed = path.trim_end_matches('/');
     match trimmed.rsplit_once('/') {
         Some((_, name)) => name,

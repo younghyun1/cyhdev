@@ -41,9 +41,16 @@ pub(super) fn order(round: usize) -> [Stage; 3] {
 }
 
 impl State {
-    /// Benchmarks every stage in rotated rounds, records per-round medians and
-    /// paired ratios, and fails when a candidate exceeds its budget.
+    /// Benchmarks every stage in rotated rounds and fails when a candidate
+    /// exceeds its budget.
     pub(super) fn benchmark_rounds(&mut self) -> TaskResult<()> {
+        let regressions = self.measure_rounds()?;
+        self.within_budget(&regressions)
+    }
+
+    /// Benchmarks every stage in rotated rounds, records per-round medians and
+    /// paired ratios, and returns the comparisons that exceeded their budget.
+    fn measure_rounds(&mut self) -> TaskResult<Vec<String>> {
         self.receipt["benchmark_host"] = host_power();
         let rounds = self.config.benchmark_rounds;
         let mut summaries = Vec::with_capacity(rounds);
@@ -90,6 +97,10 @@ impl State {
             }
         }
         self.save()?;
+        Ok(regressions)
+    }
+
+    fn within_budget(&self, regressions: &[String]) -> TaskResult<()> {
         if regressions.is_empty() {
             Ok(())
         } else {
@@ -174,10 +185,27 @@ pub(super) fn rebenchmark(
     for stage in Stage::BENCHMARKED {
         state.record(stage)?;
     }
-    let outcome = state.benchmark_rounds();
-    state.finish(
-        outcome,
-        ReceiptStatus::WithinBudget,
-        ReceiptStatus::Regressed,
-    )
+    conclude_rebenchmark(&mut state)
+}
+
+/// Runs a re-benchmark's rounds and records how they ended.
+pub(super) fn conclude_rebenchmark(state: &mut State) -> TaskResult<()> {
+    let measured = state.measure_rounds();
+    let status = rebenchmark_status(&measured);
+    let outcome = match measured {
+        Ok(regressions) => state.within_budget(&regressions),
+        Err(error) => Err(error),
+    };
+    state.finish_as(status, outcome)
+}
+
+/// How a re-benchmark ends. Only a comparison beyond budget is a regression;
+/// rounds that stopped early, cancelled or with a failed driver, compared
+/// nothing, so they record a failure.
+pub(super) fn rebenchmark_status(measured: &TaskResult<Vec<String>>) -> ReceiptStatus {
+    match measured {
+        Ok(regressions) if regressions.is_empty() => ReceiptStatus::WithinBudget,
+        Ok(_) => ReceiptStatus::Regressed,
+        Err(_) => ReceiptStatus::Failed,
+    }
 }

@@ -55,6 +55,7 @@ public final class PredictionVisibilityTest {
             }
         }
         chunksFollowColumnVisibility(circle, rectangle, border);
+        structuresNeedEveryChunkVisible();
         border.lerpSizeBetween(43.5, 20, 0, 1000);
         rejects(() -> PredictionVisibility.capture(List.of(), border), "Moving border fails closed");
         revisionsChangeWithPolicy();
@@ -93,6 +94,39 @@ public final class PredictionVisibilityTest {
         narrow.setSize(16);
         check(PredictionContext.chunkVisible(unlimited, wide, 5, -7), "No limit shows every chunk inside the border");
         check(!PredictionContext.chunkVisible(unlimited, narrow, 0, 0) && !PredictionContext.chunkVisible(unlimited, narrow, -1, -1), "A chunk crossing the world border is hidden");
+    }
+
+    /** A structure is shown only when every chunk its bounds reach is visible, so it cannot outline hidden terrain. */
+    private static void structuresNeedEveryChunkVisible() throws Exception {
+        // Blocks (0,0) through (23,31): chunks (0,0) and (0,1) are visible, chunk (1,0) is not.
+        var wide = new WorldBorder();
+        wide.setSize(1024);
+        var limits = new VisibilityLimitImpl(null);
+        limits.load(List.of(rectangle(0, 0, 23, 31)));
+        var visibility = new StructureVisibility((x, z) -> PredictionContext.chunkVisible(limits, wide, x, z));
+        var inside = structure(2, 3, 14, 30);
+        var reachingPast = structure(2, 3, 20, 12);
+        var outside = structure(-20, 0, -5, 10);
+        var shown = visibility.filter(List.of(inside, reachingPast, outside));
+        check(shown.structures().equals(List.of(inside)), "Only a structure within visible chunks is shown");
+        check(!shown.unchecked(), "A hidden structure is withheld by rule, not as incomplete");
+
+        int[] calls = {0};
+        var counting = new StructureVisibility((x, z) -> { calls[0]++; return true; });
+        int span = StructureVisibility.MAX_CHUNK_SPAN;
+        var widest = structure(0, 0, span * 16 - 1, span * 16 - 1);
+        check(counting.filter(List.of(widest)).structures().equals(List.of(widest)), "The widest checked structure is shown");
+        check(calls[0] == span * span, "Each chunk is checked once");
+        check(counting.filter(List.of(widest)).structures().size() == 1 && calls[0] == span * span, "Checked chunks are remembered");
+        var tooWide = structure(0, 0, span * 16, 15);
+        var beyondBudget = structure(span * 16, 0, span * 16 + 15, 15);
+        var again = counting.filter(List.of(tooWide, beyondBudget));
+        check(again.structures().isEmpty() && again.unchecked(), "Unchecked structures are withheld and reported incomplete");
+        check(calls[0] == StructureVisibility.MAX_CHECKED_CHUNKS, "Checks stop at the per-query budget");
+    }
+
+    private static WorldProtocol.Structure structure(int minX, int minZ, int maxX, int maxZ) {
+        return new WorldProtocol.Structure("minecraft:village_plains", minX, 60, minZ, maxX, 80, maxZ);
     }
 
     private static void revisionsChangeWithPolicy() throws IOException {

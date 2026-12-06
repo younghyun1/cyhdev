@@ -12,7 +12,7 @@ use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 use tokio::time::Instant;
 use tracing::{error, info, warn};
 
-use crate::init::state::ServerState;
+use crate::{init::state::ServerState, util::media::detached::detached_writes_finished};
 
 /// Time allowed for in-flight HTTP requests after the listeners stop accepting.
 pub const DRAIN_DEADLINE: Duration = Duration::from_secs(10);
@@ -139,6 +139,13 @@ pub fn server_shutdown_hooks(state: &Arc<ServerState>) -> ShutdownHooks {
                 .await
                 .map(|_| ())
                 .map_err(|error| anyhow::anyhow!("{error}"))
+        })
+        // Last, so uploads keep running beside the flushes and then get what is
+        // left of the budget. Stopping the runtime drops a write that is still
+        // running, which can leave uploaded objects that no row names.
+        .with_hook("finish_detached_media_writes", || async {
+            detached_writes_finished().await;
+            Ok(())
         })
 }
 

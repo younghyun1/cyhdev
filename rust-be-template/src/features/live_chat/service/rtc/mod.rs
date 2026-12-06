@@ -10,3 +10,5 @@ pub mod room;
 mod room_actors;
 #[cfg(test)]
 mod sdp_size_tests;
+#[cfg(test)]
+mod test_engine;

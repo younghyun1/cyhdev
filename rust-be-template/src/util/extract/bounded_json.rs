@@ -9,10 +9,9 @@
 use axum::{
     body::to_bytes,
     extract::{FromRequest, Request},
-    http::{HeaderValue, StatusCode, header::CONTENT_TYPE},
+    http::{HeaderValue, header::CONTENT_TYPE},
 };
 use serde::de::DeserializeOwned;
-use tracing::Level;
 
 use crate::errors::code_error::{CodeError, CodeErrorResp, code_err};
 
@@ -20,14 +19,6 @@ use crate::errors::code_error::{CodeError, CodeErrorResp, code_err};
 /// most 16,000 bytes of UTF-8; the extra room admits clients that escape control
 /// characters or quotes as `\uXXXX`, so a domain-valid body is never rejected.
 pub const SOCIAL_JSON_BODY_MAX_BYTES: usize = 32 * 1024;
-
-const PAYLOAD_TOO_LARGE: CodeError = CodeError {
-    success: false,
-    error_code: 45,
-    http_status_code: StatusCode::PAYLOAD_TOO_LARGE,
-    message: "Request body is too large!",
-    log_level: Level::INFO,
-};
 
 /// Deserializes a JSON body of at most `MAX_BYTES` bytes.
 pub struct BoundedJson<T, const MAX_BYTES: usize>(pub T);
@@ -48,7 +39,7 @@ where
         }
         let bytes = to_bytes(request.into_body(), MAX_BYTES)
             .await
-            .map_err(|error| code_err(PAYLOAD_TOO_LARGE, error))?;
+            .map_err(|error| code_err(CodeError::REQUEST_BODY_TOO_LARGE, error))?;
         serde_json::from_slice(&bytes)
             .map(Self)
             .map_err(|error| code_err(CodeError::INVALID_REQUEST, error))
@@ -73,6 +64,7 @@ mod tests {
     use serde_derive::Deserialize;
 
     use super::{BoundedJson, is_json_content_type};
+    use crate::errors::code_error::CodeError;
 
     #[derive(Deserialize)]
     struct Probe {
@@ -112,6 +104,7 @@ mod tests {
         assert!(matches!(
             rejected,
             Err(error) if error.http_status_code == StatusCode::PAYLOAD_TOO_LARGE
+                && error.error_code == CodeError::REQUEST_BODY_TOO_LARGE.error_code
         ));
     }
 }

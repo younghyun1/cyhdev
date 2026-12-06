@@ -126,7 +126,9 @@ impl QueryParams {
 ///
 /// Matching costs clauses times lexemes, for a search and for marking a
 /// document alike, so every path that analyzes text a client sent goes
-/// through here and none can be handed an unbounded number of clauses.
+/// through here (the query of every filtered read, document marks, and each
+/// trend term) and none can be handed an unbounded number of clauses. Trend terms
+/// also have their own, tighter bound in `trends`.
 pub(crate) fn clauses(text: &str) -> Result<Vec<Clause>, ServiceError> {
     if text.chars().count() > MAX_QUERY_CHARS {
         return Err(ServiceError::BadRequest);

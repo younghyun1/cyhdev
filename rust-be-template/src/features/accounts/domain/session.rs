@@ -87,10 +87,6 @@ impl Session {
         self.role_type
     }
 
-    pub fn get_user_name(&self) -> &str {
-        self.user_name.as_ref()
-    }
-
     pub fn get_user_country(&self) -> i32 {
         self.user_country
     }

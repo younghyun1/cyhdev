@@ -88,4 +88,13 @@ impl CodeError {
         message: "The comment or vote budget is exhausted; retry later.",
         log_level: Level::WARN,
     };
+    /// Rescinding a blog post or comment vote that does not exist. Photograph votes
+    /// answer the same case with `UPVOTE_DOES_NOT_EXIST`, a 400 that predates this one.
+    pub const BLOG_VOTE_NOT_FOUND: CodeError = CodeError {
+        success: false,
+        error_code: 124,
+        http_status_code: StatusCode::NOT_FOUND,
+        message: "Blog vote does not exist!",
+        log_level: Level::INFO,
+    };
 }

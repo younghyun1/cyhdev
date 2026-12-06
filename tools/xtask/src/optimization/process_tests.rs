@@ -65,11 +65,11 @@ fn standard_error_tail_is_bounded_and_starts_on_a_character() {
     let tail = process::stderr_tail(long.as_bytes());
     assert_eq!(tail.len(), 2048);
     assert!(tail.chars().all(|character| character == 'é'));
-    // An odd offset puts the cut in the middle of one character.
-    let shifted = format!("a{long}");
+    // One byte appended moves the cut onto the second byte of a character: the
+    // tail skips that byte instead of opening with a replacement character.
+    let shifted = format!("{long}a");
     let tail = process::stderr_tail(shifted.as_bytes());
-    assert!(tail.len() <= 2048);
-    assert!(tail.chars().all(|character| character == 'é'));
+    assert_eq!(tail, format!("{}a", "é".repeat(1023)));
 }
 
 /// The driver runs in its own process group, so the signal that cancels the
