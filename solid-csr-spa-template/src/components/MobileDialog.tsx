@@ -1,5 +1,6 @@
 import { onCleanup, onSettled, type ParentComponent } from "solid-js";
 import { Portal } from "@solidjs/web";
+import { isCompositionKey } from "../utils/composition";
 
 type MobileDialogProps = {
   readonly onClose: () => void;
@@ -56,10 +57,8 @@ export const MobileDialog: ParentComponent<MobileDialogProps> = (props) => {
     const handleKeyDown = (event: KeyboardEvent) => {
       // A dialog under another one leaves the keyboard to the one on top.
       if (openDialogs[openDialogs.length - 1] !== token) return;
-      // While an input method is composing, Escape cancels the conversion and
-      // Tab may pick a candidate. Safari clears isComposing on the keydown that
-      // commits, and reports key code 229 for it instead.
-      if (event.isComposing || event.keyCode === 229) return;
+      // Escape and Tab belong to an input method while it is composing.
+      if (isCompositionKey(event)) return;
       if (event.key === "Escape") {
         event.preventDefault();
         props.onClose();

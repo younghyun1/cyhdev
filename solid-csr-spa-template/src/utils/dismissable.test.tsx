@@ -78,6 +78,8 @@ describe("popover dismissal", () => {
     const dismissable = mount(onDismiss);
     dismissable.arm();
     fireEvent.keyDown(button("Inside"), { key: "Escape", isComposing: true });
+    // Safari reports the committing key press with key code 229 and no composing flag.
+    fireEvent.keyDown(button("Inside"), { key: "Escape", keyCode: 229 });
     const claim = (event: KeyboardEvent) => event.preventDefault();
     document.addEventListener("keydown", claim, true);
     fireEvent.keyDown(button("Inside"), { key: "Escape" });

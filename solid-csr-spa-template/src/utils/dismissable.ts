@@ -1,4 +1,5 @@
 import { onCleanup } from "solid-js";
+import { isCompositionKey } from "./composition";
 
 type DismissableOptions = {
   /** The element holding both the control and what it opens; presses and focus inside it keep it open. */
@@ -54,7 +55,7 @@ export function createDismissable(options: DismissableOptions): Dismissable {
   function onKeyDown(event: KeyboardEvent): void {
     // During composition Escape cancels the conversion, and a modal dialog
     // above a popover claims Escape first and marks the event handled.
-    if (event.key !== "Escape" || event.isComposing || event.defaultPrevented) return;
+    if (event.key !== "Escape" || isCompositionKey(event) || event.defaultPrevented) return;
     dismiss();
     options.trigger()?.focus();
   }
