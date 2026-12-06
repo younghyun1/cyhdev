@@ -1,6 +1,6 @@
 //! Checks used by the authorization administration case: lease ordering and audit immutability.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use diesel::{ExpressionMethods, QueryDsl};
 use diesel_async::RunQueryDsl;
@@ -32,7 +32,7 @@ pub(super) async fn assert_authority_lease_serializes_role_change(
     let accounts = Arc::clone(&context.accounts);
     let acting_owner = second_owner.user_id;
     let (started_tx, started_rx) = tokio::sync::oneshot::channel::<()>();
-    let demotion = tokio::spawn(async move {
+    let mut demotion = tokio::spawn(async move {
         let _started = started_tx.send(()).is_ok();
         accounts
             .assign_role_as_administrator(
@@ -45,9 +45,12 @@ pub(super) async fn assert_authority_lease_serializes_role_change(
             .await
     });
     started_rx.await?;
-    tokio::task::yield_now().await;
+    // A role change that ignored the lease would commit well within this window; one
+    // that waits on it is still pending when the window closes.
     require(
-        !demotion.is_finished(),
+        tokio::time::timeout(Duration::from_millis(100), &mut demotion)
+            .await
+            .is_err(),
         "role mutation bypassed the current-authority read lease",
     )?;
     drop(authority_lease);
