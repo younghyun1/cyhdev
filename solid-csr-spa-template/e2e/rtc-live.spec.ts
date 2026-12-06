@@ -111,7 +111,11 @@ test("two browsers exchange media, toggle devices, leave, and reconnect", async 
       await testInfo.attach(`participant-${index + 1}`, { path: screenshot, contentType: "image/png" });
       console.log(`participant-${index + 1} media`, await mediaCounters(page));
     }
-    for (const page of pages) await page.getByRole("button", { name: "Leave", exact: true }).click();
+    // Leaving the page ends the call: the panel that holds its controls is gone.
+    await first.locator('a.site-header-brand[href="/"]').click();
+    await expect.poll(() => first.evaluate(() => (window as unknown as ObservedWindow).rtcSmokePeers.at(-1)?.connectionState)).toBe("closed");
+    await expect(second.getByText("1 in call", { exact: true })).toBeVisible();
+    await second.getByRole("button", { name: "Leave", exact: true }).click();
   } finally {
     await Promise.all(contexts.map((context) => context.close()));
   }

@@ -32,6 +32,11 @@ Negotiation is perfect-negotiation-lite: the client offers once on join; afterwa
 - `VideoTile`: one participant; a `<video>` bound to the remote `MediaStream`, falling back to the `UserBadge` profile picture when the camera is off, with mic-muted and speaking indicators.
 - `CallControls`: join/leave, mute, camera toggle.
 
+## Call ownership
+A call belongs to the full chat panel on `/live-chat`. `CallPanel` holds the only call controls and the only media elements, so it ends the call when it unmounts: leaving the page sends Leave, closes the peer connection, and releases the camera and microphone. `RtcProvider` stays at the application shell so that the compact panel on other pages can show how many people are in the call, but a call never continues there. Before this rule the outcome depended on the destination: a page with a chat panel kept the socket, and with it a call that had no controls and no remote audio, while any other page dropped the call 400 ms later when the socket's grace period ran out.
+
+Keeping a call alive across pages would need the provider to hold its own socket lease from join to the end of the call, and the shell to render persistent controls and audio.
+
 ## Styling
 All call styles live in `src/styles/pageStyles.ts` (the project's single style source, Tailwind semantic strings), consistent with the rest of the app.
 

@@ -1,4 +1,4 @@
-import { For, Show } from "solid-js";
+import { For, Show, onCleanup } from "solid-js";
 import { pageStyles } from "../../styles/pageStyles";
 import { useRtc } from "../../state/rtc";
 import { CallControls } from "./CallControls";
@@ -10,6 +10,12 @@ export function CallPanel() {
   const rtc = useRtc();
   const inCall = () =>
     rtc.callState() === "joining" || rtc.callState() === "in_call";
+
+  // A call belongs to this panel: the only controls and the only media
+  // elements live here. Without it the camera and microphone would keep
+  // publishing with no way to mute or leave and no remote audio, for as long
+  // as another page happened to keep the chat socket open.
+  onCleanup(() => rtc.leaveCall());
 
   return (
     <div class={pageStyles.callPanel}>

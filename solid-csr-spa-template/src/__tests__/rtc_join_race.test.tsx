@@ -1,11 +1,12 @@
 import { cleanup, render } from "@solidjs/testing-library";
-import { flush } from "solid-js";
+import { Show, createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   ChatActor,
   LiveChatServerEvent,
   RtcParticipant,
 } from "../dtos/responses/live_chat";
+import { CallPanel } from "../components/call/CallPanel";
 import type * as RtcServices from "../services/rtc";
 import { RtcProvider, useRtc } from "../state/rtc";
 
@@ -474,5 +475,55 @@ describe("call roster", () => {
     harness.emit?.({ type: "rtc", kind: "roster", participants: [] });
     await settle();
     expect(rtc.participantCount()).toBe(0);
+  });
+});
+
+describe("call panel ownership", () => {
+  /** The provider with the call panel behind a switch, as a route change removes it. */
+  function renderWithPanel(): {
+    rtc: ReturnType<typeof useRtc>;
+    removePanel: () => void;
+  } {
+    let context: ReturnType<typeof useRtc> | undefined;
+    const [shown, setShown] = createSignal(true);
+    const Probe = () => {
+      context = useRtc();
+      return null;
+    };
+    render(() => (
+      <RtcProvider>
+        <Probe />
+        <Show when={shown()}>
+          <CallPanel />
+        </Show>
+      </RtcProvider>
+    ));
+    if (!context) throw new Error("RTC context was not provided");
+    return {
+      rtc: context,
+      removePanel: () => {
+        setShown(false);
+        flush();
+      },
+    };
+  }
+
+  it("leaves the call when the panel that controls it goes away", async () => {
+    const { rtc, removePanel } = renderWithPanel();
+    const tracks = await connect(rtc);
+
+    removePanel();
+
+    expectReleased(rtc, tracks);
+    expect(leaveFrames()).toHaveLength(1);
+  });
+
+  it("sends nothing when the panel goes away outside a call", () => {
+    const { rtc, removePanel } = renderWithPanel();
+
+    removePanel();
+
+    expect(rtc.callState()).toBe("idle");
+    expect(harness.frames).toHaveLength(0);
   });
 });
