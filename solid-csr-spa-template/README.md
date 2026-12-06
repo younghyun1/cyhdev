@@ -4,7 +4,7 @@ The SolidJS single-page application for the site: pages, shell, shared state, an
 
 ## Stack
 
-`package.json` and `package-lock.json` are authoritative for versions. The Solid 2 family is pinned to exact stable versions and moves together: `solid-js`, `@solidjs/web`, `@solidjs/router`, `@solidjs/vite-plugin`, and `@solid-primitives/keyed`. Solid 2 is not Solid 1: writes flush on a microtask, effects are (compute, apply) pairs, and async reads suspend to the nearest `<Loading>`.
+`package.json` and `package-lock.json` are authoritative for versions. The Solid 2 family is pinned to exact stable versions and moves together: `solid-js`, `@solidjs/web`, `@solidjs/router`, `@solidjs/vite-plugin`, and `@solid-primitives/utils`. Lists keyed by identifier use Solid's own `<For keyed>`; the keyed helper of `@solid-primitives` left kept rows stale under Solid 2 and was removed. Solid 2 is not Solid 1: writes flush on a microtask, effects are (compute, apply) pairs, and async reads suspend to the nearest `<Loading>`.
 
 - `@solidjs/testing-library` has no stable Solid 2 release yet and stays on its release candidate.
 - TypeScript 7 supplies `tsc` through the `@typescript/native` npm alias. The `typescript` alias resolves to TypeScript 6 for tools such as `typescript-eslint` that need programmatic compiler access.
