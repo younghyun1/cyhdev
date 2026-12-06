@@ -11,11 +11,11 @@ use uuid::Uuid;
 use crate::{
     features::photography::{
         domain::{
-            batch::{BatchPipelineItem, ProcessingStatus},
+            batch::ProcessingStatus,
             photograph::{NewPhotograph, Photograph, PhotographContext},
         },
         error::PhotographyError,
-        service::batch_session::BatchSession,
+        service::{batch_session::BatchSession, batch_upload::BatchPipelineItem},
     },
     util::{
         image::{
@@ -37,7 +37,7 @@ use crate::{
 
 use super::batch_worker::BatchWorker;
 use super::media::enqueue_photograph_compensation_cleanup;
-use super::photograph_source::{StagedPhotograph, StagedThumbnailSource, prepare_photograph};
+use super::photograph_source::prepare_photograph;
 
 impl BatchWorker {
     pub(super) async fn process(
@@ -52,12 +52,9 @@ impl BatchWorker {
         let item_id = item.item_id;
         let source_path = batch_item_path(directory, item_id);
         let mut guard = StagedFileGuard(Some(source_path.clone()));
-        // Only AVIF items stage a thumbnail source. Removing the batch
+        // Only an AVIF item has a file at this path. Removing the batch
         // directory deletes it, so it needs no guard of its own.
-        let thumbnail_source_path = item
-            .thumbnail_content_type
-            .as_ref()
-            .map(|_| batch_thumbnail_source_path(directory, item_id));
+        let thumbnail_source_path = batch_thumbnail_source_path(directory, item_id);
         self.process_staged(
             batch,
             item,
@@ -83,7 +80,7 @@ impl BatchWorker {
         user_id: Uuid,
         context: PhotographContext,
         source_path: PathBuf,
-        thumbnail_source_path: Option<PathBuf>,
+        thumbnail_source_path: PathBuf,
     ) {
         let batch_id = batch.batch_id;
         let item_id = item.item_id;
@@ -107,16 +104,11 @@ impl BatchWorker {
             };
         // The staged source outlives this call, so an AVIF original can be
         // uploaded straight from it.
-        let prepared = match prepare_photograph(StagedPhotograph {
-            source: &source_path,
-            content_type: item.content_type.as_deref(),
-            thumbnail_source: thumbnail_source_path
-                .as_deref()
-                .map(|path| StagedThumbnailSource {
-                    path,
-                    content_type: item.thumbnail_content_type.as_deref(),
-                }),
-        })
+        let prepared = match prepare_photograph(
+            &source_path,
+            item.kind
+                .map_thumbnail(|()| thumbnail_source_path.as_path()),
+        )
         .await
         {
             Ok(prepared) => prepared,

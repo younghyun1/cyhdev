@@ -1,7 +1,12 @@
 use crate::{
     errors::code_error::{CodeError, CodeErrorResp, code_err},
-    features::photography::error::PhotographyError,
+    features::photography::{error::PhotographyError, service::source_kind::PhotographSourceError},
 };
+
+/// Maps a refused pairing of declared part types on either upload endpoint.
+pub(super) fn map_source_error(error: PhotographSourceError) -> CodeErrorResp {
+    code_err(CodeError::FILE_UPLOAD_ERROR, error)
+}
 
 pub(super) fn map_photography_error(error: PhotographyError) -> CodeErrorResp {
     map_with_database_code(error, CodeError::DB_QUERY_ERROR)

@@ -10,9 +10,9 @@ use crate::{
     features::{
         accounts::service::account_service::AccountService,
         photography::{
-            domain::{batch::BatchPipelineItem, photograph::PhotographContext},
+            domain::photograph::PhotographContext,
             repository::photography_repository::PhotographyRepository,
-            service::batch_session::BatchSession,
+            service::{batch_session::BatchSession, batch_upload::BatchPipelineItem},
         },
     },
     util::{image::batch_pipeline::BatchStagingDir, media::object_store::MediaObjectStore},

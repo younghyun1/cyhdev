@@ -17,7 +17,6 @@ use std::{
 };
 
 use tempfile::TempDir;
-use tokio::io::AsyncWriteExt;
 use tracing::warn;
 use uuid::Uuid;
 
@@ -118,10 +117,6 @@ pub fn batch_item_path(directory: &Path, item_id: Uuid) -> PathBuf {
 
 pub fn batch_thumbnail_source_path(directory: &Path, item_id: Uuid) -> PathBuf {
     directory.join(format!("{item_id}.thumb"))
-}
-
-pub async fn append_chunk(file: &mut tokio::fs::File, chunk: &[u8]) -> io::Result<()> {
-    file.write_all(chunk).await
 }
 
 /// Removes staging directories that an earlier process left behind.

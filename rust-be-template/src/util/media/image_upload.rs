@@ -58,12 +58,6 @@ pub fn is_avif_mime(content_type: &str) -> bool {
     media_type(content_type).eq_ignore_ascii_case(AVIF_MIME)
 }
 
-/// Returns whether a photograph endpoint accepts the declared MIME type:
-/// every decodable type, plus AVIF for storage as uploaded.
-pub fn is_allowed_photograph_mime(content_type: &str) -> bool {
-    is_allowed_image_mime(content_type) || is_avif_mime(content_type)
-}
-
 /// Resolves a staged upload's declared type to its decoder.
 pub fn declared_image_format(content_type: Option<&str>) -> anyhow::Result<ImageFormat> {
     content_type
@@ -85,7 +79,7 @@ mod tests {
 
     use super::{
         declared_image_format, has_file_extension, image_format_for_mime, is_allowed_image_mime,
-        is_allowed_photograph_mime, is_avif_mime,
+        is_avif_mime,
     };
 
     #[test]
@@ -121,9 +115,6 @@ mod tests {
         assert!(is_avif_mime("IMAGE/AVIF; q=1"));
         assert!(!is_avif_mime("image/avif-sequence"));
         assert!(!is_avif_mime("image/heic"));
-        assert!(is_allowed_photograph_mime("image/avif"));
-        assert!(is_allowed_photograph_mime("image/jpeg"));
-        assert!(!is_allowed_photograph_mime("image/heic"));
         // Profile pictures and demo thumbnails keep using the decoder list.
         assert!(!is_allowed_image_mime("image/avif"));
         assert!(declared_image_format(Some("image/avif")).is_err());

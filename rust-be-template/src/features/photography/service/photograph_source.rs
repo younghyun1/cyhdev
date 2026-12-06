@@ -8,34 +8,22 @@
 //! The server has no AV1 decoder, so it cannot derive a thumbnail from an AVIF
 //! original. The client renders the photograph to a small image in a format
 //! the server does decode and sends it in the same request; that rendering is
-//! the thumbnail's only source.
+//! the thumbnail's only source. Which of the two paths applies is settled
+//! while the request is read (see `source_kind`), so this module only matches
+//! on the result.
 
 use std::path::{Path, PathBuf};
 
 use anyhow::anyhow;
+use image::ImageFormat;
 
-use crate::util::{
-    image::{
-        avif_original::require_avif_signature,
-        image_variant::CyhdevImageType,
-        process_uploaded_image_files::{ProcessedImageFile, process_uploaded_image_files},
-    },
-    media::image_upload::{declared_image_format, is_avif_mime},
+use crate::util::image::{
+    avif_original::require_avif_signature,
+    image_variant::CyhdevImageType,
+    process_uploaded_image_files::{ProcessedImageFile, process_uploaded_image_files},
 };
 
-/// A client-rendered image that stands in for an AVIF original when the
-/// thumbnail is produced.
-pub struct StagedThumbnailSource<'a> {
-    pub path: &'a Path,
-    pub content_type: Option<&'a str>,
-}
-
-/// One staged photograph and, for an AVIF original, its thumbnail source.
-pub struct StagedPhotograph<'a> {
-    pub source: &'a Path,
-    pub content_type: Option<&'a str>,
-    pub thumbnail_source: Option<StagedThumbnailSource<'a>>,
-}
+use super::source_kind::PhotographSourceKind;
 
 /// The file uploaded as the full-size photograph object.
 pub enum MainImage {
@@ -68,27 +56,27 @@ pub struct PreparedPhotograph {
 
 /// Produces the main image and thumbnail for one staged photograph.
 ///
-/// A thumbnail source is required with an AVIF photograph and refused with any
-/// other type, so a request cannot make the thumbnail differ from a photograph
-/// the server is able to decode itself.
+/// `source` is the staged photograph file. For an AVIF original the kind
+/// carries the path of the rendered image the thumbnail is made from.
 pub async fn prepare_photograph(
-    staged: StagedPhotograph<'_>,
+    source: &Path,
+    kind: PhotographSourceKind<&Path>,
 ) -> anyhow::Result<PreparedPhotograph> {
-    if staged.content_type.is_some_and(is_avif_mime) {
-        prepare_avif_original(staged).await
-    } else {
-        prepare_encoded(staged).await
+    match kind {
+        PhotographSourceKind::Decodable { format } => prepare_encoded(source, format).await,
+        PhotographSourceKind::AvifOriginal {
+            thumbnail_format,
+            thumbnail,
+        } => prepare_avif_original(source, thumbnail, thumbnail_format).await,
     }
 }
 
-async fn prepare_avif_original(staged: StagedPhotograph<'_>) -> anyhow::Result<PreparedPhotograph> {
-    let Some(thumbnail_source) = staged.thumbnail_source else {
-        return Err(anyhow!(
-            "An AVIF photograph requires a rendered thumbnail image"
-        ));
-    };
-    let format = declared_image_format(thumbnail_source.content_type)?;
-    let original = staged.source.to_path_buf();
+async fn prepare_avif_original(
+    source: &Path,
+    thumbnail_source: &Path,
+    thumbnail_format: ImageFormat,
+) -> anyhow::Result<PreparedPhotograph> {
+    let original = source.to_path_buf();
     let probe_path = original.clone();
     match tokio::task::spawn_blocking(move || require_avif_signature(&probe_path)).await {
         Ok(Ok(())) => {}
@@ -96,8 +84,8 @@ async fn prepare_avif_original(staged: StagedPhotograph<'_>) -> anyhow::Result<P
         Err(error) => return Err(anyhow!("AVIF signature check task failed: {error}")),
     }
     let mut outputs = process_uploaded_image_files(
-        thumbnail_source.path,
-        format,
+        thumbnail_source,
+        thumbnail_format,
         vec![CyhdevImageType::Thumbnail],
     )
     .await?
@@ -111,15 +99,9 @@ async fn prepare_avif_original(staged: StagedPhotograph<'_>) -> anyhow::Result<P
     })
 }
 
-async fn prepare_encoded(staged: StagedPhotograph<'_>) -> anyhow::Result<PreparedPhotograph> {
-    if staged.thumbnail_source.is_some() {
-        return Err(anyhow!(
-            "A rendered thumbnail image is only accepted with an AVIF photograph"
-        ));
-    }
-    let format = declared_image_format(staged.content_type)?;
+async fn prepare_encoded(source: &Path, format: ImageFormat) -> anyhow::Result<PreparedPhotograph> {
     let mut outputs = process_uploaded_image_files(
-        staged.source,
+        source,
         format,
         vec![CyhdevImageType::Photograph, CyhdevImageType::Thumbnail],
     )
@@ -144,7 +126,7 @@ mod tests {
     use image::{ImageFormat, Rgb, RgbImage};
     use tempfile::NamedTempFile;
 
-    use super::{StagedPhotograph, StagedThumbnailSource, prepare_photograph};
+    use super::{PhotographSourceKind, prepare_photograph};
 
     fn write_image(
         width: u32,
@@ -169,14 +151,13 @@ mod tests {
         let original = write_image(64, 48, ImageFormat::Avif, ".avif")?;
         let original_bytes = std::fs::read(original.path())?;
         let rendering = write_image(96, 72, ImageFormat::Jpeg, ".jpg")?;
-        let prepared = prepare_photograph(StagedPhotograph {
-            source: original.path(),
-            content_type: Some("image/avif"),
-            thumbnail_source: Some(StagedThumbnailSource {
-                path: rendering.path(),
-                content_type: Some("image/jpeg"),
-            }),
-        })
+        let prepared = prepare_photograph(
+            original.path(),
+            PhotographSourceKind::AvifOriginal {
+                thumbnail_format: ImageFormat::Jpeg,
+                thumbnail: rendering.path(),
+            },
+        )
         .await?;
 
         assert!(prepared.main.is_original());
@@ -189,69 +170,49 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn avif_original_needs_a_decodable_thumbnail_source_and_a_real_signature()
+    async fn avif_original_needs_a_real_signature_and_a_matching_thumbnail_source()
     -> anyhow::Result<()> {
         let original = write_image(64, 48, ImageFormat::Avif, ".avif")?;
         let rendering = write_image(32, 24, ImageFormat::Png, ".png")?;
-        let missing = prepare_photograph(StagedPhotograph {
-            source: original.path(),
-            content_type: Some("image/avif"),
-            thumbnail_source: None,
-        })
-        .await;
-        assert!(missing.is_err());
-
-        // A second AVIF cannot serve as the thumbnail source: nothing decodes it.
-        let undecodable = prepare_photograph(StagedPhotograph {
-            source: original.path(),
-            content_type: Some("image/avif"),
-            thumbnail_source: Some(StagedThumbnailSource {
-                path: original.path(),
-                content_type: Some("image/avif"),
-            }),
-        })
-        .await;
-        assert!(undecodable.is_err());
 
         // A PNG declared as AVIF would otherwise be published as `image/avif`.
-        let mislabelled = prepare_photograph(StagedPhotograph {
-            source: rendering.path(),
-            content_type: Some("image/avif"),
-            thumbnail_source: Some(StagedThumbnailSource {
-                path: rendering.path(),
-                content_type: Some("image/png"),
-            }),
-        })
+        let mislabelled = prepare_photograph(
+            rendering.path(),
+            PhotographSourceKind::AvifOriginal {
+                thumbnail_format: ImageFormat::Png,
+                thumbnail: rendering.path(),
+            },
+        )
         .await;
         assert!(mislabelled.is_err());
+
+        // The rendering's bytes must be the type it was declared as.
+        let wrong_thumbnail_type = prepare_photograph(
+            original.path(),
+            PhotographSourceKind::AvifOriginal {
+                thumbnail_format: ImageFormat::Jpeg,
+                thumbnail: rendering.path(),
+            },
+        )
+        .await;
+        assert!(wrong_thumbnail_type.is_err());
         Ok(())
     }
 
     #[tokio::test]
-    async fn other_formats_are_encoded_and_refuse_a_thumbnail_source() -> anyhow::Result<()> {
+    async fn other_formats_are_encoded_into_a_new_main_image_and_thumbnail() -> anyhow::Result<()> {
         let source = write_image(48, 32, ImageFormat::Png, ".png")?;
-        let prepared = prepare_photograph(StagedPhotograph {
-            source: source.path(),
-            content_type: Some("image/png"),
-            thumbnail_source: None,
-        })
+        let prepared = prepare_photograph(
+            source.path(),
+            PhotographSourceKind::Decodable {
+                format: ImageFormat::Png,
+            },
+        )
         .await?;
         assert!(!prepared.main.is_original());
         assert_ne!(prepared.main.path_buf(), source.path());
         assert!(is_avif(&prepared.main.path_buf())?);
         assert!(is_avif(prepared.thumbnail.path())?);
-
-        let rendering = write_image(32, 24, ImageFormat::Jpeg, ".jpg")?;
-        let unexpected = prepare_photograph(StagedPhotograph {
-            source: source.path(),
-            content_type: Some("image/png"),
-            thumbnail_source: Some(StagedThumbnailSource {
-                path: rendering.path(),
-                content_type: Some("image/jpeg"),
-            }),
-        })
-        .await;
-        assert!(unexpected.is_err());
         Ok(())
     }
 }

@@ -2,10 +2,10 @@ use jiff::Timestamp;
 use std::sync::Arc;
 use uuid::Uuid;
 
-use super::photography_service::PhotographyService;
+use super::{photography_service::PhotographyService, source_kind::PhotographSourceKind};
 use crate::features::photography::{
     domain::{
-        batch::{BatchAccepted, BatchAcceptedItem, BatchItem, BatchPipelineItem, ProcessingStatus},
+        batch::{BatchAccepted, BatchAcceptedItem, BatchItem, ProcessingStatus},
         photograph::PhotographContext,
     },
     error::PhotographyError,
@@ -19,11 +19,20 @@ pub const MAX_FILES_PER_BATCH: usize = 50;
 pub struct StagedBatchFile {
     pub item_id: Uuid,
     pub file_name: Option<String>,
-    pub content_type: Option<String>,
-    /// Declared type of the client-rendered thumbnail source staged beside an
-    /// AVIF file; `None` for files the server decodes itself.
-    pub thumbnail_content_type: Option<String>,
+    /// How the staged file is stored. An AVIF original's thumbnail image is
+    /// staged beside it under the same item identifier.
+    pub kind: PhotographSourceKind,
     pub size_bytes: u64,
+}
+
+/// One accepted file with its resolved metadata, queued for the batch worker.
+pub struct BatchPipelineItem {
+    pub item_id: Uuid,
+    pub file_name: Option<String>,
+    pub kind: PhotographSourceKind,
+    pub comments: String,
+    pub latitude: f64,
+    pub longitude: f64,
 }
 
 pub struct BatchMetadata {
@@ -70,8 +79,7 @@ impl PhotographyService {
             pipeline.push(BatchPipelineItem {
                 item_id: file.item_id,
                 file_name: file.file_name,
-                content_type: file.content_type,
-                thumbnail_content_type: file.thumbnail_content_type,
+                kind: file.kind,
                 comments,
                 latitude,
                 longitude,

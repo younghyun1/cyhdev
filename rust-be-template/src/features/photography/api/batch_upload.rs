@@ -1,6 +1,6 @@
 use axum::{
     Extension,
-    extract::{Multipart, State, multipart::Field},
+    extract::{Multipart, State},
     http::StatusCode,
     response::IntoResponse,
 };
@@ -17,26 +17,36 @@ use crate::{
     errors::code_error::{CodeError, CodeErrorResp, HandlerResponse, code_err},
     features::photography::{
         domain::photograph::PhotographContext,
-        service::batch_upload::{
-            BatchMetadata, MAX_FILE_SIZE_BYTES, MAX_FILES_PER_BATCH, StagedBatchFile,
+        service::{
+            batch_upload::{
+                BatchMetadata, MAX_FILE_SIZE_BYTES, MAX_FILES_PER_BATCH, StagedBatchFile,
+            },
+            source_kind::{DeclaredSource, PhotographSourceError, thumbnail_source_format},
         },
     },
     init::state::ServerState,
     util::{
-        image::batch_pipeline::{BatchStagingDir, append_chunk},
+        image::batch_pipeline::BatchStagingDir,
         media::{
-            image_upload::{
-                MAX_THUMBNAIL_SOURCE_BYTES, is_allowed_image_mime, is_allowed_photograph_mime,
-                is_avif_mime,
-            },
-            staged_upload::read_bounded_text_field,
+            image_upload::MAX_THUMBNAIL_SOURCE_BYTES,
+            staged_upload::{read_bounded_text_field, stream_field_to_file},
         },
         time::now::tokio_now,
     },
 };
 
+use super::error::map_source_error;
+
 const MAX_BATCH_META_BYTES: usize = 256 * 1024;
 const MAX_CONTEXT_BYTES: usize = 128;
+
+/// One staged file while later parts of the request may still complete it.
+struct ReceivedFile {
+    item_id: Uuid,
+    file_name: Option<String>,
+    size_bytes: u64,
+    source: DeclaredSource,
+}
 
 #[derive(Deserialize)]
 struct BatchMetaEntry {
@@ -58,7 +68,7 @@ pub async fn batch_upload(
     let staging = BatchStagingDir::create()
         .await
         .map_err(|error| code_err(CodeError::FILE_UPLOAD_ERROR, error))?;
-    let mut files = Vec::new();
+    let mut files: Vec<ReceivedFile> = Vec::new();
     let mut metadata = None;
     let mut context = PhotographContext::Photography;
     while let Some(field) = multipart
@@ -75,52 +85,45 @@ pub async fn batch_upload(
                     ));
                 }
                 let file_name = field.file_name().map(str::to_owned);
-                let content_type = field.content_type().map(str::to_owned);
-                if !content_type
-                    .as_deref()
-                    .is_some_and(is_allowed_photograph_mime)
-                {
-                    return Err(code_err(
-                        CodeError::FILE_UPLOAD_ERROR,
-                        "Unsupported image type in batch",
-                    ));
-                }
+                let source = DeclaredSource::from_file_type(field.content_type())
+                    .map_err(map_source_error)?;
                 let item_id = Uuid::now_v7();
                 let file = staging
                     .open_item(item_id)
                     .await
                     .map_err(|error| code_err(CodeError::FILE_UPLOAD_ERROR, error))?;
-                let size_bytes = stage_part(field, file, MAX_FILE_SIZE_BYTES).await?;
-                files.push(StagedBatchFile {
+                let size_bytes = stream_field_to_file(field, file, MAX_FILE_SIZE_BYTES)
+                    .await
+                    .map_err(|error| code_err(CodeError::FILE_UPLOAD_ERROR, error))?;
+                files.push(ReceivedFile {
                     item_id,
                     file_name,
-                    content_type,
-                    thumbnail_content_type: None,
                     size_bytes,
+                    source,
                 });
             }
             // Rendered image for the thumbnail of the AVIF file sent just
-            // before it. Position is the pairing: only AVIF files have one.
+            // before it. Position is the pairing: only an AVIF file that is
+            // still waiting for its thumbnail image accepts one.
             Some("thumbnail") => {
-                let content_type = field.content_type().map(str::to_owned);
-                if !content_type.as_deref().is_some_and(is_allowed_image_mime) {
-                    return Err(code_err(
-                        CodeError::FILE_UPLOAD_ERROR,
-                        "Unsupported thumbnail image type in batch",
-                    ));
-                }
-                let Some(owner) = files.last_mut().filter(|file| awaits_thumbnail(file)) else {
-                    return Err(code_err(
-                        CodeError::FILE_UPLOAD_ERROR,
-                        "A thumbnail image must directly follow its AVIF file",
+                let thumbnail_format =
+                    thumbnail_source_format(field.content_type()).map_err(map_source_error)?;
+                let Some(owner) = files.last_mut() else {
+                    return Err(map_source_error(
+                        PhotographSourceError::ThumbnailWithoutAvif,
                     ));
                 };
+                owner.source = owner
+                    .source
+                    .with_thumbnail((), thumbnail_format)
+                    .map_err(map_source_error)?;
                 let file = staging
                     .open_thumbnail_source(owner.item_id)
                     .await
                     .map_err(|error| code_err(CodeError::FILE_UPLOAD_ERROR, error))?;
-                stage_part(field, file, MAX_THUMBNAIL_SOURCE_BYTES).await?;
-                owner.thumbnail_content_type = content_type;
+                stream_field_to_file(field, file, MAX_THUMBNAIL_SOURCE_BYTES)
+                    .await
+                    .map_err(|error| code_err(CodeError::FILE_UPLOAD_ERROR, error))?;
             }
             Some("meta") => {
                 let text = read_bounded_text_field(field, MAX_BATCH_META_BYTES)
@@ -153,12 +156,20 @@ pub async fn batch_upload(
     }
     let metadata =
         metadata.ok_or_else(|| code_err(CodeError::INVALID_REQUEST, "Missing meta field"))?;
-    if files.iter().any(awaits_thumbnail) {
-        return Err(code_err(
-            CodeError::FILE_UPLOAD_ERROR,
-            "Every AVIF file in a batch requires a thumbnail image",
-        ));
-    }
+    // The stream has ended, so an AVIF still waiting for its thumbnail image
+    // will never get one.
+    let files = files
+        .into_iter()
+        .map(|file| {
+            Ok(StagedBatchFile {
+                item_id: file.item_id,
+                file_name: file.file_name,
+                kind: file.source.settle()?,
+                size_bytes: file.size_bytes,
+            })
+        })
+        .collect::<Result<Vec<_>, PhotographSourceError>>()
+        .map_err(map_source_error)?;
     let accepted = state
         .photography_service()
         .accept_batch(user_id, batch_id, context, staging, files, metadata)
@@ -183,48 +194,4 @@ pub async fn batch_upload(
             start,
         ),
     ))
-}
-
-/// Whether a staged file is an AVIF that has not received its thumbnail image.
-fn awaits_thumbnail(file: &StagedBatchFile) -> bool {
-    file.thumbnail_content_type.is_none() && file.content_type.as_deref().is_some_and(is_avif_mime)
-}
-
-/// Streams one multipart part into an opened staging file, refusing an empty
-/// part or one larger than `max_bytes`, and returns the bytes written.
-async fn stage_part(
-    mut field: Field<'_>,
-    mut file: tokio::fs::File,
-    max_bytes: u64,
-) -> HandlerResponse<u64> {
-    let mut size_bytes = 0_u64;
-    loop {
-        let chunk = match field.chunk().await {
-            Ok(Some(chunk)) => chunk,
-            Ok(None) => break,
-            Err(error) => return Err(code_err(CodeError::FILE_UPLOAD_ERROR, error)),
-        };
-        let chunk_size = u64::try_from(chunk.len())
-            .map_err(|_| code_err(CodeError::FILE_UPLOAD_ERROR, "Batch chunk size overflow"))?;
-        size_bytes = size_bytes
-            .checked_add(chunk_size)
-            .filter(|size| *size <= max_bytes)
-            .ok_or_else(|| {
-                code_err(
-                    CodeError::FILE_UPLOAD_ERROR,
-                    "A file exceeds the maximum allowed size",
-                )
-            })?;
-        append_chunk(&mut file, &chunk)
-            .await
-            .map_err(|error| code_err(CodeError::FILE_UPLOAD_ERROR, error))?;
-    }
-    drop(file);
-    if size_bytes == 0 {
-        return Err(code_err(
-            CodeError::FILE_UPLOAD_ERROR,
-            "Batch files must not be empty",
-        ));
-    }
-    Ok(size_bytes)
 }

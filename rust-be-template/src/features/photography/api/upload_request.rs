@@ -2,17 +2,21 @@ use axum::extract::Multipart;
 use tracing::{error, warn};
 use uuid::Uuid;
 
+use super::error::map_source_error;
 use crate::{
     errors::code_error::{CodeError, CodeErrorResp, HandlerResponse, code_err},
     features::photography::{
-        domain::photograph::PhotographContext, service::media::PhotographUpload,
+        domain::photograph::PhotographContext,
+        service::{
+            media::PhotographUpload,
+            source_kind::{DeclaredSource, thumbnail_source_format},
+        },
     },
     util::media::{
-        image_upload::{
-            MAX_THUMBNAIL_SOURCE_BYTES, has_file_extension, is_allowed_image_mime,
-            is_allowed_photograph_mime, is_avif_mime,
+        image_upload::{MAX_THUMBNAIL_SOURCE_BYTES, has_file_extension},
+        staged_upload::{
+            StageUploadError, StagedUpload, read_bounded_text_field, stage_file_field,
         },
-        staged_upload::{StageUploadError, read_bounded_text_field, stage_file_field},
     },
 };
 
@@ -24,8 +28,8 @@ pub async fn read_upload(
     multipart: &mut Multipart,
     user_id: Uuid,
 ) -> HandlerResponse<PhotographUpload> {
-    let mut source = None;
-    let mut thumbnail_source = None;
+    let mut photograph: Option<(StagedUpload, DeclaredSource<StagedUpload>)> = None;
+    let mut thumbnail = None;
     let mut comments = None;
     let mut latitude = None;
     let mut longitude = None;
@@ -37,39 +41,33 @@ pub async fn read_upload(
         let name = field.name().map(str::to_owned);
         match name.as_deref() {
             Some("file") | None => {
-                if source.is_some() {
+                if photograph.is_some() {
                     return Err(code_err(
                         CodeError::FILE_UPLOAD_ERROR,
                         "Only one photograph may be uploaded",
                     ));
                 }
-                validate_file(field.file_name(), field.content_type())?;
-                source = Some(
-                    stage_file_field(field, MAX_PHOTOGRAPH_BYTES)
-                        .await
-                        .map_err(map_stage_error)?,
-                );
+                let declared = validate_file(field.file_name(), field.content_type())?;
+                let staged = stage_file_field(field, MAX_PHOTOGRAPH_BYTES)
+                    .await
+                    .map_err(map_stage_error)?;
+                photograph = Some((staged, declared));
             }
             // Rendered image for the thumbnail of an AVIF photograph, which the
             // server stores without decoding.
             Some("thumbnail") => {
-                if thumbnail_source.is_some() {
+                if thumbnail.is_some() {
                     return Err(code_err(
                         CodeError::FILE_UPLOAD_ERROR,
                         "Only one thumbnail image may be uploaded",
                     ));
                 }
-                if !field.content_type().is_some_and(is_allowed_image_mime) {
-                    return Err(code_err(
-                        CodeError::FILE_UPLOAD_ERROR,
-                        "Unsupported thumbnail image type",
-                    ));
-                }
-                thumbnail_source = Some(
-                    stage_file_field(field, MAX_THUMBNAIL_SOURCE_BYTES)
-                        .await
-                        .map_err(map_stage_error)?,
-                );
+                let format =
+                    thumbnail_source_format(field.content_type()).map_err(map_source_error)?;
+                let staged = stage_file_field(field, MAX_THUMBNAIL_SOURCE_BYTES)
+                    .await
+                    .map_err(map_stage_error)?;
+                thumbnail = Some((staged, format));
             }
             Some("comments") => {
                 comments = Some(
@@ -103,10 +101,16 @@ pub async fn read_upload(
             }
         }
     }
-    let source =
-        source.ok_or_else(|| code_err(CodeError::FILE_UPLOAD_ERROR, "Photograph is required"))?;
-    // Parts arrive in any order, so the pairing is checked once all are read.
-    require_thumbnail_pairing(source.content_type.as_deref(), thumbnail_source.is_some())?;
+    let (source, declared) = photograph
+        .ok_or_else(|| code_err(CodeError::FILE_UPLOAD_ERROR, "Photograph is required"))?;
+    // Parts arrive in any order, so the pairing is settled once all are read.
+    let declared = match thumbnail {
+        Some((staged, format)) => declared
+            .with_thumbnail(staged, format)
+            .map_err(map_source_error)?,
+        None => declared,
+    };
+    let kind = declared.settle().map_err(map_source_error)?;
     let (comments, latitude, longitude) = match context {
         PhotographContext::Photography => (
             required_nonempty(comments, "comments")?,
@@ -129,7 +133,7 @@ pub async fn read_upload(
     };
     Ok(PhotographUpload {
         source,
-        thumbnail_source,
+        kind,
         comments,
         latitude,
         longitude,
@@ -137,7 +141,12 @@ pub async fn read_upload(
     })
 }
 
-fn validate_file(file_name: Option<&str>, content_type: Option<&str>) -> HandlerResponse<()> {
+/// Checks the photograph part's declared name and classifies its type before
+/// any of its bytes are staged.
+fn validate_file(
+    file_name: Option<&str>,
+    content_type: Option<&str>,
+) -> HandlerResponse<DeclaredSource<StagedUpload>> {
     let name =
         file_name.ok_or_else(|| code_err(CodeError::FILE_UPLOAD_ERROR, "Filename is required"))?;
     if !has_file_extension(name) {
@@ -146,33 +155,7 @@ fn validate_file(file_name: Option<&str>, content_type: Option<&str>) -> Handler
             "Filename extension is required",
         ));
     }
-    let content_type = content_type
-        .ok_or_else(|| code_err(CodeError::FILE_UPLOAD_ERROR, "Content type is required"))?;
-    if !is_allowed_photograph_mime(content_type) {
-        return Err(code_err(
-            CodeError::FILE_UPLOAD_ERROR,
-            "Unsupported image type",
-        ));
-    }
-    Ok(())
-}
-/// An AVIF photograph must come with a thumbnail image, and no other type may.
-fn require_thumbnail_pairing(
-    photograph_content_type: Option<&str>,
-    has_thumbnail_source: bool,
-) -> HandlerResponse<()> {
-    let is_avif = photograph_content_type.is_some_and(is_avif_mime);
-    match (is_avif, has_thumbnail_source) {
-        (true, false) => Err(code_err(
-            CodeError::FILE_UPLOAD_ERROR,
-            "An AVIF photograph requires a thumbnail image",
-        )),
-        (false, true) => Err(code_err(
-            CodeError::FILE_UPLOAD_ERROR,
-            "A thumbnail image is only accepted with an AVIF photograph",
-        )),
-        (true, true) | (false, false) => Ok(()),
-    }
+    DeclaredSource::from_file_type(content_type).map_err(map_source_error)
 }
 fn parse_coordinate(
     value: &str,
@@ -208,14 +191,15 @@ fn map_stage_error(error: StageUploadError) -> CodeErrorResp {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_coordinate, require_thumbnail_pairing};
+    use super::{parse_coordinate, validate_file};
     #[test]
-    fn thumbnail_image_accompanies_avif_photographs_only() {
-        assert!(require_thumbnail_pairing(Some("image/avif"), true).is_ok());
-        assert!(require_thumbnail_pairing(Some("image/jpeg"), false).is_ok());
-        assert!(require_thumbnail_pairing(Some("image/avif"), false).is_err());
-        assert!(require_thumbnail_pairing(Some("image/jpeg"), true).is_err());
-        assert!(require_thumbnail_pairing(None, true).is_err());
+    fn photograph_part_needs_a_named_file_of_an_accepted_type() {
+        assert!(validate_file(Some("photo.avif"), Some("image/avif")).is_ok());
+        assert!(validate_file(Some("photo.jpg"), Some("image/jpeg")).is_ok());
+        assert!(validate_file(None, Some("image/jpeg")).is_err());
+        assert!(validate_file(Some("photo"), Some("image/jpeg")).is_err());
+        assert!(validate_file(Some("photo.jpg"), None).is_err());
+        assert!(validate_file(Some("photo.heic"), Some("image/heic")).is_err());
     }
     #[test]
     fn rejects_invalid_coordinates() {

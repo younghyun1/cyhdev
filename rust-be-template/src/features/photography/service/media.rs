@@ -26,8 +26,9 @@ use crate::{
     },
 };
 
-use super::photograph_source::{StagedPhotograph, StagedThumbnailSource, prepare_photograph};
+use super::photograph_source::prepare_photograph;
 use super::photography_service::PhotographyService;
+use super::source_kind::PhotographSourceKind;
 
 pub struct MediaPorts {
     pub(super) object_store: Arc<dyn MediaObjectStore>,
@@ -51,8 +52,9 @@ impl MediaPorts {
 
 pub struct PhotographUpload {
     pub source: StagedUpload,
-    /// Client-rendered image for the thumbnail; sent only with an AVIF source.
-    pub thumbnail_source: Option<StagedUpload>,
+    /// How `source` is stored. An AVIF original carries the staged
+    /// client-rendered image its thumbnail is made from.
+    pub kind: PhotographSourceKind<StagedUpload>,
     pub comments: String,
     pub latitude: f64,
     pub longitude: f64,
@@ -67,20 +69,15 @@ impl PhotographyService {
     ) -> Result<Photograph, PhotographyError> {
         let source_path = upload.source.path().to_path_buf();
         let shot_at = read_exif(source_path.clone(), user_id).await;
-        let prepared = prepare_photograph(StagedPhotograph {
-            source: &source_path,
-            content_type: upload.source.content_type.as_deref(),
-            thumbnail_source: upload.thumbnail_source.as_ref().map(|staged| {
-                StagedThumbnailSource {
-                    path: staged.path(),
-                    content_type: staged.content_type.as_deref(),
-                }
-            }),
-        })
+        let prepared = prepare_photograph(
+            &source_path,
+            upload.kind.as_ref().map_thumbnail(StagedUpload::path),
+        )
         .await
         .map_err(PhotographyError::Image)?;
         drop(source_path);
-        drop(upload.thumbnail_source);
+        // The thumbnail has been encoded, so its staged source can go.
+        drop(upload.kind);
         // An AVIF original is uploaded from its staged file, so that file must
         // outlive persistence; any other source is finished once encoded.
         let _staged_original = prepared.main.is_original().then_some(upload.source);

@@ -9,4 +9,5 @@ pub mod photograph_source;
 pub mod photography_service;
 pub mod reads;
 pub mod social;
+pub mod source_kind;
 pub mod views;
