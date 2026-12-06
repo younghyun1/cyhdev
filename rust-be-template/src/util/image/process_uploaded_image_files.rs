@@ -10,11 +10,12 @@ use std::{
 use anyhow::anyhow;
 use fast_image_resize::{PixelType, ResizeOptions, Resizer, images::Image as FastImage};
 use image::{
-    DynamicImage, GenericImageView, ImageFormat, ImageReader, Limits, codecs::avif::AvifEncoder,
+    DynamicImage, GenericImageView, ImageDecoder, ImageFormat, ImageReader, Limits,
+    codecs::avif::AvifEncoder, metadata::Orientation,
 };
 use tempfile::TempPath;
 use tokio::sync::Semaphore;
-use tracing::info;
+use tracing::{debug, info};
 
 use super::image_variant::{AVIF_QUALITY, AVIF_SPEED, CyhdevImageType, format_size};
 
@@ -79,17 +80,10 @@ fn process_files(
 ) -> anyhow::Result<Vec<ProcessedImageFile>> {
     let start = Instant::now();
     let original_size = source.metadata()?.len();
-    require_matching_signature(source, format)?;
-    let dimensions = open_reader(source, format)?.into_dimensions()?;
-    validate_dimensions(dimensions)?;
-
-    let mut reader = open_reader(source, format)?;
-    let mut limits = Limits::default();
-    limits.max_image_width = Some(MAX_IMAGE_DIMENSION);
-    limits.max_image_height = Some(MAX_IMAGE_DIMENSION);
-    limits.max_alloc = Some(MAX_DECODER_ALLOCATION_BYTES);
-    reader.limits(limits);
-    let mut image = reader.decode()?;
+    let Some(largest) = variants.first() else {
+        return Err(anyhow!("At least one image variant is required"));
+    };
+    let mut image = decode_upright(source, format, largest.max_long_width())?;
 
     let mut processed = Vec::with_capacity(variants.len());
     for image_type in variants {
@@ -107,6 +101,48 @@ fn process_files(
         processed.push(output);
     }
     Ok(processed)
+}
+
+/// Decodes a staged source, bounds its long edge to `max_edge`, and turns the
+/// result upright.
+///
+/// Cameras and phones store pixels in sensor order and record the intended
+/// rotation in the EXIF orientation tag. The AVIF output carries pixels only,
+/// so the tag is applied here; otherwise a portrait shot would be published
+/// sideways. The rotation runs after the resize because the long-edge bound
+/// does not depend on orientation, and a quarter turn copies the image, which
+/// is cheaper once it has been downscaled.
+fn decode_upright(
+    source: &Path,
+    format: ImageFormat,
+    max_edge: u32,
+) -> anyhow::Result<DynamicImage> {
+    require_matching_signature(source, format)?;
+    let dimensions = open_reader(source, format)?.into_dimensions()?;
+    validate_dimensions(dimensions)?;
+
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(MAX_IMAGE_DIMENSION);
+    limits.max_image_height = Some(MAX_IMAGE_DIMENSION);
+    limits.max_alloc = Some(MAX_DECODER_ALLOCATION_BYTES);
+    let mut reader = open_reader(source, format)?;
+    reader.limits(limits.clone());
+    let mut decoder = reader.into_decoder()?;
+    // `ImageReader::decode` charges the decoded buffer against the allocation
+    // limit before decoding. Taking the decoder to read its orientation skips
+    // that step, so the same reservation is made here.
+    limits.reserve(decoder.total_bytes())?;
+    decoder.set_limits(limits)?;
+    let orientation = match decoder.orientation() {
+        Ok(orientation) => orientation,
+        Err(error) => {
+            debug!(%error, "Could not read image orientation; keeping the stored pixel order");
+            Orientation::NoTransforms
+        }
+    };
+    let mut image = resize_to_bound(DynamicImage::from_decoder(decoder)?, max_edge)?;
+    image.apply_orientation(orientation);
+    Ok(image)
 }
 
 fn open_reader(source: &Path, format: ImageFormat) -> anyhow::Result<ImageReader<BufReader<File>>> {
@@ -207,64 +243,5 @@ fn encode_to_temp_file(
 }
 
 #[cfg(test)]
-mod tests {
-    use std::io::Write;
-
-    use image::ImageFormat;
-
-    use super::{
-        CyhdevImageType, require_matching_signature, validate_dimensions, validate_variant_order,
-    };
-
-    #[test]
-    fn signature_must_match_the_declared_format() -> anyhow::Result<()> {
-        let mut png = tempfile::NamedTempFile::new()?;
-        png.write_all(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")?;
-        assert!(require_matching_signature(png.path(), ImageFormat::Png).is_ok());
-        assert!(require_matching_signature(png.path(), ImageFormat::Jpeg).is_err());
-        let mut unknown = tempfile::NamedTempFile::new()?;
-        unknown.write_all(b"not an image")?;
-        assert!(require_matching_signature(unknown.path(), ImageFormat::Png).is_err());
-        Ok(())
-    }
-
-    #[test]
-    fn declared_png_encodes_to_avif_and_a_mislabelled_one_is_refused() -> anyhow::Result<()> {
-        let source = tempfile::Builder::new().suffix(".png").tempfile()?;
-        image::RgbaImage::from_pixel(32, 24, image::Rgba([200, 40, 90, 255]))
-            .save_with_format(source.path(), ImageFormat::Png)?;
-        let outputs = super::process_files(
-            source.path(),
-            ImageFormat::Png,
-            vec![
-                CyhdevImageType::Photograph,
-                CyhdevImageType::Thumbnail,
-                CyhdevImageType::DemoThumbnail,
-                CyhdevImageType::ProfilePicture,
-            ],
-        )?;
-        assert_eq!(outputs.len(), 4);
-        for output in outputs {
-            let encoded = std::fs::read(output.path())?;
-            assert_eq!(encoded.get(4..12), Some(b"ftypavif".as_slice()));
-        }
-        assert!(
-            super::process_files(
-                source.path(),
-                ImageFormat::Jpeg,
-                vec![CyhdevImageType::Thumbnail]
-            )
-            .is_err()
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn rejects_pixel_bombs_and_inverted_variant_order() {
-        assert!(validate_dimensions((65_536, 65_536)).is_err());
-        assert!(
-            validate_variant_order(&[CyhdevImageType::Thumbnail, CyhdevImageType::Photograph,])
-                .is_err()
-        );
-    }
-}
+#[path = "process_uploaded_image_files_tests.rs"]
+mod tests;
