@@ -2,7 +2,7 @@ import { Show, createSignal, onCleanup } from "solid-js";
 import { useNavigate } from "@solidjs/router";
 import type { DeleteAccountResponse } from "../../generated";
 import { authApi } from "../../services/all_api";
-import { sessionAnonymous, sessionLeaving } from "../../state/auth";
+import { currentSession, sessionAnonymous, sessionLeaving } from "../../state/auth";
 import { locale, t, tx } from "../../state/i18n";
 import { isolateAuto } from "../../utils/bidi";
 import { pageStyles } from "../../styles/pageStyles";
@@ -38,6 +38,16 @@ export default function AccountDeletionPanel() {
 
   onCleanup(() => {
     if (redirectTimer !== undefined) clearTimeout(redirectTimer);
+    // Leaving the receipt by a link, Back, or the command palette cancels the
+    // timer above, and nothing else would end the leaving state: the header
+    // would keep its signed-in branch for an account that no longer exists.
+    // The visitor already chose where to go, so this only ends the session,
+    // after the disposal that is running now.
+    if (currentSession().kind === "leaving") {
+      queueMicrotask(() => {
+        if (currentSession().kind === "leaving") sessionAnonymous();
+      });
+    }
   });
 
   const handleDelete = async (event: SubmitEvent) => {
