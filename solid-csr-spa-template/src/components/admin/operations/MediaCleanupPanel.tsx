@@ -9,6 +9,7 @@ import {
 import { t } from "../../../state/i18n";
 import { ADMIN_OPERATION_SECTION_IDS } from "../navigation";
 import { MobileDialog } from "../../MobileDialog";
+import { createConfirmFlow } from "./confirmFlow";
 import { IsolatedMessage } from "./IsolatedMessage";
 import {
   formatAdminTimestamp,
@@ -29,13 +30,15 @@ export default function MediaCleanupPanel(props: Props) {
   >([]);
   const [loading, setLoading] = createSignal(true);
   const [loadError, setLoadError] = createSignal<string | null>(null);
-  const [pending, setPending] = createSignal<UnresolvedMediaCleanupItem | null>(
-    null,
+  // The reconciliation dialog: closed, confirming a record with its object
+  // key as the draft, or submitting. The key is sent exactly as typed.
+  const reconciliation = createConfirmFlow<UnresolvedMediaCleanupItem, string>(
+    (key) => key.length > 0,
   );
-  const [objectKey, setObjectKey] = createSignal("");
-  const [confirmed, setConfirmed] = createSignal(false);
-  const [resolvingId, setResolvingId] = createSignal<string | null>(null);
-  const [mutationError, setMutationError] = createSignal<string | null>(null);
+  const objectKey = () => {
+    const flow = reconciliation.flow();
+    return flow.kind === "closed" ? "" : flow.draft;
+  };
   const [receiptId, setReceiptId] = createSignal<string | null>(null);
   let activeLoad: AbortController | null = null;
 
@@ -62,50 +65,26 @@ export default function MediaCleanupPanel(props: Props) {
     }
   };
 
-  const openReconciliation = (record: UnresolvedMediaCleanupItem) => {
-    setPending(record);
-    setObjectKey("");
-    setConfirmed(false);
-    setMutationError(null);
-  };
-
   const resolve = async (event: SubmitEvent) => {
     event.preventDefault();
-    const record = pending();
-    const nextKey = objectKey();
-    if (
-      record === null ||
-      resolvingId() !== null ||
-      !confirmed() ||
-      nextKey.length === 0
-    ) return;
-
-    setResolvingId(record.cleanup_id);
-    setMutationError(null);
+    const request = reconciliation.submit();
+    if (request === null) return;
+    const record = request.target;
     try {
       const response = await service().resolveMediaCleanup(record.cleanup_id, {
         expected_original_url: record.original_url,
         bucket: MEDIA_CLEANUP_BUCKET,
-        key: nextKey,
+        key: request.draft,
       });
       setReceiptId(response.data.cleanup_id);
       setRecords((current) =>
         current.filter((item) => item.cleanup_id !== record.cleanup_id)
       );
-      closeDialog();
-      await loadRecords();
+      reconciliation.succeed();
     } catch (error: unknown) {
-      setMutationError(operationErrorMessage(error));
-      await loadRecords();
-    } finally {
-      setResolvingId(null);
+      reconciliation.fail(operationErrorMessage(error));
     }
-  };
-
-  const closeDialog = () => {
-    setPending(null);
-    setObjectKey("");
-    setConfirmed(false);
+    await loadRecords();
   };
 
   return (
@@ -167,8 +146,8 @@ export default function MediaCleanupPanel(props: Props) {
                   </div>
                   <button
                     type="button"
-                    disabled={resolvingId() !== null}
-                    onClick={() => openReconciliation(record)}
+                    disabled={reconciliation.submitting()}
+                    onClick={() => reconciliation.open(record, "")}
                   >
                     {t("operations.media.reconcile")}
                   </button>
@@ -199,10 +178,11 @@ export default function MediaCleanupPanel(props: Props) {
           <p class="operations-muted">{t("operations.media.empty")}</p>
         </Show>
       </Show>
-      <Show when={pending()}>
+      <Show when={reconciliation.target()}>
         {(record) => (
           <MobileDialog
-            onClose={() => closeDialog()}
+            // Ignored while the request is in flight, so its result is shown here.
+            onClose={() => reconciliation.dismiss()}
             overlayClass="operations-dialog-backdrop"
             panelClass="operations-dialog"
             ariaLabelledBy="media-dialog-title"
@@ -245,35 +225,36 @@ export default function MediaCleanupPanel(props: Props) {
                   autocomplete="off"
                   required
                   onInput={(event) =>
-                    setObjectKey(event.currentTarget.value)}
+                    reconciliation.edit(event.currentTarget.value)}
                 />
                 <label class="operations-confirm-checkbox">
                   <input
                     type="checkbox"
-                    checked={confirmed()}
+                    checked={reconciliation.confirmed()}
                     onChange={(event) =>
-                      setConfirmed(event.currentTarget.checked)}
+                      reconciliation.acknowledge(event.currentTarget.checked)}
                   />
                   <span>{t("operations.media.confirm")}</span>
                 </label>
-                <Show when={mutationError() !== null}>
-                  <p class="operations-error" role="alert">{mutationError()}</p>
+                <Show when={reconciliation.error()}>
+                  {(message) => (
+                    <p class="operations-error" role="alert">{message()}</p>
+                  )}
                 </Show>
                 <div class="operations-dialog-actions">
                   <button
                     type="button"
-                    disabled={resolvingId() !== null}
-                    onClick={closeDialog}
+                    disabled={reconciliation.submitting()}
+                    onClick={() => reconciliation.dismiss()}
                   >
                     {t("common.cancel")}
                   </button>
                   <button
                     type="submit"
                     class="operations-primary-button"
-                    disabled={!confirmed() || objectKey().length === 0 ||
-                      resolvingId() !== null}
+                    disabled={!reconciliation.canSubmit()}
                   >
-                    {resolvingId() !== null
+                    {reconciliation.submitting()
                       ? t("operations.media.reconciling")
                       : t("operations.media.reconcile")}
                   </button>

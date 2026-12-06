@@ -78,6 +78,59 @@ describe("retention notification operations", () => {
     await waitFor(() => expect(status).toHaveBeenCalledTimes(2));
   });
 
+  it("keeps the dialog through the request and shows a failed retry in it", async () => {
+    const status = vi.fn().mockResolvedValue(
+      response({
+        notifications: [notification()],
+        next_after_next_attempt_at: null,
+        next_after_notification_id: null,
+      }),
+    );
+    let rejectRequest: (error: Error) => void = () => {};
+    const retry = vi.fn(
+      () =>
+        new Promise<never>((_resolve, reject) => {
+          rejectRequest = reject;
+        }),
+    );
+    const service = {
+      retentionStatus: status,
+      retryRetentionNotification: retry,
+    } as unknown as Pick<
+      AdminOperationsApi,
+      "retentionStatus" | "retryRetentionNotification"
+    >;
+
+    render(() => <RetentionNotificationsPanel service={service} />);
+    await screen.findByText("Seven-day warning");
+    fireEvent.click(screen.getByRole("button", { name: "Queue retry" }));
+    const dialog = await screen.findByRole("dialog");
+    const checkbox = within(dialog).getByRole("checkbox") as HTMLInputElement;
+    checkbox.checked = true;
+    fireEvent.change(checkbox);
+    const retryButton = within(dialog).getByRole("button", {
+      name: "Queue retry",
+    }) as HTMLButtonElement;
+    await waitFor(() => expect(retryButton.disabled).toBe(false));
+    fireEvent.click(retryButton);
+    await waitFor(() => expect(retry).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(retryButton.disabled).toBe(true));
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    await new Promise((settled) => setTimeout(settled, 0));
+    expect(screen.queryByRole("dialog")).toBe(dialog);
+
+    rejectRequest(new Error("The notification was already sent"));
+    expect((await within(dialog).findByRole("alert")).textContent).toContain(
+      "The notification was already sent",
+    );
+    expect(checkbox.checked).toBe(true);
+    await waitFor(() => expect(retryButton.disabled).toBe(false));
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
   it("replaces pages and sends both keyset cursor fields together", async () => {
     const firstPage = Array.from(
       { length: 25 },

@@ -101,6 +101,70 @@ describe("media cleanup operations", () => {
     await waitFor(() => expect(unresolved).toHaveBeenCalledTimes(2));
     expect(await screen.findByText(new RegExp(RECORD.cleanup_id))).toBeTruthy();
   });
+
+  it("cannot be dismissed while the request is in flight, and shows its failure", async () => {
+    const unresolved = vi.fn().mockResolvedValue(response({ records: [RECORD] }));
+    let rejectRequest: (error: Error) => void = () => {};
+    const resolve = vi.fn(
+      () =>
+        new Promise<never>((_resolve, reject) => {
+          rejectRequest = reject;
+        }),
+    );
+    const service = {
+      unresolvedMediaCleanup: unresolved,
+      resolveMediaCleanup: resolve,
+    } as unknown as Pick<
+      AdminOperationsApi,
+      "unresolvedMediaCleanup" | "resolveMediaCleanup"
+    >;
+
+    render(() => <MediaCleanupPanel service={service} />);
+    await screen.findByText(RECORD.original_url);
+    fireEvent.click(screen.getByRole("button", { name: "Reconcile" }));
+    const dialog = await screen.findByRole("dialog");
+    const keyInput = within(dialog).getByLabelText(
+      "Exact object key",
+    ) as HTMLInputElement;
+    keyInput.value = "folder/key";
+    fireEvent.input(keyInput);
+    const checkbox = within(dialog).getByRole("checkbox") as HTMLInputElement;
+    checkbox.checked = true;
+    fireEvent.change(checkbox);
+    const submit = within(dialog).getByRole("button", {
+      name: "Reconcile",
+    }) as HTMLButtonElement;
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    const form = dialog.querySelector("form");
+    if (form === null) throw new Error("expected reconciliation form");
+    fireEvent.submit(form);
+    await waitFor(() => expect(resolve).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(submit.disabled).toBe(true));
+
+    // Escape and a backdrop press are both ignored until the request settles.
+    fireEvent.keyDown(document, { key: "Escape" });
+    const backdrop = dialog.parentElement;
+    if (backdrop === null) throw new Error("expected dialog backdrop");
+    fireEvent.pointerDown(backdrop);
+    await new Promise((settled) => setTimeout(settled, 0));
+    expect(screen.queryByRole("dialog")).toBe(dialog);
+    const cancel = within(dialog).getByRole("button", {
+      name: "Cancel",
+    }) as HTMLButtonElement;
+    expect(cancel.disabled).toBe(true);
+
+    rejectRequest(new Error("Object not found in the configured bucket"));
+    expect((await within(dialog).findByRole("alert")).textContent).toContain(
+      "Object not found in the configured bucket",
+    );
+    expect(keyInput.value).toBe("folder/key");
+    expect(checkbox.checked).toBe(true);
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    expect(screen.queryByRole("status")).toBeNull();
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
 });
 
 function response<T>(data: T) {

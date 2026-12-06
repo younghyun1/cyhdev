@@ -9,6 +9,7 @@ import { adminOperationsApi } from "../../../services/contracts/admin_operations
 import { t, tx } from "../../../state/i18n";
 import { ADMIN_OPERATION_SECTION_IDS } from "../navigation";
 import { MobileDialog } from "../../MobileDialog";
+import { createConfirmFlow } from "./confirmFlow";
 import { IsolatedMessage } from "./IsolatedMessage";
 import {
   formatAdminTimestamp,
@@ -41,12 +42,11 @@ export default function RetentionNotificationsPanel(props: Props) {
   const [page, setPage] = createSignal(1);
   const [loading, setLoading] = createSignal(true);
   const [loadError, setLoadError] = createSignal<string | null>(null);
-  const [pendingRetry, setPendingRetry] = createSignal<
-    RetentionNotificationStatusItem | null
-  >(null);
-  const [confirmed, setConfirmed] = createSignal(false);
-  const [retryingId, setRetryingId] = createSignal<string | null>(null);
-  const [retryError, setRetryError] = createSignal<string | null>(null);
+  // The retry dialog: closed, confirming a notification, or submitting. It
+  // asks only for an acknowledgement, so there is no draft.
+  const retryFlow = createConfirmFlow<RetentionNotificationStatusItem, null>(
+    () => true,
+  );
   const [receipt, setReceipt] = createSignal<
     RetryRetentionNotificationResponse | null
   >(null);
@@ -84,24 +84,18 @@ export default function RetentionNotificationsPanel(props: Props) {
   };
 
   const retry = async () => {
-    const notification = pendingRetry();
-    if (notification === null || !confirmed() || retryingId() !== null) return;
-    setRetryingId(notification.notification_id);
-    setRetryError(null);
+    const request = retryFlow.submit();
+    if (request === null) return;
     try {
       const response = await service().retryRetentionNotification(
-        notification.notification_id,
+        request.target.notification_id,
       );
       setReceipt(response.data);
-      setPendingRetry(null);
-      setConfirmed(false);
-      await loadPage(null, 1);
+      retryFlow.succeed();
     } catch (error: unknown) {
-      setRetryError(operationErrorMessage(error));
-      await loadPage(null, 1);
-    } finally {
-      setRetryingId(null);
+      retryFlow.fail(operationErrorMessage(error));
     }
+    await loadPage(null, 1);
   };
 
   return (
@@ -203,12 +197,8 @@ export default function RetentionNotificationsPanel(props: Props) {
                       <button
                         type="button"
                         disabled={item.sent_at != null ||
-                          item.cancelled_at != null || retryingId() !== null}
-                        onClick={() => {
-                          setRetryError(null);
-                          setConfirmed(false);
-                          setPendingRetry(item);
-                        }}
+                          item.cancelled_at != null || retryFlow.submitting()}
+                        onClick={() => retryFlow.open(item, null)}
                       >
                         {t("operations.retention.retry")}
                       </button>
@@ -239,12 +229,11 @@ export default function RetentionNotificationsPanel(props: Props) {
           </button>
         </div>
       </Show>
-      <Show when={pendingRetry()}>
+      <Show when={retryFlow.target()}>
         {(item) => (
           <MobileDialog
-            onClose={() => {
-              if (retryingId() === null) setPendingRetry(null);
-            }}
+            // Ignored while the request is in flight, so its result is shown here.
+            onClose={() => retryFlow.dismiss()}
             overlayClass="operations-dialog-backdrop"
             panelClass="operations-dialog"
             ariaLabelledBy="retry-title"
@@ -266,30 +255,32 @@ export default function RetentionNotificationsPanel(props: Props) {
               <label class="operations-confirm-checkbox">
                 <input
                   type="checkbox"
-                  checked={confirmed()}
+                  checked={retryFlow.confirmed()}
                   onChange={(event) =>
-                    setConfirmed(event.currentTarget.checked)}
+                    retryFlow.acknowledge(event.currentTarget.checked)}
                 />
                 <span>{t("operations.retention.retry_confirm_checkbox")}</span>
               </label>
-              <Show when={retryError() !== null}>
-                <p class="operations-error" role="alert">{retryError()}</p>
+              <Show when={retryFlow.error()}>
+                {(message) => (
+                  <p class="operations-error" role="alert">{message()}</p>
+                )}
               </Show>
               <div class="operations-dialog-actions">
                 <button
                   type="button"
-                  disabled={retryingId() !== null}
-                  onClick={() => setPendingRetry(null)}
+                  disabled={retryFlow.submitting()}
+                  onClick={() => retryFlow.dismiss()}
                 >
                   {t("common.cancel")}
                 </button>
                 <button
                   type="button"
                   class="operations-primary-button"
-                  disabled={!confirmed() || retryingId() !== null}
+                  disabled={!retryFlow.canSubmit()}
                   onClick={() => void retry()}
                 >
-                  {retryingId() !== null
+                  {retryFlow.submitting()
                     ? t("operations.retention.retrying")
                     : t("operations.retention.retry")}
                 </button>
