@@ -43,12 +43,14 @@ export default function AuthorizationConfirmation(props: Props) {
     );
   };
 
+  // The fields are cleared only when the pending change itself changes (the
+  // effect above), which covers opening, success, and cancel. A failed apply
+  // keeps the dialog on the same change, so the reason and the acknowledgement
+  // stay for the retry.
   const submit = async (event: SubmitEvent) => {
     event.preventDefault();
     if (!confirmed() || reason().trim().length < 8 || props.busy) return;
     await props.onConfirm(reason().trim());
-    setReason("");
-    setConfirmed(false);
   };
 
   return (
