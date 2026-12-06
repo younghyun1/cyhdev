@@ -14,7 +14,7 @@ workspace = true
 diesel = ["dep:diesel", "dep:diesel-derive-enum"]
 
 [dependencies]
-diesel = { version = "2.4.0", default-features = false, features = ["postgres_backend"], optional = true }
+diesel = { version = "2.4.1", default-features = false, features = ["postgres_backend"], optional = true }
 diesel-derive-enum = { version = "2.1.0", default-features = false, features = ["postgres"], optional = true }
 # Already in the tree through Tantivy; used to copy index files into memory
 # without a second transient heap copy of each file.

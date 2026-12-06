@@ -38,4 +38,4 @@ bytemuck = { version = "1.25.2", features = ["derive"] }
 # the WebGPU backend, which stays in the module behind a runtime check, and
 # the native backends. `std` is required by wgpu's build script on this target
 # and `wgsl` by the shader sources.
-wgpu = { version = "30.0.2", default-features = false, features = ["std", "wgsl", "webgl"] }
+wgpu = { version = "31.0.1", default-features = false, features = ["std", "wgsl", "webgl"] }

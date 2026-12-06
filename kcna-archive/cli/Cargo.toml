@@ -19,8 +19,8 @@ clap = { version = "4.6.10", default-features = false, features = ["derive", "er
 # diesel-async and needs no libpq of its own. `without-deprecated` is left
 # off on purpose: Cargo unifies features across a workspace build, and that
 # one removes items the website backend still imports.
-diesel = { version = "2.4.0", default-features = false, features = ["32-column-tables", "postgres_backend", "serde_json", "time", "uuid"] }
-diesel-async = { version = "0.10.0", default-features = false, features = ["bb8", "migrations", "postgres"] }
+diesel = { version = "2.4.1", default-features = false, features = ["32-column-tables", "postgres_backend", "serde_json", "time", "uuid"] }
+diesel-async = { version = "0.10.1", default-features = false, features = ["bb8", "migrations", "postgres"] }
 diesel-derive-enum = { version = "2.1.0", default-features = false, features = ["postgres"] }
 diesel_migrations = { version = "2.4.0", default-features = false, features = ["postgres"] }
 encoding_rs = "0.8.44"
