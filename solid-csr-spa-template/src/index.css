@@ -291,8 +291,13 @@
 }
 
 /* Tracking pulls apart Arabic joins and Indic conjuncts, and it outranks every
-   per-component letter-spacing because no component can know the script. */
-:is(:lang(ar), :lang(fa), :lang(ur), :lang(hi), :lang(bn), :lang(te)) * {
+   per-component letter-spacing because no component can know the script. The
+   selector reads the root's own lang attribute, where the interface language
+   is set, with the prefix match :lang() would make. A bare `:lang() *` here
+   has nothing to reject on, so in every other language the browser tested six
+   :lang() conditions against each ancestor of each element: about a fifth of
+   a full style recalculation on a long page. */
+:root:is([lang|="ar"], [lang|="fa"], [lang|="ur"], [lang|="hi"], [lang|="bn"], [lang|="te"]) * {
     letter-spacing: 0 !important;
 }
 
@@ -405,11 +410,6 @@ main {
 :root[data-motion="off"] ::after {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
-}
-
-.chart-wrapper {
-    position: absolute;
-    inset: 0;
 }
 
 .mobile-only {

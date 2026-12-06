@@ -1,14 +1,9 @@
-import { onSettled, onCleanup, createMemo, createSignal, Show } from "solid-js";
+import { onSettled, onCleanup, createSignal, Show } from "solid-js";
 import "../styles/statistics.css";
-import {
-  healthState,
-  clientNow,
-  parseUptimeToMs,
-  formatUptimeMs,
-  refreshHealthState,
-} from "../state/health";
+import { healthState, refreshHealthState } from "../state/health";
 import CpuStatsCard from "./CpuStatsCard";
 import RamStatsCard from "./RamStatsCard";
+import { createLiveUptime } from "./SystemStatusDetails";
 import type { HostStatsRaw, HostStatPoint } from "../dtos/shared/host_stats";
 import { locale, t, tx } from "../state/i18n";
 import { createMediaQuery } from "../utils/mediaQuery";
@@ -34,22 +29,7 @@ export default function HostStatsDashboard(props: {
   const [error, setError] = createSignal<string | null>(null);
   const isMobile = createMediaQuery("(max-width: 767px)");
 
-  const liveUptime = createMemo(() => {
-    const hs = healthState();
-    if (!hs) return "–";
-
-    const baselineMs =
-      hs.baseline_uptime_ms ?? parseUptimeToMs(hs.server_uptime);
-    const baselineTs = hs.baseline_timestamp ?? hs.timestamp;
-    if (baselineMs == null || !baselineTs) return hs.server_uptime;
-
-    const base = new Date(baselineTs);
-    const now = clientNow() ?? new Date();
-    const extra = now.getTime() - base.getTime();
-    const totalMs =
-      baselineMs + (Number.isFinite(extra) ? Math.max(extra, 0) : 0);
-    return formatUptimeMs(totalMs);
-  });
+  const liveUptime = createLiveUptime();
 
   let ws: WebSocket | null = null;
   let retry = 0;

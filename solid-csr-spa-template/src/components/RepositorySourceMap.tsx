@@ -82,7 +82,7 @@ const sourceGroups = [
 export function RepositorySourceMap() {
   return (
     <section class={pageStyles.cardPadded}>
-      <h2 class={pageStyles.sourceMapTitle}>5) Source map</h2>
+      <h2 class={pageStyles.sourceMapTitle}>Source map</h2>
       <p class={pageStyles.sourceMapIntro}>
         {repositorySourceBaseUrl
           ? "These links resolve from paths relative to the monorepo root. They do not use line anchors, so ordinary edits do not invalidate them."

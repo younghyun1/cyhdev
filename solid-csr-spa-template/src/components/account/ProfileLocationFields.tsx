@@ -1,4 +1,4 @@
-import { For, Show } from "solid-js";
+import { For } from "solid-js";
 import type {
   IsoCountry,
   IsoCountrySubdivision,
@@ -7,6 +7,7 @@ import type {
 import { t } from "../../state/i18n";
 import { isolateAuto } from "../../utils/bidi";
 import { pageStyles } from "../../styles/pageStyles";
+import ProfileFieldError from "./ProfileFieldError";
 
 type ProfileLocationFieldsProps = {
   readonly countries: ReadonlyArray<IsoCountry>;
@@ -23,16 +24,6 @@ type ProfileLocationFieldsProps = {
   readonly onLanguageChange: (value: number) => void;
   readonly onSubdivisionChange: (value: number | null) => void;
 };
-
-function ErrorText(props: { readonly id: string; readonly value?: string }) {
-  return (
-    <Show when={props.value}>
-      <p id={props.id} class="mt-1 text-sm text-danger" role="alert">
-        {props.value}
-      </p>
-    </Show>
-  );
-}
 
 export default function ProfileLocationFields(
   props: ProfileLocationFieldsProps,
@@ -61,7 +52,7 @@ export default function ProfileLocationFields(
             )}
           </For>
         </select>
-        <ErrorText id="profile-country-error" value={props.countryError} />
+        <ProfileFieldError id="profile-country-error" message={props.countryError} />
       </label>
       <label class="block">
         <span class="mb-1 block text-sm font-medium">
@@ -86,9 +77,9 @@ export default function ProfileLocationFields(
             )}
           </For>
         </select>
-        <ErrorText
+        <ProfileFieldError
           id="profile-subdivision-error"
-          value={props.subdivisionError}
+          message={props.subdivisionError}
         />
       </label>
       <label class="block">
@@ -113,7 +104,7 @@ export default function ProfileLocationFields(
             )}
           </For>
         </select>
-        <ErrorText id="profile-language-error" value={props.languageError} />
+        <ProfileFieldError id="profile-language-error" message={props.languageError} />
       </label>
     </>
   );

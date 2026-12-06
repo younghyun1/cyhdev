@@ -31,6 +31,9 @@ test("Korean Home introduction and About pages translate", async ({ page }) => {
   }
 });
 
+/** Languages whose scripts join or stack, so tracking is switched off for the whole interface. */
+const UNTRACKED_LOCALES: ReadonlySet<string> = new Set(["ar", "fa-IR", "ur-PK", "hi-IN", "bn-BD", "te-IN"]);
+
 for (const { tag } of UI_LOCALES) {
   test(`${tag} loads offline fallback, survives reload, and fits mobile`, async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
@@ -47,6 +50,12 @@ for (const { tag } of UI_LOCALES) {
     await expect(page.getByRole("heading", { name: loginTitle, exact: true })).toBeVisible();
     await expect(page).toHaveTitle("Young Hyun Chi | Software Engineer");
     await expect(page.locator(".site-header-brand span").last()).toHaveText("Younghyun's Blog");
+    // The brand is set with tight tracking, which those scripts must not get.
+    const tracking = await page
+      .locator(".site-header-brand")
+      .evaluate((brand) => getComputedStyle(brand).letterSpacing);
+    if (UNTRACKED_LOCALES.has(tag)) expect(["0px", "normal"]).toContain(tracking);
+    else expect(Number.parseFloat(tracking)).toBeLessThan(0);
     await page.reload();
     await expect(page.getByRole("heading", { name: loginTitle, exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

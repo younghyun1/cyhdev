@@ -436,24 +436,6 @@
     overflow-wrap: anywhere;
   }
 
-  .about-page ul.list-inside {
-    padding-inline-start: 0.35rem;
-  }
-
-  .about-page .list-none > li {
-    display: grid;
-    gap: 0.15rem;
-  }
-
-  .about-page .list-none > li > span {
-    width: auto;
-  }
-
-  .about-badges {
-    content-visibility: auto;
-    contain-intrinsic-size: auto 220px;
-  }
-
   .profile-picture-layout {
     align-items: stretch;
     flex-direction: column;

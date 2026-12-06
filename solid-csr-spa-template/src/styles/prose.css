@@ -118,9 +118,6 @@
   unicode-bidi: isolate;
   text-align: left;
 }
-.prose :where(pre) {
-  text-align: left;
-}
 .prose :where(blockquote) {
   border-left-width: 0;
   border-right-width: 0;
