@@ -48,6 +48,12 @@ public final class WorldDataBridgeIntegrationTest {
         if (world == null) throw new IOException("No mapped overworld");
         check(world.get("map_id").getAsString().equals("minecraft_overworld"), "Exact squaremap identifier");
         check(!catalog.has("seed") && !world.has("seed"), "Public catalog excludes private seed");
+        if (Boolean.getBoolean("cyhdev.minecraft.visibilityFixture")) {
+            // This fixture hides the ordinary spawn chunk, so the remaining checks do not apply to it.
+            visibility(worldSocket, world.get("max_y").getAsInt());
+            System.out.println("WorldDataBridgeIntegrationTest (visibility fixture): " + checks + " checks passed");
+            return;
+        }
         String area = "{\"kind\":\"area\",\"world\":\"minecraft:overworld\",\"chunk_x\":" + chunkX
             + ",\"chunk_z\":" + chunkZ + ",\"width\":1,\"height\":1,\"y\":null}";
         JsonObject surface = query(worldSocket, area);
@@ -88,6 +94,32 @@ public final class WorldDataBridgeIntegrationTest {
         check(query(worldSocket, "{\"kind\":\"catalog\"}").get("kind").getAsString().equals("catalog"), "Worker recovers after timeout");
         check(exchange(controlSocket, "STATUS\n").equals("OK\n"), "Visibility socket still works");
         System.out.println("WorldDataBridgeIntegrationTest: " + checks + " checks passed");
+    }
+
+    /**
+     * Requires squaremap's visibility limit to be the rectangle from block (0,0) through (23,31) and
+     * chunks (0,0) and (1,0) to be generated and saved. Chunk (1,0) crosses X 23, so every observation
+     * must report it missing while chunk (0,0) is still read.
+     */
+    private static void visibility(Path socket, int maxY) throws IOException {
+        String region = "\"world\":\"minecraft:overworld\",\"chunk_x\":0,\"chunk_z\":0,\"width\":2,\"height\":1";
+        JsonObject area = query(socket, "{\"kind\":\"area\"," + region + ",\"y\":null}");
+        check(area.get("scanned_chunks").getAsInt() == 1 && area.get("missing_chunks").getAsInt() == 1, "Partly hidden chunk is reported missing");
+        check(area.getAsJsonArray("cells").size() == 16, "Only the visible chunk contributes samples");
+        for (var entry : area.getAsJsonArray("cells")) {
+            JsonObject cell = entry.getAsJsonObject();
+            check(Math.floorDiv(cell.get("x").getAsInt(), 16) == 0 && Math.floorDiv(cell.get("z").getAsInt(), 16) == 0, "No sample from the hidden chunk");
+        }
+        JsonObject hidden = query(socket, "{\"kind\":\"area\",\"world\":\"minecraft:overworld\",\"chunk_x\":1,\"chunk_z\":0,\"width\":1,\"height\":1,\"y\":null}");
+        check(hidden.get("scanned_chunks").getAsInt() == 0 && hidden.get("missing_chunks").getAsInt() == 1
+            && hidden.getAsJsonArray("cells").isEmpty() && hidden.getAsJsonArray("structures").isEmpty(), "Hidden chunk yields no terrain or structures");
+        // One layer of air above a fresh overworld: 256 matches per visible chunk, below the response cap.
+        JsonObject blocks = query(socket, "{\"kind\":\"blocks\"," + region + ",\"block\":\"minecraft:air\",\"min_y\":" + maxY + ",\"max_y\":" + maxY + "}");
+        check(blocks.get("scanned_chunks").getAsInt() == 1 && blocks.get("missing_chunks").getAsInt() == 1, "Block search skips the hidden chunk");
+        check(blocks.getAsJsonArray("matches").size() == 256 && !blocks.get("truncated").getAsBoolean(), "Visible chunk is searched completely");
+        for (var entry : blocks.getAsJsonArray("matches")) {
+            check(Math.floorDiv(entry.getAsJsonObject().get("x").getAsInt(), 16) == 0, "No block position from the hidden chunk");
+        }
     }
 
     private static void predictions(Path socket, int generatedX, int generatedZ, Path region) throws IOException {

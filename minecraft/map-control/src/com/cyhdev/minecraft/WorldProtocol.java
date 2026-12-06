@@ -3,6 +3,7 @@ package com.cyhdev.minecraft;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.Strictness;
+import com.google.gson.annotations.SerializedName;
 import com.google.gson.stream.JsonReader;
 import com.google.gson.stream.JsonToken;
 import java.io.IOException;
@@ -41,8 +42,29 @@ final class WorldProtocol {
 
     private WorldProtocol() {}
 
-    record Request(String kind, String world, int chunk_x, int chunk_z, int width, int height,
-                   Integer y, String block, int min_y, int max_y) {}
+    /**
+     * One record per request kind, holding only the fields that kind accepts. Callers
+     * dispatch with exhaustive pattern switches, so a new kind fails compilation at
+     * every place that has to decide what it means.
+     */
+    sealed interface Request permits Catalog, WorldRequest {}
+    /** A request addressed to one squaremap-enabled world. */
+    sealed interface WorldRequest extends Request permits ScanRequest, ProfileRequest { String world(); }
+    /** A rectangle of whole chunks whose lowest corner is {@code (chunk_x, chunk_z)}. */
+    interface Region { int chunk_x(); int chunk_z(); int width(); int height(); }
+    /** Public observations of generated terrain. */
+    sealed interface ScanRequest extends WorldRequest, Region permits Area, Blocks {}
+    /** Private generator profile reads for the prediction service. */
+    sealed interface ProfileRequest extends WorldRequest permits PredictionArea, SeedProfile {}
+    record Catalog() implements Request {}
+    /** Surface biomes when {@code y} is null, otherwise the biome slice at that height. */
+    record Area(String world, int chunk_x, int chunk_z, int width, int height, Integer y) implements ScanRequest {}
+    record Blocks(String world, int chunk_x, int chunk_z, int width, int height,
+                  String block, int min_y, int max_y) implements ScanRequest {}
+    /** Conservative chunk coverage at a fixed biome height. */
+    record PredictionArea(String world, int chunk_x, int chunk_z, int width, int height, int y)
+        implements ProfileRequest, Region {}
+    record SeedProfile(String world) implements ProfileRequest {}
     record WorldInfo(String id, String name, String map_id, int min_y, int max_y) {}
     record Cell(int x, int z, int y, String biome) {}
     record Structure(String kind, int min_x, int min_y, int min_z, int max_x, int max_y, int max_z) {}
@@ -51,7 +73,14 @@ final class WorldProtocol {
     record Response(String kind, String world, long sampled_at_ms, int scanned_chunks, int missing_chunks,
                     boolean truncated, List<WorldInfo> worlds, List<String> blocks, List<Cell> cells,
                     List<Structure> structures, List<Match> matches) implements WireResponse {}
-    record Coverage(int chunk_x, int chunk_z, String state) {}
+    /** Chunk coverage on the private prediction protocol; Gson writes the lowercase names. */
+    enum CoverageState {
+        @SerializedName("excluded") EXCLUDED,
+        @SerializedName("generated") GENERATED,
+        @SerializedName("ungenerated") UNGENERATED,
+        @SerializedName("unknown") UNKNOWN
+    }
+    record Coverage(int chunk_x, int chunk_z, CoverageState state) {}
     /** This response belongs only on the same-user socket; it must never be forwarded to a browser. */
     record PredictionResponse(String kind, String world, String world_id, long sampled_at_ms, long seed,
                               String preset, String profile_revision, List<Coverage> coverage) implements WireResponse {
@@ -102,11 +131,11 @@ final class WorldProtocol {
         String kind = strings.get("kind");
         if ("catalog".equals(kind)) {
             if (!fields.equals(Set.of("kind"))) throw new IOException("Unexpected catalog fields");
-            return new Request(kind, null, 0, 0, 0, 0, null, null, 0, 0);
+            return new Catalog();
         }
         if ("seed_profile".equals(kind)) {
             if (!fields.equals(Set.of("kind", "world")) || !identifier(strings.get("world"))) throw new IOException("Invalid seed profile request");
-            return new Request(kind, strings.get("world"), 0, 0, 0, 0, null, null, 0, 0);
+            return new SeedProfile(strings.get("world"));
         }
         boolean prediction = "prediction_context".equals(kind);
         boolean area = "area".equals(kind) || prediction;
@@ -132,7 +161,9 @@ final class WorldProtocol {
         if (!area && (minimumY < MIN_Y || maximumY > MAX_Y || maximumY < minimumY || (long) maximumY - minimumY + 1 > 512)) {
             throw new IOException("Invalid block height range");
         }
-        return new Request(kind, world, chunkX, chunkZ, width, height, y, block, minimumY, maximumY);
+        if (prediction) return new PredictionArea(world, chunkX, chunkZ, width, height, y);
+        if (area) return new Area(world, chunkX, chunkZ, width, height, y);
+        return new Blocks(world, chunkX, chunkZ, width, height, block, minimumY, maximumY);
     }
 
     private static boolean insideBorder(int chunk, int count) {

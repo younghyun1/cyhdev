@@ -14,6 +14,7 @@ import javax.crypto.spec.SecretKeySpec;
 import net.minecraft.world.level.biome.MultiNoiseBiomeSource;
 import net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterLists;
 import net.minecraft.world.level.biome.TheEndBiomeSource;
+import net.minecraft.world.level.border.WorldBorder;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
@@ -24,10 +25,23 @@ import org.bukkit.craftbukkit.CraftWorld;
 import xyz.jpenilla.squaremap.api.SquaremapProvider;
 import xyz.jpenilla.squaremap.api.WorldIdentifier;
 import xyz.jpenilla.squaremap.common.data.MapWorldInternal;
+import xyz.jpenilla.squaremap.common.visibilitylimit.VisibilityLimitImpl;
 
 /** Version-locked read-only adapter. Bukkit does not expose effective presets or pending chunk holders. */
 final class PredictionContext {
     enum Dimension { OVERWORLD, NETHER, END }
+
+    /** What the live chunk-holder table says about one chunk, before saved regions are read. */
+    enum HolderState {
+        /** At least one column is outside squaremap's visibility limit or the world border. */
+        EXCLUDED,
+        /** No live or pending holder exists. */
+        ABSENT,
+        /** A loaded holder has reached full status. */
+        GENERATED,
+        /** A holder exists but is pending or partial. */
+        UNKNOWN
+    }
 
     private static final Set<String> END_BIOMES = Set.of("minecraft:the_end", "minecraft:end_highlands",
         "minecraft:end_midlands", "minecraft:small_end_islands", "minecraft:end_barrens");
@@ -41,17 +55,17 @@ final class PredictionContext {
     }
 
     record Snapshot(String world, String worldId, long seed, String preset, String revision,
-                    Path regionDirectory, PredictionPacks.Selection packs, PredictionVisibility.Policy visibility, List<String> states) {
+                    Path regionDirectory, PredictionPacks.Selection packs, PredictionVisibility.Policy visibility, List<HolderState> states) {
         @Override public String toString() { return "PredictionSnapshot[private profile]"; }
     }
 
     /** Call only on the main thread. The holder lookup does not create tickets or request chunk data. */
-    Snapshot capture(World world, WorldProtocol.Request request) throws Unsupported {
+    Snapshot capture(World world, WorldProtocol.ProfileRequest request) throws Unsupported {
         try {
             if (!Bukkit.getMinecraftVersion().equals("26.3") || !(world instanceof CraftWorld craft)
                     || world.getGenerator() != null || world.getBiomeProvider() != null) throw new Unsupported();
             Dimension dimension = dimension(world.key().asString(), world.getEnvironment(), world.getMinHeight(),
-                world.getMaxHeight(), request.kind().equals("seed_profile"));
+                world.getMaxHeight(), request instanceof WorldProtocol.SeedProfile);
             var enabledPacks = Bukkit.getServer().getDatapackManager().getEnabledPacks();
             if (enabledPacks.isEmpty() || enabledPacks.size() > PredictionPacks.MAX_PACKS) throw new Unsupported();
             List<String> packNames = new ArrayList<>();
@@ -69,8 +83,18 @@ final class PredictionContext {
             if (mapped.isEmpty() || !(mapped.get() instanceof MapWorldInternal mapWorld)) throw new Unsupported();
             var limits = mapWorld.visibilityLimit();
             if (limits.getShapes().size() > 64) throw new Unsupported();
-            var visibility = request.kind().equals("seed_profile") ? PredictionVisibility.capture(limits.getShapes(), level.getWorldBorder()) : null;
-            List<String> states = visibility == null ? coverage(mapWorld, request) : List.of();
+            PredictionVisibility.Policy visibility;
+            List<HolderState> states;
+            switch (request) {
+                case WorldProtocol.SeedProfile _ -> {
+                    visibility = PredictionVisibility.capture(limits.getShapes(), level.getWorldBorder());
+                    states = List.of();
+                }
+                case WorldProtocol.PredictionArea area -> {
+                    visibility = null;
+                    states = coverage(mapWorld, area);
+                }
+            }
             long seed = level.getSeed();
             String worldId = world.getUID().toString();
             // The keyed digest prevents the public revision from becoming a seed dictionary oracle.
@@ -125,28 +149,38 @@ final class PredictionContext {
         throw new Unsupported();
     }
 
+    /**
+     * Whether squaremap may show a whole chunk: every one of its 256 columns must pass the
+     * world's visibility limit and lie inside the world border. Predictions and public
+     * observations share this rule, so neither reveals terrain the map itself hides.
+     * Call only on the main thread.
+     */
+    static boolean chunkVisible(MapWorldInternal mapWorld, int chunkX, int chunkZ) {
+        return chunkVisible(mapWorld.visibilityLimit(), mapWorld.serverLevel().getWorldBorder(), chunkX, chunkZ);
+    }
+
+    static boolean chunkVisible(VisibilityLimitImpl limits, WorldBorder border, int chunkX, int chunkZ) {
+        for (int blockZ = chunkZ * 16; blockZ < chunkZ * 16 + 16; blockZ++) {
+            for (int blockX = chunkX * 16; blockX < chunkX * 16 + 16; blockX++) {
+                if (!limits.shouldRenderColumn(blockX, blockZ) || !border.isWithinBounds(blockX, blockZ)) return false;
+            }
+        }
+        return true;
+    }
+
     /** Only the legacy area query inspects chunk holders; seed profiles never access them. */
-    private static List<String> coverage(MapWorldInternal mapWorld, WorldProtocol.Request request) {
-        var level = mapWorld.serverLevel();
-        var limits = mapWorld.visibilityLimit();
-        var holders = level.moonrise$getChunkTaskScheduler().chunkHolderManager;
-        List<String> states = new ArrayList<>(request.width() * request.height());
+    private static List<HolderState> coverage(MapWorldInternal mapWorld, WorldProtocol.PredictionArea request) {
+        var holders = mapWorld.serverLevel().moonrise$getChunkTaskScheduler().chunkHolderManager;
+        List<HolderState> states = new ArrayList<>(request.width() * request.height());
         for (int dz = 0; dz < request.height(); dz++) {
             for (int dx = 0; dx < request.width(); dx++) {
                 int x = request.chunk_x() + dx;
                 int z = request.chunk_z() + dz;
-                boolean visible = true;
-                for (int blockZ = z * 16; visible && blockZ < z * 16 + 16; blockZ++) {
-                    for (int blockX = x * 16; blockX < x * 16 + 16; blockX++) {
-                        if (!limits.shouldRenderColumn(blockX, blockZ)
-                                || !level.getWorldBorder().isWithinBounds(blockX, blockZ)) { visible = false; break; }
-                    }
-                }
-                if (!visible) { states.add("excluded"); continue; }
+                if (!chunkVisible(mapWorld, x, z)) { states.add(HolderState.EXCLUDED); continue; }
                 var holder = holders.getChunkHolder(x, z);
-                if (holder == null) { states.add("absent"); continue; }
+                if (holder == null) { states.add(HolderState.ABSENT); continue; }
                 var chunk = holder.getCurrentChunk();
-                states.add(chunk != null && chunk.getPersistedStatus() == ChunkStatus.FULL ? "generated" : "unknown");
+                states.add(chunk != null && chunk.getPersistedStatus() == ChunkStatus.FULL ? HolderState.GENERATED : HolderState.UNKNOWN);
             }
         }
         return List.copyOf(states);
@@ -164,21 +198,41 @@ final class PredictionContext {
         } catch (GeneralSecurityException error) { throw new Unsupported(); }
     }
 
-    static List<WorldProtocol.Coverage> combine(WorldProtocol.Request request, Snapshot before, Snapshot after,
+    static List<WorldProtocol.Coverage> combine(WorldProtocol.PredictionArea request, Snapshot before, Snapshot after,
                                                List<Boolean> diskAbsent) throws Unsupported {
         requireSameProfile(before, after);
         List<WorldProtocol.Coverage> result = new ArrayList<>(diskAbsent.size());
         for (int i = 0; i < diskAbsent.size(); i++) {
-            String first = before.states().get(i);
-            String second = after.states().get(i);
-            String state;
-            if (first.equals("excluded") || second.equals("excluded")) state = "excluded";
-            else if (first.equals("generated") || second.equals("generated")) state = "generated";
-            else if (first.equals("absent") && second.equals("absent") && diskAbsent.get(i)) state = "ungenerated";
-            else state = "unknown";
+            var state = combine(before.states().get(i), after.states().get(i), diskAbsent.get(i));
             result.add(new WorldProtocol.Coverage(request.chunk_x() + i % request.width(), request.chunk_z() + i / request.width(), state));
         }
         return List.copyOf(result);
+    }
+
+    /**
+     * Merge the two holder observations that bracket the saved-region check. Exclusion
+     * wins over everything, a generated sighting wins over absence, and only two absent
+     * sightings around an absent saved entry prove the chunk was never generated.
+     */
+    static WorldProtocol.CoverageState combine(HolderState first, HolderState second, boolean diskAbsent) {
+        return switch (first) {
+            case EXCLUDED -> WorldProtocol.CoverageState.EXCLUDED;
+            case GENERATED -> switch (second) {
+                case EXCLUDED -> WorldProtocol.CoverageState.EXCLUDED;
+                case ABSENT, GENERATED, UNKNOWN -> WorldProtocol.CoverageState.GENERATED;
+            };
+            case ABSENT -> switch (second) {
+                case EXCLUDED -> WorldProtocol.CoverageState.EXCLUDED;
+                case GENERATED -> WorldProtocol.CoverageState.GENERATED;
+                case ABSENT -> diskAbsent ? WorldProtocol.CoverageState.UNGENERATED : WorldProtocol.CoverageState.UNKNOWN;
+                case UNKNOWN -> WorldProtocol.CoverageState.UNKNOWN;
+            };
+            case UNKNOWN -> switch (second) {
+                case EXCLUDED -> WorldProtocol.CoverageState.EXCLUDED;
+                case GENERATED -> WorldProtocol.CoverageState.GENERATED;
+                case ABSENT, UNKNOWN -> WorldProtocol.CoverageState.UNKNOWN;
+            };
+        };
     }
 
     static void requireSameProfile(Snapshot before, Snapshot after) throws Unsupported {
