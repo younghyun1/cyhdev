@@ -41,7 +41,6 @@ function ExplorerWorkspace(props: { readonly explorer: MapExplorer }) {
       <section id="minecraft-map-menu" class="minecraft-map-menu" hidden={tab() === null} aria-label="Map menu" onKeyDown={event => { if (event.key === "Escape") closeMenu(); }}>
         <button type="button" class="minecraft-menu-close" aria-label="Close map menu" onClick={closeMenu}>×</button>
         <div class="minecraft-tool-scroll">
-        <Show when={explorer.catalogError()}><p class="minecraft-map-warning">{explorer.catalogError()} <button type="button" disabled={explorer.busy()} onClick={() => void explorer.loadCatalog()}>Retry analysis</button></p></Show>
         <Switch>
           <Match when={tab() === "layers"}><MapPrediction explorer={explorer} /><MapAnalysis explorer={explorer} layers={layers} /></Match>
           <Match when={tab() === "blocks"}><MapBlockSearch explorer={explorer} /></Match>
@@ -59,6 +58,7 @@ function ExplorerWorkspace(props: { readonly explorer: MapExplorer }) {
       <div class="minecraft-selection-readout"><strong dir="ltr">X {explorer.point().x} <span>/</span> Z {explorer.point().z}</strong><Show when={explorer.selectedRegion()}>{region => <small>{region().width * 16} × {region().height * 16} blocks selected</small>}</Show><Show when={selecting()}><small>Drag to select an area</small></Show></div>
       <MapInspection inspection={explorer.inspection()} />
       <div class="minecraft-map-key"><span class="minecraft-key-waypoint">● Waypoint</span><span class="minecraft-key-player">● Player</span><span class="minecraft-key-match">● Block match</span><Show when={explorer.predictionsEnabled() && explorer.predictionPreset()}><span class="minecraft-key-prediction">▧ Predicted · {explorer.predictionSampleY() === null ? "Surface" : `Y ${explorer.predictionSampleY()}`}</span></Show></div>
+      <Show when={explorer.catalogError()}><p class="minecraft-analysis-notice" role="status"><span>{explorer.catalogError()}</span><button type="button" disabled={explorer.busy()} onClick={() => void explorer.loadCatalog()}>Retry analysis</button></p></Show>
       <Show when={explorer.playerError()}><p class="minecraft-player-warning">{explorer.playerError()}</p></Show>
     </div>
   </div>;
