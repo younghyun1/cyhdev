@@ -75,6 +75,50 @@ describe("session hydration", () => {
     });
   });
 
+  it("lets a newer question's answer stand against a late answer to an older one", async () => {
+    // The application asks first; the login page asks again after a password
+    // login, and its answer arrives before the application's.
+    let answerFirst: (value: unknown) => void = () => {};
+    let answerSecond: (value: unknown) => void = () => {};
+    me.mockReturnValueOnce(new Promise((resolve) => (answerFirst = resolve)));
+    me.mockReturnValueOnce(new Promise((resolve) => (answerSecond = resolve)));
+    isSuperuserRequest.mockResolvedValue(answer({ is_superuser: false }));
+
+    const first = hydrateSession();
+    const second = hydrateSession();
+    answerSecond(answer(testAccount()));
+    await expect(second).resolves.toBe(true);
+    answerFirst(answer({ ...testAccount(), user_info: null }));
+    await expect(first).resolves.toBe(true);
+    expect(session().kind).toBe("signed-in");
+    expect(user()?.user_info.user_id).toBe(TEST_ACCOUNT_ID);
+  });
+
+  it("ignores a late failure of an older question", async () => {
+    let failFirst: (reason: unknown) => void = () => {};
+    me.mockReturnValueOnce(new Promise((_resolve, reject) => (failFirst = reject)));
+    me.mockResolvedValueOnce(answer(testAccount()));
+    isSuperuserRequest.mockResolvedValue(answer({ is_superuser: false }));
+
+    const first = hydrateSession();
+    await expect(hydrateSession()).resolves.toBe(true);
+    failFirst(new Error("offline"));
+    await expect(first).resolves.toBe(true);
+    expect(session().kind).toBe("signed-in");
+  });
+
+  it("does not undo a session change made while its question was out", async () => {
+    let answerMe: (value: unknown) => void = () => {};
+    me.mockReturnValueOnce(new Promise((resolve) => (answerMe = resolve)));
+    const hydrated = hydrateSession();
+    // A request refused meanwhile has already ended the session.
+    sessionAnonymous();
+    answerMe(answer(testAccount()));
+    await expect(hydrated).resolves.toBe(false);
+    expect(session().kind).toBe("anonymous");
+    expect(isSuperuserRequest).not.toHaveBeenCalled();
+  });
+
   it("rejects and leaves the session alone when the first question fails", async () => {
     me.mockRejectedValue(new Error("offline"));
     await expect(hydrateSession()).rejects.toThrow("offline");

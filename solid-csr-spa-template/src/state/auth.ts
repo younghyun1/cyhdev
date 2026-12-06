@@ -37,6 +37,9 @@ const LEAVING: Session = { kind: "leaving" };
 // such as the HTTP layer, can ask for it at once. The signal carries every
 // change to the interface, where a write becomes visible on the next flush.
 let current: Session = RESOLVING;
+// Counts transitions. Two equal readings mean the session did not change in
+// between, which is how an answer to an older question tells that it is late.
+let revision = 0;
 const [session, setSession] = createSignal<Session>(current);
 
 export { session };
@@ -44,9 +47,13 @@ export { session };
 /** The session as of the last transition, for code outside the reactive graph. */
 export const currentSession = (): Session => current;
 
+/** A number that changes with every transition. */
+export const sessionRevision = (): number => revision;
+
 const transition = (next: Session): void => {
   if (next === current) return;
   current = next;
+  revision += 1;
   setSession(next);
 };
 
