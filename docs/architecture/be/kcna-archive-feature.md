@@ -38,11 +38,13 @@ Reader routes are under `/api/kcna-archive` and administrator routes under `/api
 
 The service holds one of four states. `not_installed` means `snapshot.json` is absent, which is normal on machines without the corpus and logs one info line. `loading` lasts while the first load runs. `ready` holds the snapshot. `failed` means the first load failed; the cause is logged once with structured fields. Startup never waits for the load: the composition root starts it on the blocking pool and the server accepts connections meanwhile.
 
-`GET /status` always answers 200 with a `state` field, so the page can show a missing or failing archive without treating it as a transport error; `snapshot` is present only in `ready`, and `reloading` and `lastReloadFailed` describe reloads. The data routes answer 503 while not ready, with distinct error codes: 113 not installed, 114 loading (with `Retry-After`), 115 failed.
+`GET /status` always answers 200 with a `state` field, so the page can show a missing or failing archive without treating it as a transport error; `snapshot` is present only in `ready`, and `reloading` and `lastReloadFailed` describe reloads: the first is true while a reload runs beside a serving snapshot, the second after the newest reload failed, until the next one starts. The data routes answer 503 while not ready, with distinct error codes: 113 not installed, 114 loading (with `Retry-After`), 115 failed.
 
 ## Reload
 
-`POST /reload` loads the directory on the blocking pool and replaces the snapshot atomically. The old snapshot keeps answering until the new one is ready, so memory holds about two snapshots during a reload. Only one load runs at a time, including the first; a second request gets 409 (code 116). A failed reload keeps the old snapshot, sets `lastReloadFailed`, and answers 500 (code 117). A reload from `not_installed` or `failed` installs a snapshot copied after startup. The reload runs on a detached task, so a client that disconnects cannot release the single-load gate while the blocking load continues.
+`POST /reload` loads the directory on the blocking pool and replaces the snapshot atomically. The old snapshot keeps answering until the new one is ready, so memory holds about two snapshots during a reload. Only one load runs at a time, including the first; a second request gets 409 (code 116). A failed reload keeps the old snapshot, sets `lastReloadFailed`, and answers 500 (code 117). A reload from `not_installed` or `failed` installs a snapshot copied after startup. The reload runs on a detached task, so a client that disconnects does not end the load.
+
+The snapshot and the load life cycle are one value (`service/state.rs`): not installed, loading, failed, or ready with a reload that is idle, running, or failed. A reload request checks that value and claims the load in one step, so of two requests exactly one loads, and reading the status never makes a request conflict. A load whose task goes away without reporting is ended as failed, so the service cannot be left saying that a load is running.
 
 ## Bounds
 

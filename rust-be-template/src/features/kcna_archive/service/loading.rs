@@ -2,21 +2,74 @@
 
 use std::{sync::Arc, time::Instant};
 
-use kcna_archive_core::{service::archive::Archive, snapshot::layout::manifest_path};
+use kcna_archive_core::snapshot::layout::manifest_path;
 use tracing::{error, info, warn};
 
 use super::{
     archive_service::KcnaArchiveService,
-    state::{Shared, Slot},
+    state::{LoadOutcome, Settled},
 };
 use crate::features::kcna_archive::error::{ArchiveError, UnavailableReason};
 
-/// Result of one attempt to read the snapshot directory.
-enum LoadOutcome {
-    Loaded(Arc<Archive>),
-    NotInstalled,
-    /// The failure was logged where it happened.
-    Failed,
+/// The one load in progress, from the moment the slot was claimed for it.
+///
+/// Dropped before it settled, which happens when its task unwinds or is
+/// cancelled, it ends the load as failed. Otherwise the slot would go on
+/// saying that a load is running and every later reload would be refused as
+/// a conflict.
+pub(super) struct LoadClaim {
+    service: KcnaArchiveService,
+    settled: bool,
+}
+
+impl LoadClaim {
+    /// Claims the load, or returns `None` when one is already running. The
+    /// check and the claim are one critical section, so of two concurrent
+    /// requests exactly one loads, and nothing that only reads the state can
+    /// make a request look like the second.
+    fn begin(service: &KcnaArchiveService) -> Option<Self> {
+        let claimed = service.inner.slot_mut().begin_load();
+        claimed.then(|| Self {
+            service: service.clone(),
+            settled: false,
+        })
+    }
+
+    /// The claim a new service starts with: its slot is created loading.
+    pub(super) fn initial(service: &KcnaArchiveService) -> Self {
+        Self {
+            service: service.clone(),
+            settled: false,
+        }
+    }
+
+    /// Reads the directory and applies the outcome.
+    async fn run(mut self) -> Settled {
+        let outcome = self.service.load_snapshot().await;
+        let settled = self.service.inner.slot_mut().finish_load(outcome);
+        self.settled = true;
+        settled
+    }
+
+    /// The startup load; nobody waits for its result.
+    pub(super) async fn run_first(self) {
+        let directory = self.service.inner.directory.clone();
+        if self.run().await == Settled::NotInstalled {
+            // The normal state on machines without the corpus: one line.
+            info!(
+                directory = %directory.display(),
+                "KCNA archive snapshot is not installed; archive routes report it unavailable"
+            );
+        }
+    }
+}
+
+impl Drop for LoadClaim {
+    fn drop(&mut self) {
+        if !self.settled {
+            self.service.inner.slot_mut().abandon_load();
+        }
+    }
 }
 
 impl KcnaArchiveService {
@@ -24,84 +77,32 @@ impl KcnaArchiveService {
     ///
     /// The previous snapshot keeps serving until the new one is ready, and a
     /// failed reload keeps it. Only one load runs at a time; a second request
-    /// gets [`ArchiveError::Busy`]. The work runs on a detached task so a
-    /// client that disconnects cannot release the gate while the blocking load
-    /// is still running.
+    /// gets [`ArchiveError::Busy`]. The work runs on a detached task, so a
+    /// client that disconnects drops this future and not the load.
     pub async fn reload(&self) -> Result<(), ArchiveError> {
-        let guard = match Arc::clone(&self.inner.load_gate).try_lock_owned() {
-            Ok(guard) => guard,
-            Err(_) => return Err(ArchiveError::Busy),
+        let Some(claim) = LoadClaim::begin(self) else {
+            return Err(ArchiveError::Busy);
         };
-        let service = self.clone();
-        let task = tokio::spawn(async move {
-            let outcome = service.reload_held().await;
-            drop(guard);
-            outcome
-        });
-        match task.await {
-            Ok(outcome) => outcome,
+        let settled = match tokio::spawn(claim.run()).await {
+            Ok(settled) => settled,
             Err(source) => {
                 error!(error = %source, "KCNA archive reload task did not finish");
-                Err(ArchiveError::Internal)
+                return Err(ArchiveError::Internal);
             }
-        }
-    }
-
-    /// Applies the outcome of the startup load.
-    pub(super) async fn finish_first_load(&self) {
-        let slot = match self.load_snapshot().await {
-            LoadOutcome::Loaded(archive) => Slot::Ready(archive),
-            LoadOutcome::NotInstalled => {
-                // The normal state on machines without the corpus: one line.
-                info!(
-                    directory = %self.inner.directory.display(),
-                    "KCNA archive snapshot is not installed; archive routes report it unavailable"
-                );
-                Slot::NotInstalled
-            }
-            LoadOutcome::Failed => Slot::Failed,
         };
-        self.inner.shared.write().await.slot = slot;
-    }
-
-    /// Reload body; the caller holds the load gate.
-    async fn reload_held(&self) -> Result<(), ArchiveError> {
-        let had_snapshot = {
-            let mut shared = self.inner.shared.write().await;
-            let ready = matches!(shared.slot, Slot::Ready(_));
-            if !ready {
-                shared.slot = Slot::Loading;
-            }
-            ready
-        };
-        let outcome = self.load_snapshot().await;
-        let mut shared = self.inner.shared.write().await;
-        match outcome {
-            LoadOutcome::Loaded(archive) => {
-                *shared = Shared {
-                    slot: Slot::Ready(archive),
-                    last_reload_failed: false,
-                };
-                Ok(())
-            }
-            LoadOutcome::NotInstalled if had_snapshot => {
-                warn!(
-                    directory = %self.inner.directory.display(),
-                    "KCNA archive snapshot disappeared from disk; the loaded one keeps serving"
-                );
-                shared.last_reload_failed = true;
-                Err(ArchiveError::ReloadFailed)
-            }
-            LoadOutcome::NotInstalled => {
-                shared.slot = Slot::NotInstalled;
+        match settled {
+            Settled::Installed => Ok(()),
+            Settled::NotInstalled => {
                 Err(ArchiveError::Unavailable(UnavailableReason::NotInstalled))
             }
-            LoadOutcome::Failed if had_snapshot => {
-                shared.last_reload_failed = true;
-                Err(ArchiveError::ReloadFailed)
-            }
-            LoadOutcome::Failed => {
-                shared.slot = Slot::Failed;
+            Settled::Failed => Err(ArchiveError::ReloadFailed),
+            Settled::KeptPrevious { missing } => {
+                if missing {
+                    warn!(
+                        directory = %self.inner.directory.display(),
+                        "KCNA archive snapshot disappeared from disk; the loaded one keeps serving"
+                    );
+                }
                 Err(ArchiveError::ReloadFailed)
             }
         }
