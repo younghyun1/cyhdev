@@ -14,7 +14,7 @@ use crate::{
         },
         error::AccountError,
         repository::{
-            account_repository::AccountRepository, hard_purge::lock_hard_purge_requester,
+            account_repository::AccountRepository, authorization_guard::lock_current_owner,
             sql_enums::StoredRetentionNotificationStage,
         },
     },
@@ -32,7 +32,7 @@ impl AccountRepository {
         connection
             .transaction::<Vec<RetentionNotificationStatus>, AccountError, _>(
                 async move |connection| {
-                    lock_hard_purge_requester(connection, requester_id).await?;
+                    lock_current_owner(connection, requester_id).await?;
                     let mut query = account_retention_notifications::table
                         .select((
                             account_retention_notifications::account_retention_notification_id,
@@ -120,7 +120,7 @@ impl AccountRepository {
         connection
             .transaction::<RetentionNotificationRetryReceipt, AccountError, _>(
                 async move |connection| {
-                    lock_hard_purge_requester(connection, requester_id).await?;
+                    lock_current_owner(connection, requester_id).await?;
                     let state = account_retention_notifications::table
                         .inner_join(
                             deleted_account_retention::table.on(

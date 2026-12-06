@@ -176,9 +176,16 @@ impl AccountService {
         requested_limit: i64,
     ) -> Result<Vec<RetentionNotificationStatus>, AccountError> {
         let limit = requested_limit.clamp(1, RETENTION_NOTIFICATION_STATUS_LIMIT);
-        self.repository
+        // The repository share-locks the requester's account and role rows. A role change
+        // locks the same two rows in the opposite order; holding the read guard keeps one
+        // from running in this process meanwhile, so the two cannot deadlock.
+        let session_consistency = self.session_consistency.read().await;
+        let status = self
+            .repository
             .retention_notification_status(requester_id, cursor, limit)
-            .await
+            .await;
+        drop(session_consistency);
+        status
     }
 
     pub async fn retry_retention_notification(
@@ -188,6 +195,9 @@ impl AccountService {
     ) -> Result<RetentionNotificationRetryReceipt, AccountError> {
         let _run = self.retention_notification_run_gate.lock().await;
         let _delivery = self.retention_notification_delivery_gate.write().await;
+        // Taken after the delivery gate, as hard purge does, and for the same reason as in
+        // the status read: it keeps a role change from interleaving with the owner check.
+        let _session_consistency = self.session_consistency.read().await;
         self.repository
             .retry_retention_notification(requester_id, notification_id, Timestamp::now())
             .await

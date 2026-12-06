@@ -1,6 +1,6 @@
 //! Irreversible retained-identity and profile-metadata purge.
 
-use diesel::{ExpressionMethods, OptionalExtension, QueryDsl};
+use diesel::{ExpressionMethods, QueryDsl};
 use diesel_async::{AsyncConnection, RunQueryDsl};
 use jiff::Timestamp;
 use jiff_diesel::ToDiesel;
@@ -12,13 +12,13 @@ use crate::{
             AccountLifecycle, HardPurgeAccountPlan, PROFILE_CLEANUP_BATCH_SIZE,
             ProfileCleanupFinalization, ProfileObjectCleanup,
         },
-        domain::role::RoleType,
         error::AccountError,
         repository::{
-            account_repository::AccountRepository, lifecycle_state::lock_lifecycle_record,
+            account_repository::AccountRepository, authorization_guard::lock_current_owner,
+            lifecycle_state::lock_lifecycle_record,
         },
     },
-    schema::{deleted_account_retention, user_profile_pictures, user_roles, users},
+    schema::{deleted_account_retention, user_profile_pictures, users},
 };
 
 use super::lifecycle::{anonymize_live_chat_history, anonymize_photograph_locations};
@@ -37,7 +37,7 @@ impl AccountRepository {
         let mut connection = self.connection().await?;
         connection
             .transaction::<HardPurgeAccountPlan, AccountError, _>(async move |connection| {
-                lock_hard_purge_requester(connection, requester_id).await?;
+                lock_current_owner(connection, requester_id).await?;
                 let lifecycle = match lock_lifecycle_record(connection, user_id).await? {
                     Some(record) => record.decode()?,
                     None => return Err(AccountError::AccountNotFound),
@@ -153,7 +153,7 @@ impl AccountRepository {
         let mut connection = self.connection().await?;
         connection
             .transaction::<ProfileCleanupFinalization, AccountError, _>(async move |connection| {
-                lock_hard_purge_requester(connection, requester_id).await?;
+                lock_current_owner(connection, requester_id).await?;
                 let lifecycle = match lock_lifecycle_record(connection, user_id).await? {
                     Some(record) => record.decode()?,
                     None => return Err(AccountError::AccountNotFound),
@@ -194,32 +194,5 @@ impl AccountRepository {
                 })
             })
             .await
-    }
-}
-
-pub(super) async fn lock_hard_purge_requester(
-    connection: &mut diesel_async::AsyncPgConnection,
-    requester_id: Uuid,
-) -> Result<(), AccountError> {
-    let requester = users::table
-        .filter(users::user_id.eq(requester_id))
-        .filter(users::user_deleted_at.is_null())
-        .select(users::user_id)
-        .for_update()
-        .first::<Uuid>(&mut *connection)
-        .await
-        .optional()?;
-    if requester.is_none() {
-        return Err(AccountError::HardPurgeRequesterUnauthorized);
-    }
-    let role_id = user_roles::table
-        .filter(user_roles::user_id.eq(requester_id))
-        .select(user_roles::role_id)
-        .first::<Uuid>(&mut *connection)
-        .await
-        .optional()?;
-    match role_id.and_then(RoleType::from_uuid) {
-        Some(RoleType::Younghyun) => Ok(()),
-        _ => Err(AccountError::HardPurgeRequesterUnauthorized),
     }
 }

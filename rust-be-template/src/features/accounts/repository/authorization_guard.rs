@@ -6,9 +6,10 @@ use uuid::Uuid;
 
 use crate::{
     features::accounts::{
-        authorization_error::AuthorizationError, domain::role::RoleType,
+        authorization_error::AuthorizationError, domain::role::RoleType, error::AccountError,
         repository::lifecycle_state::not_deleted,
     },
+    persistence::active_user::{ActiveUserWriteError, lock_active_superuser},
     schema::{user_roles, users},
 };
 
@@ -33,6 +34,29 @@ pub(super) async fn ensure_current_younghyun(
         Ok(())
     } else {
         Err(AuthorizationError::Unauthorized)
+    }
+}
+
+/// Rechecks, inside the caller's transaction, that the requester is an active owner now.
+///
+/// The RAM session role that admitted the request may be stale. The requester's account
+/// and role rows are share-locked, which is enough to hold that authority until commit:
+/// deletion and demotion both need `FOR UPDATE` on the same rows and therefore wait.
+/// Share locks do not conflict with each other or with the key-share lock an insert
+/// referencing the requester takes, so an administrative read does not block the
+/// requester's own writes.
+pub(super) async fn lock_current_owner(
+    connection: &mut diesel_async::AsyncPgConnection,
+    requester_id: Uuid,
+) -> Result<(), AccountError> {
+    match lock_active_superuser(connection, requester_id).await {
+        Ok(()) => Ok(()),
+        Err(ActiveUserWriteError::Database(error)) => Err(AccountError::Mutation(error)),
+        Err(
+            ActiveUserWriteError::Inactive
+            | ActiveUserWriteError::Denied
+            | ActiveUserWriteError::TargetNotFound,
+        ) => Err(AccountError::HardPurgeRequesterUnauthorized),
     }
 }
 

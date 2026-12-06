@@ -15,7 +15,7 @@ use crate::{
     schema::media_object_cleanup,
 };
 
-use super::hard_purge::lock_hard_purge_requester;
+use super::authorization_guard::lock_current_owner;
 
 const RESOLVED_OBJECT_UNIQUE_CONSTRAINT: &str = "media_object_cleanup_resolved_object_unique";
 
@@ -27,7 +27,7 @@ impl AccountRepository {
         let mut connection = self.connection().await?;
         connection
             .transaction::<Vec<UnresolvedMediaCleanup>, AccountError, _>(async move |connection| {
-                lock_hard_purge_requester(connection, requester_id).await?;
+                lock_current_owner(connection, requester_id).await?;
                 let rows = media_object_cleanup::table
                     .filter(media_object_cleanup::media_object_cleanup_bucket.is_null())
                     .filter(media_object_cleanup::media_object_cleanup_key.is_null())
@@ -74,7 +74,7 @@ impl AccountRepository {
         let mut connection = self.connection().await?;
         let result = connection
             .transaction::<ResolvedMediaCleanup, AccountError, _>(async move |connection| {
-                lock_hard_purge_requester(connection, requester_id).await?;
+                lock_current_owner(connection, requester_id).await?;
                 let stored = media_object_cleanup::table
                     .filter(media_object_cleanup::media_object_cleanup_id.eq(cleanup_id))
                     .select((
