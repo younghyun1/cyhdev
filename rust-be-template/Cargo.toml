@@ -27,6 +27,13 @@ name = "process_ip2location_dbs"
 path = "src/bin/process-ip2location.rs"
 test = false
 
+# One-off conversion of the Geo-IP bundles to the packed format; it is the only
+# user of bitcode and internment, which read the previous format.
+[[bin]]
+name = "convert_geo_ip_bundles"
+path = "src/bin/convert-geo-ip-bundles/main.rs"
+test = false
+
 [[bin]]
 name = "openapi-contracts"
 path = "src/openapi_contracts_main.rs"
