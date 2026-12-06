@@ -141,7 +141,8 @@ export default function CommandPalette(props: { onClose: () => void }): JSX.Elem
       if (last && last.group === entry.group) last.items.push({ entry, index });
       else groups.push({ group: entry.group, items: [{ entry, index }] });
     });
-    // With a query, results are ranked; without one, keep the group order.
+    // With a query, results are ranked, so one group can appear in several
+    // runs; without one, each group is a single run in its own order.
     return groups;
   });
   const active = () => results()[Math.min(activeIndex(), results().length - 1)];
@@ -159,6 +160,11 @@ export default function CommandPalette(props: { onClose: () => void }): JSX.Elem
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
+    // While an input method is composing, Enter confirms a candidate and the
+    // arrows move among candidates; none of them is a command for the list.
+    // Safari clears isComposing on the keydown that commits, and reports key
+    // code 229 for it instead.
+    if (event.isComposing || event.keyCode === 229) return;
     switch (event.key) {
       case "ArrowDown":
         event.preventDefault();
@@ -237,12 +243,13 @@ export default function CommandPalette(props: { onClose: () => void }): JSX.Elem
           fallback={<li class="cmdk-empty" role="presentation">{t("command_palette.empty")}</li>}
         >
           <For each={grouped()}>
-            {(group) => (
+            {(group, position) => (
               <li role="presentation">
-                <p class="cmdk-group" id={`cmdk-group-${group.group}`}>
+                {/* The id is the run's position: a group name can repeat in ranked results. */}
+                <p class="cmdk-group" id={`cmdk-group-${position()}`}>
                   {t(GROUP_LABELS[group.group])}
                 </p>
-                <ul role="group" aria-labelledby={`cmdk-group-${group.group}`} class="cmdk-group-list">
+                <ul role="group" aria-labelledby={`cmdk-group-${position()}`} class="cmdk-group-list">
                   <For each={group.items}>
                     {(item) => (
                       <li

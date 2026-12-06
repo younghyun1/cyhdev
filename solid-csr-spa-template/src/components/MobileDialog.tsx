@@ -19,12 +19,21 @@ const FOCUSABLE_SELECTOR = [
   "[tabindex]:not([tabindex='-1'])",
 ].join(",");
 
+/**
+ * The open dialogs, oldest first. Only the last one handles keys, so one
+ * Escape closes one dialog and Tab stays inside the dialog on top. It holds one
+ * entry per open dialog and nothing else.
+ */
+const openDialogs: symbol[] = [];
+
 /** Portal-backed modal lifecycle with focus containment and inert background. */
 export const MobileDialog: ParentComponent<MobileDialogProps> = (props) => {
   let panel: HTMLDivElement | undefined;
   let dispose = () => {};
 
   onSettled(() => {
+    const token = Symbol("dialog");
+    openDialogs.push(token);
     const previouslyFocused =
       document.activeElement instanceof HTMLElement
         ? document.activeElement
@@ -45,6 +54,12 @@ export const MobileDialog: ParentComponent<MobileDialogProps> = (props) => {
     queueMicrotask(() => (requested ?? focusable()[0] ?? panel)?.focus());
 
     const handleKeyDown = (event: KeyboardEvent) => {
+      // A dialog under another one leaves the keyboard to the one on top.
+      if (openDialogs[openDialogs.length - 1] !== token) return;
+      // While an input method is composing, Escape cancels the conversion and
+      // Tab may pick a candidate. Safari clears isComposing on the keydown that
+      // commits, and reports key code 229 for it instead.
+      if (event.isComposing || event.keyCode === 229) return;
       if (event.key === "Escape") {
         event.preventDefault();
         props.onClose();
@@ -71,6 +86,8 @@ export const MobileDialog: ParentComponent<MobileDialogProps> = (props) => {
 
     // eslint-disable-next-line solid/reactivity -- onCleanup invokes this captured DOM teardown; it is not reactive UI.
     dispose = () => {
+      const index = openDialogs.indexOf(token);
+      if (index >= 0) openDialogs.splice(index, 1);
       document.removeEventListener("keydown", handleKeyDown, true);
       if (appRoot) appRoot.inert = previousInert;
       document.body.style.overflow = previousOverflow;

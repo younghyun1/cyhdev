@@ -18,16 +18,29 @@ function isEditable(target: EventTarget | null): boolean {
   );
 }
 
+/** True while a modal dialog is open; the appearance popover and other non-modal panels do not count. */
+function modalDialogOpen(): boolean {
+  return document.querySelector('[role="dialog"][aria-modal="true"]') !== null;
+}
+
 /**
  * Owns the Ctrl/Command+K shortcut and mounts the lazily loaded palette. The
  * shortcut is ignored inside other text fields, where editors may bind it,
- * but still closes the palette from its own input.
+ * but still closes the palette from its own input. It also does not open the
+ * palette while another modal dialog owns the page: the palette would appear
+ * beneath or beside that dialog and take the keyboard from an unfinished
+ * confirmation.
  */
 export default function CommandPaletteHost(): JSX.Element {
   onSettled(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (!isPaletteShortcut(event)) return;
-      if (!commandPaletteOpen() && isEditable(event.target)) return;
+      if (
+        !commandPaletteOpen() &&
+        (isEditable(event.target) || modalDialogOpen())
+      ) {
+        return;
+      }
       event.preventDefault();
       setCommandPaletteOpen(!commandPaletteOpen());
     };

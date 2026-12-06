@@ -169,6 +169,36 @@ test("command palette navigates by keyboard and switches the accent", async ({ p
   await expect(page.locator("html")).toHaveAttribute("data-accent", "cobalt");
 });
 
+test("the palette shortcut waits while another dialog is open, and still works beside a popover", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installApiMocks(page, "superuser");
+  await setUiPreferences(page, "en-US", "light");
+  const palette = page.getByRole("dialog", { name: "Command palette" });
+
+  await page.goto("/projects");
+  await page.locator(".project-card").click();
+  const project = page.locator('[role="dialog"][aria-modal="true"]');
+  await expect(project).toBeVisible();
+  await page.keyboard.press("Control+k");
+  // Give a wrongly opened palette time to load its chunk and mount.
+  await page.waitForTimeout(400);
+  await expect(palette).toHaveCount(0);
+  await expect(project).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(project).toBeHidden();
+
+  // The appearance panel is a popover, not a modal: the shortcut works from it.
+  await page.getByRole("button", { name: "Appearance" }).click();
+  const appearance = page.getByRole("dialog", { name: "Appearance" });
+  await appearance.getByRole("switch", { name: "Animations" }).focus();
+  await page.keyboard.press("Control+k");
+  await expect(palette).toBeVisible();
+  await expect(palette.getByRole("combobox")).toBeFocused();
+  await expect(appearance).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(palette).toHaveCount(0);
+});
+
 for (const width of [320, 1440]) {
   test(`comment sort label stays on one line at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
