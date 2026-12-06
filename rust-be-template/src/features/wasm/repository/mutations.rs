@@ -7,12 +7,15 @@ use uuid::Uuid;
 use crate::{
     persistence::{
         active_user::{ActiveUserWriteError, lock_verified_user_role},
-        media_cleanup::enqueue_media_cleanup,
+        media_cleanup::{enqueue_media_cleanup, settle_pending_uploads},
     },
     schema::wasm_module,
-    util::media::cleanup::{
-        EnqueuedMediaCleanup, MediaCleanupRequest, REASON_DELETED_WASM_THUMBNAIL,
-        REASON_SUPERSEDED_WASM_THUMBNAIL,
+    util::media::{
+        cleanup::{
+            EnqueuedMediaCleanup, MediaCleanupRequest, REASON_DELETED_WASM_THUMBNAIL,
+            REASON_SUPERSEDED_WASM_THUMBNAIL,
+        },
+        pending_uploads::PendingUploads,
     },
 };
 
@@ -28,22 +31,26 @@ use super::{
 };
 
 impl WasmRepository {
+    /// Commits a new module and settles its thumbnail's pending-upload row.
     pub async fn insert_authorized(
         &self,
         actor_user_id: Uuid,
         module: NewWasmModule,
+        uploads: &PendingUploads,
     ) -> Result<WasmModuleMetadata, WasmError> {
         let mut connection = self.connection().await?;
         connection
             .transaction::<WasmModuleMetadata, WasmError, _>(async move |connection| {
                 lock_active_superuser(connection, actor_user_id).await?;
-                diesel::insert_into(wasm_module::table)
+                let inserted = diesel::insert_into(wasm_module::table)
                     .values(NewWasmModuleRecord::from(&module))
                     .returning(WasmModuleMetadataRecord::as_returning())
                     .get_result::<WasmModuleMetadataRecord>(&mut *connection)
                     .await
                     .map(WasmModuleMetadata::from)
-                    .map_err(WasmError::Database)
+                    .map_err(WasmError::Database)?;
+                settle_pending_uploads(connection, uploads).await?;
+                Ok(inserted)
             })
             .await
     }
@@ -70,12 +77,15 @@ impl WasmRepository {
             .await
     }
 
+    /// Commits new assets, enqueues the superseded thumbnail, and settles the new
+    /// thumbnail's pending-upload row.
     pub async fn update_assets_authorized(
         &self,
         actor_user_id: Uuid,
         module_id: Uuid,
         update: WasmAssetUpdate,
         thumbnail_changed: bool,
+        uploads: &PendingUploads,
     ) -> Result<(WasmModuleMetadata, EnqueuedMediaCleanup), WasmError> {
         let mut connection = self.connection().await?;
         connection
@@ -114,6 +124,7 @@ impl WasmRepository {
                         .optional()?
                         .map(WasmModuleMetadata::from)
                         .ok_or(WasmError::NotFound)?;
+                    settle_pending_uploads(connection, uploads).await?;
                     Ok((updated, cleanup))
                 },
             )

@@ -25,6 +25,8 @@ pub enum WasmError {
     ObjectStore(#[source] crate::util::media::object_store::ObjectStoreError),
     #[error("WebAssembly service is at its fixed work limit")]
     ServiceBusy,
+    #[error("WebAssembly thumbnail could not be registered in the cleanup ledger")]
+    CleanupLedger(#[source] crate::features::accounts::error::AccountError),
 }
 
 impl WasmError {
@@ -32,6 +34,7 @@ impl WasmError {
         match self {
             Self::Pool(_) | Self::ServiceBusy => true,
             Self::ObjectStore(error) => error.is_retryable(),
+            Self::CleanupLedger(error) => error.is_retryable(),
             Self::Database(DieselError::DatabaseError(kind, _)) => matches!(
                 *kind,
                 DatabaseErrorKind::SerializationFailure | DatabaseErrorKind::ClosedConnection

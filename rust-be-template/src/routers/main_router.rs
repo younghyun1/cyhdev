@@ -10,7 +10,6 @@ use static_assets::static_asset_handler;
 const MAX_REQUEST_SIZE: usize = 1024 * 1024 * 150; // 150MB
 const BATCH_REQUEST_SIZE: usize = 1024 * 1024 * 1024; // 1GB (route-scoped to batch upload)
 const AUTH_REQUEST_SIZE: usize = 8 * 1024;
-const FORUM_REQUEST_SIZE: usize = 128 * 1024;
 
 pub fn build_router(
     state: Arc<ServerState>,
@@ -166,7 +165,7 @@ pub fn build_router(
             "/api/forum/notifications/{notification_id}/read",
             post(mark_forum_notification_read),
         )
-        .layer(DefaultBodyLimit::max(FORUM_REQUEST_SIZE))
+        .layer(DefaultBodyLimit::max(FORUM_JSON_BODY_MAX_BYTES))
         .layer(auth_middleware.clone());
 
     let protected_account_router = Router::new()

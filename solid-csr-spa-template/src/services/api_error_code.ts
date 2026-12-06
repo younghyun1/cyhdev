@@ -9,9 +9,15 @@ export const MINECRAFT_DISABLED = 86;
 
 /** Reads the stable numeric `error_code` from a failed contract call, if it has one. */
 export function apiErrorCode(error: unknown): number | null {
-  if (!(error instanceof ApiContractError) || !error.body) return null;
+  if (!(error instanceof ApiContractError)) return null;
+  return errorCodeFromBody(error.body);
+}
+
+/** Reads the stable numeric `error_code` from an error response body, if it has one. */
+export function errorCodeFromBody(body: string): number | null {
+  if (!body) return null;
   try {
-    const parsed: unknown = JSON.parse(error.body);
+    const parsed: unknown = JSON.parse(body);
     if (typeof parsed === "object" && parsed !== null && "error_code" in parsed) {
       const code = (parsed as { readonly error_code?: unknown }).error_code;
       return typeof code === "number" ? code : null;

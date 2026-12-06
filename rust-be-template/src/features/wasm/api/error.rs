@@ -22,7 +22,7 @@ pub fn map_wasm_error(error: WasmError, mutation: WasmMutation) -> CodeErrorResp
         WasmError::InvalidMetadata(_) => CodeError::INVALID_REQUEST,
         WasmError::Task(_) | WasmError::ObjectStore(_) => CodeError::FILE_UPLOAD_ERROR,
         WasmError::Image(_) => CodeError::COULD_NOT_PROCESS_IMAGE,
-        WasmError::Database(_) => match mutation {
+        WasmError::Database(_) | WasmError::CleanupLedger(_) => match mutation {
             WasmMutation::Query => CodeError::DB_QUERY_ERROR,
             WasmMutation::Insert => CodeError::DB_INSERTION_ERROR,
             WasmMutation::Update => CodeError::DB_UPDATE_ERROR,

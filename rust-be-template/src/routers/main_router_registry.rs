@@ -44,6 +44,7 @@ pub(super) use crate::{
     },
     features::forum::api::{
         audit::list_forum_moderation_audit,
+        body_limit::FORUM_JSON_BODY_MAX_BYTES,
         capabilities::forum_capabilities,
         notifications::{list_forum_notifications, mark_forum_notification_read},
         replies::{

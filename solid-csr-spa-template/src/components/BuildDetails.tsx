@@ -1,6 +1,6 @@
 import type { ParentComponent } from "solid-js";
 import { t } from "../state/i18n";
-import { serverBuildInfo } from "../state/server_info";
+import { latestServerBuildInfo } from "../state/server_info";
 import { formatBuildTime } from "../utils/statusMetadata";
 
 declare const __BUILD_TIMESTAMP__: string;
@@ -19,6 +19,6 @@ export const Ltr: ParentComponent = (props) => <bdi dir="ltr">{props.children}</
 export default function BuildDetails() {
   return <>
     <div>{t("bottom_bar.fe")} · {t("bottom_bar.built")} <Ltr>{formatBuildTime(__BUILD_TIMESTAMP__)}</Ltr> · <Ltr>SolidJS {__SOLID_VERSION__}</Ltr> · <Ltr>TypeScript {__TYPESCRIPT_VERSION__}</Ltr> · <Ltr>Vite {__VITE_VERSION__}</Ltr></div>
-    <div>{t("bottom_bar.be")} · {t("bottom_bar.built")} <Ltr>{formatBuildTime(serverBuildInfo().built_time)}</Ltr> · <Ltr>Axum {serverBuildInfo().name?.replace(/^axum\s*/i, "") ?? "…"}</Ltr> · <Ltr>Rust {serverBuildInfo().rust_version?.replace(/^rustc\s*/i, "") ?? "…"}</Ltr></div>
+    <div>{t("bottom_bar.be")} · {t("bottom_bar.built")} <Ltr>{formatBuildTime(latestServerBuildInfo().built_time)}</Ltr> · <Ltr>Axum {latestServerBuildInfo().name?.replace(/^axum\s*/i, "") ?? "…"}</Ltr> · <Ltr>Rust {latestServerBuildInfo().rust_version?.replace(/^rustc\s*/i, "") ?? "…"}</Ltr></div>
   </>;
 }

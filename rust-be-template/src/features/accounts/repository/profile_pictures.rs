@@ -10,21 +10,26 @@ use crate::{
         error::AccountError,
         repository::{account_repository::AccountRepository, records::NewProfilePictureRecord},
     },
-    persistence::media_cleanup::enqueue_media_cleanup,
+    persistence::media_cleanup::{enqueue_media_cleanup, settle_pending_uploads},
     schema::{user_profile_pictures, users},
-    util::media::cleanup::{MediaCleanupRequest, REASON_PROFILE_PICTURE_HISTORY_PRUNED},
+    util::media::{
+        cleanup::{MediaCleanupRequest, REASON_PROFILE_PICTURE_HISTORY_PRUNED},
+        pending_uploads::PendingUploads,
+    },
 };
 
 pub const PROFILE_PICTURE_HISTORY_LIMIT: i64 = 8;
 
 impl AccountRepository {
-    /// Commits a new active picture and prunes overflow history in one transaction.
+    /// Commits a new active picture and prunes overflow history in one transaction,
+    /// which also settles the uploaded picture's pending-upload row.
     pub async fn replace_profile_picture(
         &self,
         user_id: Uuid,
         image_type: i32,
         is_on_cloud: bool,
         link: Option<&str>,
+        uploads: &PendingUploads,
     ) -> Result<ProfilePictureReplacement, AccountError> {
         let mut connection = self.connection().await?;
         connection
@@ -99,6 +104,7 @@ impl AccountRepository {
                         .execute(&mut *connection)
                         .await?;
                     }
+                    settle_pending_uploads(connection, uploads).await?;
 
                     Ok(ProfilePictureReplacement {
                         profile_picture_id,

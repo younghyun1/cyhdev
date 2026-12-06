@@ -1,4 +1,4 @@
-import { createMemo, createSignal } from "solid-js";
+import { createMemo, createSignal, latest } from "solid-js";
 import type { MeResponse, UserInfo } from "../generated";
 
 /** The current-account response of an account that is signed in. */
@@ -86,6 +86,25 @@ export const isSuperuser = createMemo((): boolean | null => {
   if (shown.kind !== "signed-in") return false;
   return shown.role === "resolving" ? null : shown.role === "superuser";
 });
+
+/*
+ * Readers for the account controls in the site's header and drawer. A session
+ * write made while the page below is still loading its data is held until that
+ * data lands, so the page never shows one account beside data read for
+ * another; at start-up that wait covers the first page's requests. The header
+ * has nothing to keep consistent with the page, so it shows the answer as soon
+ * as it arrives: a returning member sees their avatar instead of a sign-in link
+ * the server has already contradicted. Guards and pages keep the held readers.
+ */
+
+/** `isAuthenticated` including a write still held by a loading page. */
+export const latestAuthenticated = (): boolean | null => latest(isAuthenticated);
+
+/** `user` including a write still held by a loading page. */
+export const latestUser = (): SessionUser | null => latest(user);
+
+/** `isSuperuser` including a write still held by a loading page. */
+export const latestSuperuser = (): boolean | null => latest(isSuperuser);
 
 /**
  * The server confirmed who is signed in. Pass null for `superuser` while the

@@ -7,11 +7,18 @@ pub const DEFAULT_REPLY_PAGE_SIZE: u16 = 50;
 pub const DEFAULT_NOTIFICATION_PAGE_SIZE: u16 = 50;
 pub const DEFAULT_AUDIT_PAGE_SIZE: u16 = 50;
 
+pub const FORUM_TITLE_MAX_CHARS: usize = 160;
+pub const FORUM_TITLE_MAX_BYTES: usize = 512;
+pub const FORUM_BODY_MAX_CHARS: usize = 20_000;
+pub const FORUM_BODY_MAX_BYTES: usize = 65_536;
+pub const FORUM_REASON_MAX_CHARS: usize = 500;
+pub const FORUM_REASON_MAX_BYTES: usize = 2_000;
+
 #[nutype(
     sanitize(trim),
     validate(
         len_char_min = 3,
-        len_char_max = 160,
+        len_char_max = FORUM_TITLE_MAX_CHARS,
         predicate = title_fits_bytes
     ),
     derive(Debug, Clone, PartialEq, Eq, AsRef, Display, TryFrom, FromStr)
@@ -22,7 +29,7 @@ pub struct ForumTitle(String);
     sanitize(trim),
     validate(
         len_char_min = 1,
-        len_char_max = 20000,
+        len_char_max = FORUM_BODY_MAX_CHARS,
         predicate = body_fits_bytes
     ),
     derive(Debug, Clone, PartialEq, Eq, AsRef, Display, TryFrom, FromStr)
@@ -33,7 +40,7 @@ pub struct ForumBody(String);
     sanitize(trim),
     validate(
         len_char_min = 8,
-        len_char_max = 500,
+        len_char_max = FORUM_REASON_MAX_CHARS,
         predicate = reason_fits_bytes
     ),
     derive(Debug, Clone, PartialEq, Eq, AsRef, Display, TryFrom, FromStr)
@@ -58,15 +65,15 @@ pub struct ForumSearch(String);
 pub struct ForumPageSize(u16);
 
 fn title_fits_bytes(value: &str) -> bool {
-    value.len() <= 512 && text_is_postgres_safe(value)
+    value.len() <= FORUM_TITLE_MAX_BYTES && text_is_postgres_safe(value)
 }
 
 fn body_fits_bytes(value: &str) -> bool {
-    value.len() <= 65_536 && text_is_postgres_safe(value)
+    value.len() <= FORUM_BODY_MAX_BYTES && text_is_postgres_safe(value)
 }
 
 fn reason_fits_bytes(value: &str) -> bool {
-    value.len() <= 2_000 && text_is_postgres_safe(value)
+    value.len() <= FORUM_REASON_MAX_BYTES && text_is_postgres_safe(value)
 }
 
 fn valid_search(value: &str) -> bool {

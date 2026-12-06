@@ -12,6 +12,7 @@ const OIDC: &str = "202608300200000000";
 const RETENTION: &str = "202608300400000000";
 const AUTHORIZATION: &str = "202608300500000000";
 const FORUM: &str = "202608300600000000";
+const PENDING_UPLOADS: &str = "20261206000002";
 
 #[tokio::test]
 #[ignore = "requires explicit safe TEST_DATABASE_URL and PostgreSQL 18"]
@@ -41,6 +42,12 @@ async fn authorization_down_refuses_audit_state() -> TestResult {
 #[ignore = "requires explicit safe TEST_DATABASE_URL and PostgreSQL 18"]
 async fn forum_down_refuses_retained_content() -> TestResult {
     run_database_test(forum_case).await
+}
+
+#[tokio::test]
+#[ignore = "requires explicit safe TEST_DATABASE_URL and PostgreSQL 18"]
+async fn pending_upload_down_refuses_upload_rows() -> TestResult {
+    run_database_test(pending_uploads_case).await
 }
 
 fn lifecycle_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
@@ -74,6 +81,18 @@ fn guard_case<'a>(
         })
         .await?
     })
+}
+
+fn pending_uploads_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
+    guard_case(database, PENDING_UPLOADS, seed_pending_upload)
+}
+
+fn seed_pending_upload(connection: &mut PgConnection) -> TestResult {
+    diesel::sql_query(
+        "INSERT INTO media_object_cleanup (media_object_cleanup_bucket, media_object_cleanup_key, media_object_cleanup_original_url, media_object_cleanup_reason, media_object_cleanup_source_id) VALUES ('guard-bucket', 'guard-upload', 's3://guard-bucket/guard-upload', 'pending_upload', '019d0000-0000-7000-8000-00000000a003')",
+    )
+    .execute(connection)?;
+    Ok(())
 }
 
 fn seed_lifecycle(connection: &mut PgConnection) -> TestResult {

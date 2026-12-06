@@ -1,6 +1,6 @@
 # Forum architecture
 
-The forum is an independent feature slice under `features/forum`; it does not reuse blog comments. Topics have one opening plain-text body and flat replies. Titles contain 3-160 characters and at most 512 bytes. Topic and reply bodies contain 1-20,000 characters and at most 65,536 bytes. The route body limit is 128 KiB so JSON escaping cannot reject a domain-valid body. No Markdown or HTML rendering occurs.
+The forum is an independent feature slice under `features/forum`; it does not reuse blog comments. Topics have one opening plain-text body and flat replies. Titles contain 3-160 characters and at most 512 bytes. Topic and reply bodies contain 1-20,000 characters and at most 65,536 bytes. The route body limit, about 237 KiB, is computed from these limits so that no domain-valid body is refused however the client encodes it: a client that escapes non-ASCII text writes an emoji as two `\uXXXX` escapes, twelve bytes, so the largest topic update can approach 213 KB. No Markdown or HTML rendering occurs.
 
 ## State and attribution
 

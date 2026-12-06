@@ -68,6 +68,14 @@ pub struct AccountFixture {
 }
 
 pub fn account_test_context(database: &TestDatabase) -> TestResult<AccountTestContext> {
+    account_test_context_with_store(database, Arc::new(TestMediaObjectStore))
+}
+
+/// An account context whose media cleanup goes to `media_object_store`.
+pub fn account_test_context_with_store(
+    database: &TestDatabase,
+    media_object_store: Arc<dyn MediaObjectStore>,
+) -> TestResult<AccountTestContext> {
     let pool = database.pool()?;
     let repository = Arc::new(AccountRepository::new(pool.clone()));
     let sessions = Arc::new(SessionService::new());
@@ -81,7 +89,7 @@ pub fn account_test_context(database: &TestDatabase) -> TestResult<AccountTestCo
         repository: Arc::clone(&repository),
         sessions: Arc::clone(&sessions),
         live_chat_lifecycle,
-        media_object_store: Arc::new(TestMediaObjectStore),
+        media_object_store,
         media_region: Arc::from("us-west-1"),
         email_client,
         public_app_origin: Arc::from("https://app.example.test"),

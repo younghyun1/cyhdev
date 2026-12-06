@@ -16,9 +16,10 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 /// Byte ceiling for a deletion request. The service accepts at most 1,000
-/// identifiers, which take about 39 KiB as JSON strings; the router's default
-/// limit is sized for uploads and would buffer and parse a far larger array
-/// before that cap is applied.
+/// identifiers, which take about 39 KB as JSON strings: hex digits and hyphens,
+/// which no JSON encoder escapes. The router's default limit is sized for
+/// uploads and would buffer and parse a far larger array before that cap is
+/// applied.
 const DELETE_PHOTOGRAPHS_JSON_MAX_BYTES: usize = 64 * 1024;
 
 type DeletePhotographsJson =

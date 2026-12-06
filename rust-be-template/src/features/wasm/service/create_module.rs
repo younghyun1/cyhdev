@@ -47,26 +47,38 @@ impl WasmService {
         let pending = [prepared_thumbnail.pending.clone()];
         let thumbnail_url = prepared_thumbnail.url.clone();
         let repository = self.repository.clone();
-        let result = persist_media_objects(self.object_store.as_ref(), &pending, async move {
-            let now = Timestamp::now();
-            let module = repository
-                .insert_authorized(
-                    actor_user_id,
-                    NewWasmModule {
-                        wasm_module_id: module_id,
-                        user_id: actor_user_id,
-                        wasm_module_link: format!("/api/wasm-modules/{module_id}/wasm"),
-                        wasm_module_description: description,
-                        wasm_module_created_at: now,
-                        wasm_module_updated_at: now,
-                        wasm_module_thumbnail_link: thumbnail_url,
-                        wasm_module_title: title,
-                        wasm_module_bundle_gz: stored_bundle,
-                    },
-                )
-                .await?;
-            Ok(PersistedMedia::new(module, Vec::new()))
-        })
+        let register = async {
+            self.accounts
+                .register_pending_uploads(module_id, &pending)
+                .await
+                .map_err(WasmError::CleanupLedger)
+        };
+        let result = persist_media_objects(
+            self.object_store.as_ref(),
+            &pending,
+            register,
+            move |uploads| async move {
+                let now = Timestamp::now();
+                let module = repository
+                    .insert_authorized(
+                        actor_user_id,
+                        NewWasmModule {
+                            wasm_module_id: module_id,
+                            user_id: actor_user_id,
+                            wasm_module_link: format!("/api/wasm-modules/{module_id}/wasm"),
+                            wasm_module_description: description,
+                            wasm_module_created_at: now,
+                            wasm_module_updated_at: now,
+                            wasm_module_thumbnail_link: thumbnail_url,
+                            wasm_module_title: title,
+                            wasm_module_bundle_gz: stored_bundle,
+                        },
+                        &uploads,
+                    )
+                    .await?;
+                Ok(PersistedMedia::new(module, Vec::new()))
+            },
+        )
         .await;
         drop(prepared_thumbnail);
 

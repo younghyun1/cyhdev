@@ -10,6 +10,7 @@ use crate::features::accounts::{
     repository::profile_pictures::PROFILE_PICTURE_HISTORY_LIMIT,
     service::account_service::AccountService,
 };
+use crate::util::media::pending_uploads::PendingUploads;
 
 /// Maximum retained and returned profile-picture versions per account.
 pub const MAX_PROFILE_PICTURE_HISTORY: usize = PROFILE_PICTURE_HISTORY_LIMIT as usize;
@@ -27,9 +28,10 @@ impl AccountService {
         user_id: Uuid,
         image_type: i32,
         link: &str,
+        uploads: &PendingUploads,
     ) -> Result<ProfilePictureReplacement, AccountError> {
         self.repository
-            .replace_profile_picture(user_id, image_type, true, Some(link))
+            .replace_profile_picture(user_id, image_type, true, Some(link), uploads)
             .await
     }
 

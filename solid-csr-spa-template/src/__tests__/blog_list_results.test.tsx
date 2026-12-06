@@ -94,6 +94,29 @@ describe("blog list results", () => {
     expect(screen.getByText("Page 2 of 3")).toBeTruthy();
   });
 
+  it("keeps each listed post's row when a request answers with the same posts", async () => {
+    api.getPosts.mockImplementation(async ({ page }: { page: number }) => {
+      const answer = listPage(["Alpha", "Beta"], 3);
+      // Every answer is new objects; the second also carries a changed count.
+      if (page !== 2) return answer;
+      const posts = answer.data.posts.map((item) =>
+        item.post_title === "Alpha" ? { ...item, post_view_count: 7 } : item,
+      );
+      return { ...answer, data: { ...answer.data, posts } };
+    });
+    const goTo = renderList();
+    const alpha = (await screen.findByText("Alpha")).closest("li");
+    const beta = screen.getByText("Beta").closest("li");
+    expect(alpha).not.toBeNull();
+
+    goTo("2");
+
+    expect(await screen.findByText("Page 2 of 3")).toBeTruthy();
+    await waitFor(() => expect(alpha?.textContent).toContain("7 views"));
+    expect(screen.getByText("Alpha").closest("li")).toBe(alpha);
+    expect(screen.getByText("Beta").closest("li")).toBe(beta);
+  });
+
   it("replaces an address past the last page with the last page", async () => {
     api.getPosts.mockImplementation(async ({ page }: { page: number }) =>
       page === 9 ? listPage([], 3) : listPage(["Gamma"], 3),

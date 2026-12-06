@@ -8,5 +8,6 @@
 
 mod markdown_rendering;
 mod media_cleanup_compensation;
+mod media_upload_registration;
 mod postgres;
 mod support;

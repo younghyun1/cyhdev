@@ -10,6 +10,7 @@ use rust_be_template::{
         media::{
             cleanup::{MediaCleanupFailureUpdate, REASON_DELETED_WASM_THUMBNAIL},
             object_store::{ObjectLocation, ObjectStoreError, ObjectStoreOperation},
+            pending_uploads::PendingUploads,
             persistence::CleanupFailure,
         },
         s3::AWS_S3_BUCKET_NAME,
@@ -159,7 +160,13 @@ fn profile_picture_history_case(database: &TestDatabase) -> DatabaseTestFuture<'
             let url = location.public_s3_url("us-west-1");
             let replacement = context
                 .repository
-                .replace_profile_picture(account.user_id, 4, true, Some(&url))
+                .replace_profile_picture(
+                    account.user_id,
+                    4,
+                    true,
+                    Some(&url),
+                    &PendingUploads::none(),
+                )
                 .await?;
             inserted_ids.push(replacement.profile_picture_id);
         }

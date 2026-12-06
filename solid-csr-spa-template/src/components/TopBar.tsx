@@ -1,6 +1,6 @@
 import { Show, createEffect, createSignal } from "solid-js";
 import { useLocation } from "@solidjs/router";
-import { isAuthenticated, sessionAnonymous, user } from "../state/auth";
+import { latestAuthenticated, latestUser, sessionAnonymous } from "../state/auth";
 import { authApi } from "../services/all_api";
 import { pageStyles } from "../styles/pageStyles";
 import LanguageSelect from "./LanguageSelect";
@@ -153,7 +153,7 @@ const TopBar = () => {
             {/* Phones keep every other control in the drawer. */}
             <div class="site-header-mobile-actions flex shrink-0 items-center md:hidden">
               <Show
-                when={isAuthenticated()}
+                when={latestAuthenticated()}
                 fallback={
                   <a href="/login" class="site-header-mobile-login">
                     <span class="site-nav-label">{t("top_bar.auth.login")}</span>
@@ -167,7 +167,7 @@ const TopBar = () => {
                 >
                   <img
                     src={
-                      user()?.user_profile_picture?.user_profile_picture_link ||
+                      latestUser()?.user_profile_picture?.user_profile_picture_link ||
                       "/default-profile.png"
                     }
                     alt=""
@@ -184,7 +184,7 @@ const TopBar = () => {
               <AppearanceMenu />
               <LanguageSelect />
               <Show
-                when={isAuthenticated()}
+                when={latestAuthenticated()}
                 fallback={
                   <a
                     href="/login"
@@ -198,10 +198,10 @@ const TopBar = () => {
                   {/* The block follows the interface direction so it sits against the avatar; each line takes its own direction. */}
                   <div class="site-header-identity hidden sm:flex flex-col items-end select-none">
                     <span class="font-medium text-xs sm:text-sm" dir="auto">
-                      {user()?.user_info?.user_name}
+                      {latestUser()?.user_info?.user_name}
                     </span>
                     <span class="text-[10px] sm:text-xs text-ink-faint" dir="ltr">
-                      {user()?.user_info?.user_email}
+                      {latestUser()?.user_info?.user_email}
                     </span>
                   </div>
                   <div class="relative" ref={(element) => (menuRoot = element)}>
@@ -216,7 +216,7 @@ const TopBar = () => {
                     >
                       <img
                         src={
-                          user()?.user_profile_picture
+                          latestUser()?.user_profile_picture
                             ?.user_profile_picture_link || "/default-profile.png"
                         }
                         alt={t("profile.picture_alt")}

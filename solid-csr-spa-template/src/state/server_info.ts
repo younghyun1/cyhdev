@@ -1,4 +1,4 @@
-import { createSignal } from "solid-js";
+import { createSignal, latest as readLatest } from "solid-js";
 
 export type ServerBuildInfo = {
   built_time?: string;
@@ -35,6 +35,13 @@ const [serverBuildInfo, setServerBuildInfo] =
   createSignal<ServerBuildInfo>(latest);
 
 export { serverBuildInfo };
+
+/**
+ * The build info including a write still held by a loading page. The first
+ * answer arrives while the first page loads its data; the footer has nothing to
+ * keep consistent with that page, so it fills in at once.
+ */
+export const latestServerBuildInfo = (): ServerBuildInfo => readLatest(serverBuildInfo);
 
 /** Merges the non-empty fields of `partial` into the known build info. */
 export const updateServerBuildInfo = (

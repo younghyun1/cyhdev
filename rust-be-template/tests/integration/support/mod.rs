@@ -5,4 +5,5 @@ pub mod fixtures;
 pub mod lifecycle;
 pub mod lifecycle_assertions;
 pub mod migrations;
+pub mod recording_media;
 pub mod roles;

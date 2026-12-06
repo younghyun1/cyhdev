@@ -12,6 +12,7 @@ pub mod forum_authority;
 pub mod lifecycle;
 pub mod media_cleanup;
 mod media_cleanup_location;
+pub mod media_pending_uploads;
 pub mod oidc;
 mod password_confirmation;
 mod password_work;
