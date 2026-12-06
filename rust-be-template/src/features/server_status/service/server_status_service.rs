@@ -13,7 +13,7 @@ use crate::features::server_status::{
     repository::server_status_repository::ServerStatusRepository,
     service::{
         database_status::{DatabaseStatus, DatabaseStatusProbe, major_version},
-        fastfetch::FastFetchCache,
+        fastfetch::{FastFetchCache, FastfetchHtml},
         system_info_state::SystemInfoState,
     },
 };
@@ -36,6 +36,28 @@ pub struct HostStats {
     pub cpu_usage: f32,
     pub memory_total: u64,
     pub memory_free: u64,
+}
+
+/// One socket's view of the host samples. Sampling runs while any feed is alive, so
+/// a feed should live exactly as long as its socket.
+pub struct HostStatsFeed {
+    samples: tokio::sync::watch::Receiver<SystemInfo>,
+    memory_total: u64,
+}
+
+impl HostStatsFeed {
+    /// The newest sample; repeats the previous one until the next is taken.
+    pub fn latest(&self) -> HostStats {
+        let SystemInfo {
+            cpu_usage,
+            memory_usage,
+        } = *self.samples.borrow();
+        HostStats {
+            cpu_usage: cpu_usage as f32,
+            memory_total: self.memory_total,
+            memory_free: self.memory_total.saturating_sub(memory_usage),
+        }
+    }
 }
 
 impl HostStats {
@@ -137,7 +159,7 @@ impl ServerStatusService {
         })
     }
 
-    pub async fn fastfetch(&self) -> Result<String, crate::errors::code_error::CodeError> {
+    pub async fn fastfetch(&self) -> Result<FastfetchHtml, crate::errors::code_error::CodeError> {
         self.fastfetch.value().await
     }
 
@@ -145,16 +167,11 @@ impl ServerStatusService {
         self.system.update().await;
     }
 
-    pub async fn host_stats(&self) -> HostStats {
-        let SystemInfo {
-            cpu_usage,
-            memory_usage,
-        } = self.system.latest().await;
-        let memory_total = self.system.total_memory();
-        HostStats {
-            cpu_usage: cpu_usage as f32,
-            memory_total,
-            memory_free: memory_total.saturating_sub(memory_usage),
+    /// Subscribes one host-statistics socket to the sample stream.
+    pub fn subscribe_host_stats(&self) -> HostStatsFeed {
+        HostStatsFeed {
+            samples: self.system.subscribe(),
+            memory_total: self.system.total_memory(),
         }
     }
 }

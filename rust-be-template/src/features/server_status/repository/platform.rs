@@ -1,17 +1,16 @@
 //! Linux/macOS host sampling infrastructure.
 
-pub async fn cpu_usage() -> f64 {
-    let first = match tokio::task::spawn_blocking(cpu_ticks).await {
-        Ok(Some(value)) => value,
-        Ok(None) | Err(_) => return 0.0,
-    };
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    let second = match tokio::task::spawn_blocking(cpu_ticks).await {
-        Ok(Some(value)) => value,
-        Ok(None) | Err(_) => return 0.0,
-    };
-    let total = second.0.saturating_sub(first.0);
-    let idle = second.1.saturating_sub(first.1);
+/// Cumulative processor time since boot: all states together, and the idle share.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CpuTicks {
+    pub total: u64,
+    pub idle: u64,
+}
+
+/// Busy share, in percent, of the ticks that elapsed between two readings.
+pub fn cpu_usage_between(previous: CpuTicks, current: CpuTicks) -> f64 {
+    let total = current.total.saturating_sub(previous.total);
+    let idle = current.idle.saturating_sub(previous.idle);
     if total == 0 {
         0.0
     } else {
@@ -19,8 +18,9 @@ pub async fn cpu_usage() -> f64 {
     }
 }
 
+/// Reads the counters once; blocking, so call it off the async workers.
 #[cfg(target_os = "linux")]
-fn cpu_ticks() -> Option<(u64, u64)> {
+pub fn cpu_ticks() -> Option<CpuTicks> {
     use std::io::{BufRead, BufReader};
     let line = BufReader::new(std::fs::File::open("/proc/stat").ok()?)
         .lines()
@@ -40,11 +40,15 @@ fn cpu_ticks() -> Option<(u64, u64)> {
         (Some(idle), Some(iowait)) => idle.saturating_add(*iowait),
         _ => return None,
     };
-    Some((values.into_iter().sum(), idle))
+    Some(CpuTicks {
+        total: values.into_iter().sum(),
+        idle,
+    })
 }
 
+/// Reads the counters once; blocking, so call it off the async workers.
 #[cfg(target_os = "macos")]
-fn cpu_ticks() -> Option<(u64, u64)> {
+pub fn cpu_ticks() -> Option<CpuTicks> {
     use std::mem::MaybeUninit;
     let mut info = MaybeUninit::<libc::host_cpu_load_info>::zeroed();
     let mut count = libc::HOST_CPU_LOAD_INFO_COUNT;
@@ -64,7 +68,10 @@ fn cpu_ticks() -> Option<(u64, u64)> {
     let system = u64::from(ticks[libc::CPU_STATE_SYSTEM as usize]);
     let idle = u64::from(ticks[libc::CPU_STATE_IDLE as usize]);
     let nice = u64::from(ticks[libc::CPU_STATE_NICE as usize]);
-    Some((user + system + idle + nice, idle))
+    Some(CpuTicks {
+        total: user + system + idle + nice,
+        idle,
+    })
 }
 
 pub fn total_memory() -> u64 {
@@ -149,4 +156,36 @@ fn macos_memory_usage() -> Option<u64> {
         + u64::from(stats.wire_count)
         + u64::from(stats.compressor_page_count);
     Some(pages.saturating_mul(page_size))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CpuTicks, cpu_ticks, cpu_usage_between};
+
+    #[test]
+    fn usage_is_the_busy_share_of_elapsed_ticks() {
+        let previous = CpuTicks {
+            total: 1_000,
+            idle: 600,
+        };
+        let busy_quarter = CpuTicks {
+            total: 1_400,
+            idle: 900,
+        };
+        assert_eq!(cpu_usage_between(previous, busy_quarter), 25.0);
+        // No elapsed ticks, or counters that went backwards, read as idle.
+        assert_eq!(cpu_usage_between(previous, previous), 0.0);
+        assert_eq!(cpu_usage_between(busy_quarter, previous), 0.0);
+        let all_idle = CpuTicks {
+            total: 1_100,
+            idle: 700,
+        };
+        assert_eq!(cpu_usage_between(previous, all_idle), 0.0);
+    }
+
+    #[test]
+    fn host_counters_are_readable_and_consistent() {
+        let ticks = cpu_ticks();
+        assert!(ticks.is_some_and(|ticks| ticks.total > 0 && ticks.idle <= ticks.total));
+    }
 }

@@ -75,9 +75,10 @@ pub async fn ws_host_stats_handler(
     bounded_upgrade(websocket).on_upgrade(move |socket| async move {
         // The permit lives for the whole session and is released on every exit path.
         let _permit = permit;
+        // Host sampling runs only while a feed exists, so this one ends with the session.
+        let feed = service.subscribe_host_stats();
         stream_samples(socket, SocketTiming::PRODUCTION, || {
-            let service = Arc::clone(&service);
-            async move { Bytes::from(service.host_stats().await.to_bytes()) }
+            std::future::ready(Bytes::from(feed.latest().to_bytes()))
         })
         .await;
     })
