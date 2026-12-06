@@ -2,7 +2,7 @@
 
 use std::{path::Path, process::Command};
 
-use super::container;
+use super::{container, state::CompiledStage};
 
 fn arguments(command: &Command) -> Vec<&std::ffi::OsStr> {
     command.get_args().collect()
@@ -60,7 +60,7 @@ fn same_compiler_reuses_cache_and_new_nightly_changes_the_builder_input() -> cra
 #[test]
 fn pgo_stages_preserve_cpu_frame_pointer_and_relocation_flags() -> crate::TaskResult<()> {
     let run = Path::new("/native run");
-    let baseline = container::encoded_flags(run, "baseline", "znver3")?;
+    let baseline = container::encoded_flags(run, CompiledStage::Baseline, "znver3")?;
     assert_eq!(
         baseline.split('\u{1f}').collect::<Vec<_>>(),
         [
@@ -69,19 +69,36 @@ fn pgo_stages_preserve_cpu_frame_pointer_and_relocation_flags() -> crate::TaskRe
             "-Clink-arg=-Wl,--emit-relocs"
         ]
     );
-    let instrumented = container::encoded_flags(run, "instrumented", "znver3")?;
+    let instrumented = container::encoded_flags(run, CompiledStage::Instrumented, "znver3")?;
     assert_eq!(
         instrumented,
         format!("{baseline}\u{1f}-Cprofile-generate=/native run/raw/pgo")
     );
-    let pgo = container::encoded_flags(run, "pgo", "znver3")?;
+    let pgo = container::encoded_flags(run, CompiledStage::Pgo, "znver3")?;
     assert_eq!(
         pgo,
         format!(
             "{baseline}\u{1f}-Cprofile-use=/optimize/pgo.profdata\u{1f}-Cllvm-args=-pgo-warn-missing-function"
         )
     );
-    assert!(container::encoded_flags(run, "unknown", "znver3").is_err());
+    Ok(())
+}
+
+/// A container's PID 1 ignores the signals the Docker client proxies unless an
+/// init process forwards them, so every campaign container starts one.
+#[cfg(unix)]
+#[test]
+fn campaign_containers_run_under_an_init_that_forwards_cancellation() -> crate::TaskResult<()> {
+    let command = container::base("sha256:synthetic", Path::new("/native run"))?;
+    let args = arguments(&command);
+    let position = |wanted: &str| args.iter().position(|argument| *argument == wanted);
+    assert_eq!(command.get_program(), "docker");
+    assert_eq!(position("run"), Some(0));
+    assert!(matches!(
+        (position("--init"), position("sha256:synthetic")),
+        (Some(init), Some(image)) if init < image
+    ));
+    assert!(position("--rm").is_some());
     Ok(())
 }
 

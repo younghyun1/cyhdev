@@ -7,30 +7,36 @@ use std::{
 
 use serde_json::{Value, json};
 
-use super::{campaign, config::Config, files, measurement, process, state::State};
+use super::{
+    campaign,
+    config::Config,
+    files, measurement, process,
+    state::{ReceiptStatus, Stage, State},
+};
 use crate::{TaskError, TaskResult};
 
-/// Stages every campaign compares, in the first round's order.
-const STAGES: [&str; 3] = ["baseline", "pgo", "bolt"];
-
-/// `(reference, candidate)`: each candidate must not regress against its reference.
-const COMPARISONS: [(&str, &str); 3] = [("baseline", "pgo"), ("baseline", "bolt"), ("pgo", "bolt")];
-
-/// Binaries a re-benchmark copies from an earlier run; BOLT reuses the PGO seed worker.
-const BINARIES: [&str; 5] = [
-    "baseline-rust-be-template",
-    "pgo-rust-be-template",
-    "bolt-rust-be-template",
-    "baseline-minecraft-seed",
-    "pgo-minecraft-seed",
-];
+/// Binaries a re-benchmark copies from an earlier run: every compared
+/// backend, then each distinct seed worker those backends run beside.
+pub(super) fn binaries() -> Vec<&'static str> {
+    let mut names: Vec<&'static str> = Stage::BENCHMARKED
+        .iter()
+        .map(|stage| stage.binary())
+        .collect();
+    for stage in Stage::BENCHMARKED {
+        let seed = stage.seed_binary();
+        if !names.contains(&seed) {
+            names.push(seed);
+        }
+    }
+    names
+}
 
 /// Stage order for a zero-based round. Rotating by one stage per round puts
 /// every stage first, second and last once in each group of three rounds, so
 /// position within a round favors none of them.
-pub(super) fn order(round: usize) -> [&'static str; 3] {
-    let mut stages = STAGES;
-    stages.rotate_left(round % STAGES.len());
+pub(super) fn order(round: usize) -> [Stage; 3] {
+    let mut stages = Stage::BENCHMARKED;
+    stages.rotate_left(round % Stage::BENCHMARKED.len());
     stages
 }
 
@@ -50,13 +56,13 @@ impl State {
                     "Round {round} {stage}: {:.0} requests/s, p95 {:.3} ms, p99 {:.3} ms",
                     medians.requests_per_second, medians.p95_ms, medians.p99_ms
                 );
-                summary.insert(stage.to_owned(), json!(medians));
+                summary.insert(stage.name().to_owned(), json!(medians));
             }
             summaries.push(Value::Object(summary));
         }
         self.receipt["benchmark_rounds"] = json!(summaries);
         let mut regressions = Vec::new();
-        for (reference, candidate) in COMPARISONS {
+        for (reference, candidate) in Stage::COMPARISONS {
             let mut pairs = Vec::with_capacity(rounds);
             for round in 1..=rounds {
                 pairs.push((
@@ -138,14 +144,15 @@ pub(super) fn rebenchmark(
             )));
         }
     };
-    if let Some(missing) = BINARIES.iter().find(|name| !previous.join(name).is_file()) {
+    let binaries = binaries();
+    if let Some(missing) = binaries.iter().find(|name| !previous.join(name).is_file()) {
         return Err(TaskError(format!(
             "earlier run {} has no {missing}",
             previous.display()
         )));
     }
     let directory = campaign::fresh_directory(root, &config.name)?;
-    for name in BINARIES {
+    for name in binaries {
         if let Err(error) = fs::copy(previous.join(name), directory.join(name)) {
             return Err(TaskError(format!("cannot copy {name}: {error}")));
         }
@@ -159,20 +166,18 @@ pub(super) fn rebenchmark(
         config_path,
         revision,
         image: String::new(),
-        receipt: json!({"schema_version":1,"status":"active","kind":"rebenchmark","source_run":previous.display().to_string(),"stages":[]}),
+        receipt: json!({"schema_version":1,"status":ReceiptStatus::Active,"kind":"rebenchmark","source_run":previous.display().to_string(),"stages":[]}),
     };
     state.receipt["revision"] = json!(state.revision);
     state.receipt["config_sha256"] = json!(state.config_digest);
     state.receipt["campaign_sha256"] = json!(state.campaign_digest);
-    for stage in STAGES {
+    for stage in Stage::BENCHMARKED {
         state.record(stage)?;
     }
     let outcome = state.benchmark_rounds();
-    state.receipt["status"] = json!(if outcome.is_ok() {
-        "within_budget"
-    } else {
-        "regressed"
-    });
-    state.save()?;
-    outcome
+    state.finish(
+        outcome,
+        ReceiptStatus::WithinBudget,
+        ReceiptStatus::Regressed,
+    )
 }

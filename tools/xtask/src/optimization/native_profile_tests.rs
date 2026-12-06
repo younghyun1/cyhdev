@@ -2,7 +2,7 @@
 
 use std::{fs, path::PathBuf, process::Command};
 
-use super::{artifacts, container};
+use super::{artifacts, container, state::CompiledStage};
 
 struct Fixture(PathBuf);
 
@@ -51,7 +51,7 @@ fn environment_cleared_child_flushes_to_native_path_with_spaces()
             ])
             .env(
                 "CARGO_ENCODED_RUSTFLAGS",
-                container::encoded_flags(&run, "instrumented", "x86-64")?,
+                container::encoded_flags(&run, CompiledStage::Instrumented, "x86-64")?,
             )
             .current_dir(&project),
     )?;
@@ -82,7 +82,7 @@ fn profile_path_cannot_inject_an_encoded_argument() {
     assert!(
         container::encoded_flags(
             std::path::Path::new("/tmp/a\u{1f}-Cpanic=abort"),
-            "instrumented",
+            CompiledStage::Instrumented,
             "x86-64"
         )
         .is_err()

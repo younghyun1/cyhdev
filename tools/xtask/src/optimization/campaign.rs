@@ -6,7 +6,7 @@ use serde_json::json;
 
 use crate::{TaskError, TaskResult};
 
-use super::state::State;
+use super::state::{CompiledStage, ReceiptStatus, Stage, State};
 use super::{artifacts, config::Config, container, files, inventory, process, rounds};
 
 /// Inspect a campaign without compiling, execute it from a clean commit, or
@@ -39,6 +39,9 @@ pub(crate) fn run(root: &Path, arguments: &[String]) -> TaskResult<()> {
     if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         return Err(TaskError("run the campaign on native Linux x86-64; emulation would distort training and benchmarks".into()));
     }
+    // Without handlers a cancellation signal ends this process at once, and the
+    // driver's process group and the build container it started keep running.
+    let _signals = process::Signals::install()?;
     if arguments[0] == "rebenchmark" {
         return rounds::rebenchmark(root, config_path, config, &root.join(&arguments[2]));
     }
@@ -61,7 +64,7 @@ pub(crate) fn run(root: &Path, arguments: &[String]) -> TaskResult<()> {
         campaign_digest: String::new(),
         revision,
         image: String::new(),
-        receipt: json!({"schema_version":1,"status":"active","stages":[]}),
+        receipt: json!({"schema_version":1,"status":ReceiptStatus::Active,"stages":[]}),
     };
     state.config_digest = files::digest(&state.config_path)?;
     state.campaign_digest = files::digest(&state.config.campaign)?;
@@ -71,22 +74,13 @@ pub(crate) fn run(root: &Path, arguments: &[String]) -> TaskResult<()> {
     state.receipt["target_cpu"] = json!(state.config.target_cpu);
     state.receipt["source_date_epoch"] = json!(epoch);
     state.save()?;
-    match state.execute(&epoch) {
-        Ok(()) => {
-            state.receipt["status"] = json!("accepted");
-            state.save()?;
-            println!(
-                "Accepted PGO+BOLT artifact: {}",
-                state.directory.join("dist/rust-be-template").display()
-            );
-            Ok(())
-        }
-        Err(error) => {
-            state.receipt["status"] = json!("failed");
-            state.save()?;
-            Err(error)
-        }
-    }
+    let outcome = state.execute(&epoch);
+    state.finish(outcome, ReceiptStatus::Accepted, ReceiptStatus::Failed)?;
+    println!(
+        "Accepted PGO+BOLT artifact: {}",
+        state.directory.join("dist/rust-be-template").display()
+    );
+    Ok(())
 }
 
 /// Creates `target/optimization/NAME`, refusing to reuse an earlier run.
@@ -125,7 +119,7 @@ impl State {
         self.receipt["packages_sha256"] =
             json!(files::digest(&self.directory.join("packages.txt"))?);
         self.check_inputs()?;
-        for stage in ["baseline", "instrumented"] {
+        for stage in [CompiledStage::Baseline, CompiledStage::Instrumented] {
             container::compile(
                 &self.image,
                 &self.directory,
@@ -133,37 +127,33 @@ impl State {
                 &self.config.target_cpu,
                 epoch,
             )?;
-            self.record(stage)?;
-            self.train(stage, &format!("{stage}-rust-be-template"), stage)?;
+            self.record(stage.stage())?;
+            self.train(stage.stage())?;
         }
         let profiles = artifacts::profiles(&self.directory, "pgo")?;
         container::merge_pgo(&self.image, &self.directory, &profiles)?;
         container::compile(
             &self.image,
             &self.directory,
-            "pgo",
+            CompiledStage::Pgo,
             &self.config.target_cpu,
             epoch,
         )?;
-        self.record("pgo")?;
-        self.train("pgo", "pgo-rust-be-template", "pgo")?;
-        let bolt_input = files::digest(&self.directory.join("pgo-rust-be-template"))?;
+        self.record(Stage::Pgo)?;
+        self.train(Stage::Pgo)?;
+        let bolt_input = files::digest(&self.directory.join(Stage::Pgo.binary()))?;
         self.receipt["bolt_input_sha256"] = json!(bolt_input);
         artifacts::instrument_bolt(&self.image, &self.directory)?;
-        self.train(
-            "bolt-instrumented",
-            "bolt-instrumented-rust-be-template",
-            "pgo",
-        )?;
-        if files::digest(&self.directory.join("pgo-rust-be-template"))? != bolt_input {
+        self.train(Stage::BoltInstrumented)?;
+        if files::digest(&self.directory.join(Stage::Pgo.binary()))? != bolt_input {
             return Err(TaskError(
                 "BOLT input changed after profile collection".into(),
             ));
         }
         let profiles = artifacts::profiles(&self.directory, "bolt")?;
         artifacts::optimize_bolt(&self.image, &self.directory, &profiles)?;
-        self.record("bolt")?;
-        self.train("bolt", "bolt-rust-be-template", "pgo")?;
+        self.record(Stage::Bolt)?;
+        self.train(Stage::Bolt)?;
         // All three stages are benchmarked together at the end, in rotated
         // rounds, rather than each right after its build: single runs taken
         // half an hour apart compared host drift as much as the binaries.
@@ -178,7 +168,11 @@ impl State {
         Ok(())
     }
 
+    /// Runs before and after every training and benchmark step: stops a
+    /// cancelled campaign at the step boundary and rejects inputs that changed
+    /// while it ran.
     pub(super) fn check_inputs(&self) -> TaskResult<()> {
+        process::check_interrupted()?;
         if process::revision(&self.root)? != self.revision
             || files::digest(&self.config_path)? != self.config_digest
             || files::digest(&self.config.campaign)? != self.campaign_digest
@@ -188,18 +182,5 @@ impl State {
             ));
         }
         Ok(())
-    }
-
-    pub(super) fn record(&mut self, stage: &str) -> TaskResult<()> {
-        let stages = match self.receipt["stages"].as_array_mut() {
-            Some(stages) => stages,
-            None => return Err(TaskError("invalid internal receipt".into())),
-        };
-        stages.push(json!({"stage":stage,"binary_sha256":files::digest(&self.directory.join(format!("{stage}-rust-be-template")))?}));
-        self.save()
-    }
-
-    pub(super) fn save(&self) -> TaskResult<()> {
-        files::write_json(&self.directory.join("receipt.json"), &self.receipt)
     }
 }

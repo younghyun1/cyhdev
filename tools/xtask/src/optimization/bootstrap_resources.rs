@@ -1,65 +1,17 @@
 //! Cleanup exclusively owned subprocess groups and the newly created fixture container.
 
-use super::{bootstrap_inputs, process};
+use super::{
+    bootstrap_inputs,
+    process::{self, interrupted},
+};
 use crate::{TaskError, TaskResult};
 use std::{
     fs,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::atomic::{AtomicBool, Ordering},
     thread,
     time::{Duration, Instant},
 };
-
-static INTERRUPTED: AtomicBool = AtomicBool::new(false);
-pub(super) fn interrupted() -> bool {
-    INTERRUPTED.load(Ordering::Relaxed)
-}
-
-extern "C" fn interrupt(_: libc::c_int) {
-    INTERRUPTED.store(true, Ordering::Relaxed);
-}
-
-pub(super) struct Signals {
-    previous: Vec<(i32, libc::sigaction)>,
-}
-impl Signals {
-    pub fn install() -> TaskResult<Self> {
-        INTERRUPTED.store(false, Ordering::Relaxed);
-        let mut signals = Self {
-            previous: Vec::new(),
-        };
-        for signal in [libc::SIGINT, libc::SIGTERM] {
-            // A zeroed sigaction is initialized before registration; the handler only writes an atomic.
-            let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
-            action.sa_sigaction = interrupt as *const () as usize;
-            unsafe {
-                libc::sigemptyset(&mut action.sa_mask);
-            }
-            let mut previous = unsafe { std::mem::zeroed() };
-            if unsafe { libc::sigaction(signal, &action, &mut previous) } != 0 {
-                return Err(TaskError(format!(
-                    "cannot install build cancellation handler: {}",
-                    std::io::Error::last_os_error()
-                )));
-            }
-            signals.previous.push((signal, previous));
-        }
-        Ok(signals)
-    }
-}
-impl Drop for Signals {
-    fn drop(&mut self) {
-        for (signal, previous) in &self.previous {
-            if unsafe { libc::sigaction(*signal, previous, std::ptr::null_mut()) } != 0 {
-                eprintln!(
-                    "cannot restore cancellation handler: {}",
-                    std::io::Error::last_os_error()
-                );
-            }
-        }
-    }
-}
 
 pub(super) struct OwnedChild {
     child: Child,
