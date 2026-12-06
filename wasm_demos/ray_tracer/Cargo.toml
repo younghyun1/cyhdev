@@ -16,8 +16,6 @@ crate-type = ["cdylib"]
 wasm-bindgen = "0.2.130"
 wasm-bindgen-futures = "0.4.80"
 js-sys = "0.3.107"
-bytemuck = { version = "1.25.2", features = ["derive"] }
-wgpu = { version = "30.0.2", features = ["webgl"] }
 web-sys = { version = "0.3.107", features = [
     "Window",
     "Document",
@@ -31,3 +29,13 @@ web-sys = { version = "0.3.107", features = [
     "ImageData",
     "console",
 ] }
+
+# The GPU renderer compiles only for the browser, so host unit tests do not
+# build wgpu at all.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+bytemuck = { version = "1.25.2", features = ["derive"] }
+# The renderer asks for the WebGL2 backend alone. wgpu's default features add
+# the WebGPU backend, which stays in the module behind a runtime check, and
+# the native backends. `std` is required by wgpu's build script on this target
+# and `wgsl` by the shader sources.
+wgpu = { version = "30.0.2", default-features = false, features = ["std", "wgsl", "webgl"] }
