@@ -1,3 +1,4 @@
+mod authority;
 pub mod comment_reads;
 pub mod comments;
 pub mod enums;

@@ -1,4 +1,12 @@
 //! Transaction-local account authority for authenticated content writes.
+//!
+//! Two predicates exist and each caller keeps the one it had. Photograph
+//! writes, live-chat moderation, and account administration require only
+//! that the account is not deleted ([`lock_active_user`],
+//! [`lock_active_superuser`]). Blog and WebAssembly writes also require a
+//! verified, non-system account that has not been hard purged
+//! ([`lock_verified_user_role`]). Merging the two would change which accounts
+//! may write photograph comments and votes, so they stay separate here.
 
 use diesel::{ExpressionMethods, OptionalExtension, QueryDsl};
 use diesel_async::{AsyncPgConnection, RunQueryDsl};
@@ -15,6 +23,8 @@ pub enum ActiveUserWriteError {
     Inactive,
     #[error("authenticated account cannot mutate this content")]
     Denied,
+    /// Never produced by the locks in this module. It stays because callers
+    /// match this enum exhaustively; it can go once none of them names it.
     #[error("content target does not exist")]
     TargetNotFound,
     #[error("content write failed: {0}")]
@@ -50,14 +60,58 @@ pub async fn lock_active_user(
 }
 
 /// Lock and recheck both active account state and current superuser authority.
-///
-/// Role assignment updates the `user_roles` row, which conflicts with this
-/// share lock, so the role cannot change before the caller's write commits.
 pub async fn lock_active_superuser(
     conn: &mut AsyncPgConnection,
     user_id: Uuid,
 ) -> Result<(), ActiveUserWriteError> {
     lock_active_user(conn, user_id).await?;
+    match lock_current_role(conn, user_id).await? {
+        Some(role) if role.is_superuser() => Ok(()),
+        _ => Err(ActiveUserWriteError::Denied),
+    }
+}
+
+/// Lock an account that may write blog or WebAssembly content and return its
+/// current role.
+///
+/// The account must be active, verified, not a system actor, and not hard
+/// purged; otherwise the result is `Inactive`. An account without a known
+/// role is `Denied`. The locks and their order are those of
+/// [`lock_active_user`] followed by the role row, so the same reasoning
+/// holds: deletion, purge, and role assignment wait for the caller's write
+/// to commit, or the caller waits and then fails against the committed rows.
+pub async fn lock_verified_user_role(
+    conn: &mut AsyncPgConnection,
+    user_id: Uuid,
+) -> Result<RoleType, ActiveUserWriteError> {
+    let active_user_id = users::table
+        .filter(users::user_id.eq(user_id))
+        .filter(users::user_deleted_at.is_null())
+        .filter(users::user_hard_purged_at.is_null())
+        .filter(users::user_is_email_verified.eq(true))
+        .filter(users::user_is_system_actor.eq(false))
+        .select(users::user_id)
+        .for_share()
+        .first::<Uuid>(conn)
+        .await
+        .optional()?;
+    if active_user_id.is_none() {
+        return Err(ActiveUserWriteError::Inactive);
+    }
+    match lock_current_role(conn, user_id).await? {
+        Some(role) => Ok(role),
+        None => Err(ActiveUserWriteError::Denied),
+    }
+}
+
+/// Share-locks the account's role assignment and returns the role it names.
+///
+/// Role assignment updates the `user_roles` row, which conflicts with this
+/// share lock, so the role cannot change before the caller's write commits.
+async fn lock_current_role(
+    conn: &mut AsyncPgConnection,
+    user_id: Uuid,
+) -> Result<Option<RoleType>, diesel::result::Error> {
     let role_id = user_roles::table
         .filter(user_roles::user_id.eq(user_id))
         .select(user_roles::role_id)
@@ -65,8 +119,5 @@ pub async fn lock_active_superuser(
         .first::<Uuid>(conn)
         .await
         .optional()?;
-    match role_id.and_then(RoleType::from_uuid) {
-        Some(role) if role.is_superuser() => Ok(()),
-        _ => Err(ActiveUserWriteError::Denied),
-    }
+    Ok(role_id.and_then(RoleType::from_uuid))
 }

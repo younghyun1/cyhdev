@@ -7,15 +7,12 @@ use crate::{
         domain::photograph::{NewPhotograph, Photograph},
         error::PhotographyError,
         repository::{
+            authority::lock_superuser,
             photography_repository::PhotographyRepository,
             records::{NewPhotographRecord, PhotographRecord},
         },
     },
-    persistence::{
-        active_user::{ActiveUserWriteError, lock_active_superuser},
-        media_cleanup::enqueue_media_cleanup,
-        public_authors::load_deleted_user_ids,
-    },
+    persistence::{media_cleanup::enqueue_media_cleanup, public_authors::load_deleted_user_ids},
     schema::photographs,
     util::media::cleanup::{
         EnqueuedMediaCleanup, MediaCleanupRequest, REASON_DELETED_PHOTOGRAPH_IMAGE,
@@ -103,18 +100,4 @@ impl PhotographyRepository {
             .await?
             .contains(&user_id))
     }
-}
-
-async fn lock_superuser(
-    connection: &mut diesel_async::AsyncPgConnection,
-    user_id: Uuid,
-) -> Result<(), PhotographyError> {
-    lock_active_superuser(connection, user_id)
-        .await
-        .map_err(|error| match error {
-            ActiveUserWriteError::Inactive => PhotographyError::InactiveAccount,
-            ActiveUserWriteError::Denied => PhotographyError::Forbidden,
-            ActiveUserWriteError::TargetNotFound => PhotographyError::Forbidden,
-            ActiveUserWriteError::Database(error) => PhotographyError::Query(error),
-        })
 }

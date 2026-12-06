@@ -1,9 +1,10 @@
-use diesel::{ExpressionMethods, JoinOnDsl, OptionalExtension, QueryDsl};
+use diesel::{ExpressionMethods, JoinOnDsl, QueryDsl};
 use diesel_async::{AsyncPgConnection, RunQueryDsl};
 use uuid::Uuid;
 
 use crate::{
     features::accounts::domain::role::RoleType,
+    persistence::active_user::{ActiveUserWriteError, lock_verified_user_role},
     schema::{permissions, role_permissions, user_roles, users},
 };
 
@@ -38,44 +39,32 @@ pub(super) async fn has_current_blog_authority(
         .map_err(BlogError::Database)
 }
 
-/// Asserts the acting account is active and returns its current role.
+/// Asserts the acting account may write blog content and returns its role.
 ///
+/// The account must be active, verified, not a system actor, and not hard
+/// purged, and it must hold a known role; anything else is `Unauthorized`.
 /// Callers lock the actor before any content row so every blog write takes
-/// the same user-then-content order. `FOR SHARE` is enough: soft deletion
-/// takes `FOR UPDATE` on the user row and role assignment updates the
-/// `user_roles` row, and both conflict with a share lock. Such a transaction
-/// therefore waits for this write to commit, or this write waits for it and
-/// then re-evaluates the filters against the committed row and fails. Share
-/// locks do not conflict with each other, so one account's concurrent writes
-/// no longer serialize on its user row.
+/// the same user-then-content order. The shared lock takes `FOR SHARE` on
+/// the user and role rows: soft deletion takes `FOR UPDATE` on the user row
+/// and role assignment updates the `user_roles` row, and both conflict with
+/// a share lock. Such a transaction therefore waits for this write to
+/// commit, or this write waits for it and then re-evaluates the filters
+/// against the committed row and fails. Share locks do not conflict with
+/// each other, so one account's concurrent writes do not serialize on its
+/// user row.
 pub(super) async fn lock_active_user(
     connection: &mut AsyncPgConnection,
     user_id: Uuid,
 ) -> Result<RoleType, BlogError> {
-    let active = users::table
-        .filter(users::user_id.eq(user_id))
-        .filter(users::user_deleted_at.is_null())
-        .filter(users::user_hard_purged_at.is_null())
-        .filter(users::user_is_email_verified.eq(true))
-        .filter(users::user_is_system_actor.eq(false))
-        .select(users::user_id)
-        .for_share()
-        .first::<Uuid>(&mut *connection)
-        .await
-        .optional()?;
-    if active.is_none() {
-        return Err(BlogError::Unauthorized);
+    match lock_verified_user_role(connection, user_id).await {
+        Ok(role) => Ok(role),
+        Err(ActiveUserWriteError::Database(error)) => Err(BlogError::Database(error)),
+        Err(
+            ActiveUserWriteError::Inactive
+            | ActiveUserWriteError::Denied
+            | ActiveUserWriteError::TargetNotFound,
+        ) => Err(BlogError::Unauthorized),
     }
-    let role_id = user_roles::table
-        .filter(user_roles::user_id.eq(user_id))
-        .select(user_roles::role_id)
-        .for_share()
-        .first::<Uuid>(&mut *connection)
-        .await
-        .optional()?;
-    role_id
-        .and_then(RoleType::from_uuid)
-        .ok_or(BlogError::Unauthorized)
 }
 
 pub(super) async fn lock_active_superuser(

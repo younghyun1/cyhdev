@@ -13,11 +13,11 @@ use crate::{
         domain::social::{CommentMutation, NewPhotographComment, PhotographComment},
         error::PhotographyError,
         repository::{
+            authority::{lock_actor, lock_superuser},
             photography_repository::PhotographyRepository,
             records::{NewPhotographCommentRecord, PhotographCommentRecord},
         },
     },
-    persistence::active_user::{ActiveUserWriteError, lock_active_superuser, lock_active_user},
     persistence::public_authors::load_public_authors,
     schema::{photograph_comment_votes, photograph_comments, photographs},
 };
@@ -30,7 +30,7 @@ impl PhotographyRepository {
         let mut connection = self.connection().await?;
         let comment = connection
             .transaction::<PhotographComment, PhotographyError, _>(async move |connection| {
-                lock_user(connection, command.user_id).await?;
+                lock_actor(connection, command.user_id).await?;
                 photographs::table
                     .filter(photographs::photograph_id.eq(command.photograph_id))
                     .select(photographs::photograph_id)
@@ -81,7 +81,7 @@ impl PhotographyRepository {
         let mut connection = self.connection().await?;
         let mutation = connection
             .transaction::<CommentMutation, PhotographyError, _>(async move |connection| {
-                lock_user(connection, requester_id).await?;
+                lock_actor(connection, requester_id).await?;
                 let (author_id, deleted_at) = lock_comment(connection, comment_id).await?;
                 if author_id != requester_id {
                     lock_superuser(connection, requester_id).await?;
@@ -137,7 +137,7 @@ impl PhotographyRepository {
         let mut connection = self.connection().await?;
         connection
             .transaction::<(), PhotographyError, _>(async move |connection| {
-                lock_user(connection, requester_id).await?;
+                lock_actor(connection, requester_id).await?;
                 let (author_id, deleted_at) = lock_comment(connection, comment_id).await?;
                 if author_id != requester_id {
                     lock_superuser(connection, requester_id).await?;
@@ -187,25 +187,4 @@ fn vote_state(vote: Option<bool>) -> VoteState {
         Some(false) => VoteState::Downvoted,
         None => VoteState::DidNotVote,
     }
-}
-
-async fn lock_user(
-    connection: &mut AsyncPgConnection,
-    user_id: Uuid,
-) -> Result<(), PhotographyError> {
-    map_authority(lock_active_user(connection, user_id).await)
-}
-async fn lock_superuser(
-    connection: &mut AsyncPgConnection,
-    user_id: Uuid,
-) -> Result<(), PhotographyError> {
-    map_authority(lock_active_superuser(connection, user_id).await)
-}
-fn map_authority(result: Result<(), ActiveUserWriteError>) -> Result<(), PhotographyError> {
-    result.map_err(|error| match error {
-        ActiveUserWriteError::Inactive => PhotographyError::InactiveAccount,
-        ActiveUserWriteError::Denied => PhotographyError::Forbidden,
-        ActiveUserWriteError::TargetNotFound => PhotographyError::CommentNotFound,
-        ActiveUserWriteError::Database(error) => PhotographyError::Query(error),
-    })
 }

@@ -8,10 +8,10 @@ use uuid::Uuid;
 
 use crate::{
     features::photography::{
-        domain::social::VoteCounts, error::PhotographyError,
-        repository::photography_repository::PhotographyRepository,
+        domain::social::VoteCounts,
+        error::PhotographyError,
+        repository::{authority::lock_actor, photography_repository::PhotographyRepository},
     },
-    persistence::active_user::{ActiveUserWriteError, lock_active_user},
     schema::{photograph_comment_votes, photograph_comments, photograph_votes, photographs},
 };
 
@@ -161,20 +161,6 @@ async fn lock_comment(
         .optional()?
         .map(jiff_diesel::NullableTimestamp::to_jiff)
         .ok_or(PhotographyError::CommentNotFound)
-}
-
-async fn lock_actor(
-    connection: &mut AsyncPgConnection,
-    user_id: Uuid,
-) -> Result<(), PhotographyError> {
-    lock_active_user(connection, user_id)
-        .await
-        .map_err(|error| match error {
-            ActiveUserWriteError::Inactive => PhotographyError::InactiveAccount,
-            ActiveUserWriteError::Denied => PhotographyError::Forbidden,
-            ActiveUserWriteError::TargetNotFound => PhotographyError::PhotographNotFound,
-            ActiveUserWriteError::Database(error) => PhotographyError::Query(error),
-        })
 }
 
 /// Recounts one photograph's votes and stores the totals in one statement.

@@ -14,7 +14,7 @@ use rust_be_template::{
         domain::message::LIVE_CHAT_SENDER_KIND_USER,
         repository::compatibility::LiveChatMessageInsertable,
     },
-    persistence::active_user::{ActiveUserWriteError, lock_active_user},
+    persistence::active_user::{ActiveUserWriteError, lock_active_user, lock_verified_user_role},
     schema::live_chat_messages,
 };
 
@@ -33,6 +33,54 @@ async fn content_write_and_soft_delete_share_one_account_lock_order() -> TestRes
 #[ignore = "requires explicit TEST_DATABASE_URL and PostgreSQL 18"]
 async fn concurrent_writes_by_one_account_do_not_queue_on_its_row() -> TestResult {
     run_database_test(shared_actor_lock_case).await
+}
+
+#[tokio::test]
+#[ignore = "requires explicit TEST_DATABASE_URL and PostgreSQL 18"]
+async fn the_stricter_account_lock_refuses_an_unverified_account() -> TestResult {
+    run_database_test(lock_predicate_case).await
+}
+
+/// The base lock asks only that the account is not deleted. The lock taken
+/// by blog and WebAssembly writes also asks that it is verified, and returns
+/// the account's role.
+fn lock_predicate_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
+    Box::pin(async move {
+        let context = account_test_context(database)?;
+        let account = seed_account(&context, "UnverifiedActor").await?;
+        let user_id = account.user_id;
+        let mut connection = context.pool.get().await?;
+        let base = connection
+            .transaction::<(), ActiveUserWriteError, _>(async |connection| {
+                lock_active_user(&mut *connection, user_id).await
+            })
+            .await;
+        let strict = connection
+            .transaction::<_, ActiveUserWriteError, _>(async |connection| {
+                lock_verified_user_role(&mut *connection, user_id).await
+            })
+            .await;
+        require(
+            base.is_ok() && matches!(strict, Err(ActiveUserWriteError::Inactive)),
+            "an unverified account did not pass the base lock and fail the stricter one",
+        )?;
+        drop(connection);
+
+        context
+            .accounts
+            .verify_email(&account.verification_token)
+            .await?;
+        let mut connection = context.pool.get().await?;
+        let verified = connection
+            .transaction::<_, ActiveUserWriteError, _>(async |connection| {
+                lock_verified_user_role(&mut *connection, user_id).await
+            })
+            .await;
+        require(
+            matches!(verified, Ok(role) if !role.is_superuser()),
+            "a verified account did not pass the stricter lock with its own role",
+        )
+    })
 }
 
 /// Two open transactions assert the same active actor at once; with a share

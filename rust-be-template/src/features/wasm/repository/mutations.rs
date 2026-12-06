@@ -1,13 +1,15 @@
 //! Transactional WebAssembly writes and durable cleanup enqueueing.
 
-use diesel::{ExpressionMethods, OptionalExtension, QueryDsl, SelectableHelper};
+use diesel::{OptionalExtension, QueryDsl, SelectableHelper};
 use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl};
 use uuid::Uuid;
 
 use crate::{
-    features::accounts::domain::role::RoleType,
-    persistence::media_cleanup::enqueue_media_cleanup,
-    schema::{user_roles, users, wasm_module},
+    persistence::{
+        active_user::{ActiveUserWriteError, lock_verified_user_role},
+        media_cleanup::enqueue_media_cleanup,
+    },
+    schema::wasm_module,
     util::media::cleanup::{
         EnqueuedMediaCleanup, MediaCleanupRequest, REASON_DELETED_WASM_THUMBNAIL,
         REASON_SUPERSEDED_WASM_THUMBNAIL,
@@ -157,38 +159,25 @@ impl WasmRepository {
     }
 }
 
-/// Asserts the actor is an active superuser before a module mutation.
+/// Asserts the actor is an active, verified, non-system superuser before a
+/// module mutation; any other account is `Unauthorized`.
 ///
-/// `FOR SHARE` on the user and role rows is enough: soft deletion locks the
-/// user row `FOR UPDATE` and role assignment updates the role row, and both
-/// conflict with a share lock, so neither can commit mid-mutation.
+/// The shared lock takes `FOR SHARE` on the user and role rows. That is
+/// enough: soft deletion locks the user row `FOR UPDATE` and role assignment
+/// updates the role row, and both conflict with a share lock, so neither can
+/// commit mid-mutation.
 async fn lock_active_superuser(
     connection: &mut AsyncPgConnection,
     user_id: Uuid,
 ) -> Result<(), WasmError> {
-    let active = users::table
-        .filter(users::user_id.eq(user_id))
-        .filter(users::user_deleted_at.is_null())
-        .filter(users::user_hard_purged_at.is_null())
-        .filter(users::user_is_email_verified.eq(true))
-        .filter(users::user_is_system_actor.eq(false))
-        .select(users::user_id)
-        .for_share()
-        .first::<Uuid>(&mut *connection)
-        .await
-        .optional()?;
-    if active.is_none() {
-        return Err(WasmError::Unauthorized);
-    }
-    let role_id = user_roles::table
-        .filter(user_roles::user_id.eq(user_id))
-        .select(user_roles::role_id)
-        .for_share()
-        .first::<Uuid>(&mut *connection)
-        .await
-        .optional()?;
-    match role_id.and_then(RoleType::from_uuid) {
-        Some(role) if role.is_superuser() => Ok(()),
-        Some(_) | None => Err(WasmError::Unauthorized),
+    match lock_verified_user_role(connection, user_id).await {
+        Ok(role) if role.is_superuser() => Ok(()),
+        Ok(_) => Err(WasmError::Unauthorized),
+        Err(ActiveUserWriteError::Database(error)) => Err(WasmError::Database(error)),
+        Err(
+            ActiveUserWriteError::Inactive
+            | ActiveUserWriteError::Denied
+            | ActiveUserWriteError::TargetNotFound,
+        ) => Err(WasmError::Unauthorized),
     }
 }
