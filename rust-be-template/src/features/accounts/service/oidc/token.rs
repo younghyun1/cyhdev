@@ -40,28 +40,42 @@ pub(super) enum ClientAuthentication {
     Public,
 }
 
+/// The method chosen for a provider.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct Negotiation {
+    pub(super) method: ClientAuthentication,
+    /// The provider lists token endpoint methods, but neither secret method.
+    pub(super) unlisted: bool,
+}
+
 impl ClientAuthentication {
-    /// HTTP Basic, which RFC 6749 section 2.3.1 requires every server to support and
-    /// Discovery 1.0 section 3 makes the default when the provider lists no methods; the
-    /// form body only when the provider lists it and not Basic.
-    pub(super) fn negotiate(
-        has_secret: bool,
-        advertised: Option<&[String]>,
-    ) -> Result<Self, OidcClientError> {
+    /// HTTP Basic, which RFC 6749 section 2.3.1 requires every server to accept from a
+    /// client holding a password and Discovery 1.0 section 3 makes the default when the
+    /// provider lists no methods; the form body only when the provider lists it and not
+    /// Basic. A provider listing neither secret method still gets Basic on the strength of
+    /// that requirement, rather than stopping the whole site over an incomplete list.
+    pub(super) fn negotiate(has_secret: bool, advertised: Option<&[String]>) -> Negotiation {
+        let listed = |method| Negotiation {
+            method,
+            unlisted: false,
+        };
         if !has_secret {
-            return Ok(Self::Public);
+            return listed(Self::Public);
         }
         let methods = match advertised {
             Some(methods) => methods,
-            None => return Ok(Self::SecretBasic),
+            None => return listed(Self::SecretBasic),
         };
         let lists = |name: &str| methods.iter().any(|method| method == name);
         if lists("client_secret_basic") {
-            Ok(Self::SecretBasic)
+            listed(Self::SecretBasic)
         } else if lists("client_secret_post") {
-            Ok(Self::SecretPost)
+            listed(Self::SecretPost)
         } else {
-            Err(OidcClientError::NoClientAuthenticationMethod)
+            Negotiation {
+                method: Self::SecretBasic,
+                unlisted: true,
+            }
         }
     }
 }
@@ -221,36 +235,31 @@ mod tests {
     }
 
     #[test]
-    fn negotiation_prefers_basic_and_falls_back_to_post() {
-        let methods = |names: &[&str]| {
-            names
-                .iter()
-                .map(|name| (*name).to_owned())
-                .collect::<Vec<_>>()
+    fn negotiation_prefers_basic_uses_post_when_listed_alone_and_never_refuses() {
+        use ClientAuthentication::{Public, SecretBasic, SecretPost};
+        let methods = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
+        let listed = |method| Negotiation {
+            method,
+            unlisted: false,
         };
-        assert_eq!(
-            ClientAuthentication::negotiate(false, None).ok(),
-            Some(ClientAuthentication::Public)
-        );
-        assert_eq!(
-            ClientAuthentication::negotiate(true, None).ok(),
-            Some(ClientAuthentication::SecretBasic)
-        );
-        let both = methods(&["client_secret_post", "client_secret_basic"]);
-        assert_eq!(
-            ClientAuthentication::negotiate(true, Some(&both)).ok(),
-            Some(ClientAuthentication::SecretBasic)
-        );
-        let post = methods(&["client_secret_post"]);
-        assert_eq!(
-            ClientAuthentication::negotiate(true, Some(&post)).ok(),
-            Some(ClientAuthentication::SecretPost)
-        );
-        let neither = methods(&["private_key_jwt"]);
-        assert!(matches!(
-            ClientAuthentication::negotiate(true, Some(&neither)),
-            Err(OidcClientError::NoClientAuthenticationMethod)
-        ));
+        let neither: Vec<String> = methods(&["private_key_jwt", "client_secret_jwt"]);
+        let negotiate = ClientAuthentication::negotiate;
+        assert_eq!(negotiate(false, None), listed(Public));
+        assert_eq!(negotiate(false, Some(&neither)), listed(Public));
+        assert_eq!(negotiate(true, None), listed(SecretBasic));
+        let both: Vec<String> = methods(&["client_secret_post", "client_secret_basic"]);
+        assert_eq!(negotiate(true, Some(&both)), listed(SecretBasic));
+        let post: Vec<String> = methods(&["client_secret_post"]);
+        assert_eq!(negotiate(true, Some(&post)), listed(SecretPost));
+        for unlisted in [neither, Vec::new()] {
+            assert_eq!(
+                negotiate(true, Some(&unlisted)),
+                Negotiation {
+                    method: SecretBasic,
+                    unlisted: true,
+                }
+            );
+        }
     }
 
     #[test]
@@ -268,12 +277,16 @@ mod tests {
             parse_token_response(dpop),
             Err(OidcClientError::UnexpectedTokenType)
         ));
-        let wrong_type = br#"{"access_token":"SENTINEL-TOKEN","token_type":"Bearer","id_token":7}"#;
+        // serde quotes a number found where a string belongs, so the unredacted error would
+        // carry the sentinel; the client's error must keep only the position.
+        let wrong_type = br#"{"access_token":"a","token_type":"Bearer","id_token":918273645}"#;
+        let raw = serde_json::from_slice::<std::collections::HashMap<String, String>>(wrong_type);
+        assert!(raw.is_err_and(|error| error.to_string().contains("918273645")));
         let error = match parse_token_response(wrong_type) {
             Err(error) => error,
             Ok(_) => return Err(anyhow::anyhow!("a non-string ID token must be refused")),
         };
-        assert!(!format!("{error} {error:?}").contains("SENTINEL"));
+        assert!(!format!("{error} {error:?}").contains("918273645"));
         assert!(matches!(
             error.into_account_error(),
             crate::features::accounts::error::AccountError::OidcTokenExchange(_)

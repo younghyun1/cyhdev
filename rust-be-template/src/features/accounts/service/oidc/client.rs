@@ -39,18 +39,25 @@ impl ProviderClient {
             .await
             .map_err(discovery_failed)?;
         if keys.is_empty() {
-            // A provider publishing no usable key must not stop the site; logins refresh the
-            // set when they find no key.
+            // A set that was fetched but holds no usable key does not stop the site. Startup
+            // still counts as the latest refresh, so logins fail until the first refresh, which
+            // a login or the hourly job starts once the minimum interval has passed. A set that
+            // cannot be fetched at all stops startup above.
             tracing::warn!(
                 event = "oidc_signing_keys_empty",
                 "OpenID Connect provider published no usable signing key"
             );
         }
-        let authentication = ClientAuthentication::negotiate(
+        let negotiation = ClientAuthentication::negotiate(
             config.client_secret.is_some(),
             metadata.token_endpoint_auth_methods.as_deref(),
-        )
-        .map_err(discovery_failed)?;
+        );
+        if negotiation.unlisted {
+            tracing::warn!(
+                event = "oidc_client_authentication_unlisted",
+                "OpenID Connect provider lists neither client_secret_basic nor client_secret_post; using HTTP Basic"
+            );
+        }
         Ok(Self {
             issuer: Arc::from(metadata.issuer.as_str()),
             authorization_endpoint: metadata.authorization_endpoint,
@@ -59,7 +66,7 @@ impl ProviderClient {
                 client_id: config.client_id,
                 client_secret: config.client_secret,
                 redirect_uri: config.redirect_url,
-                authentication,
+                authentication: negotiation.method,
             },
             algorithms: AllowedAlgorithms::new(metadata.es256_advertised),
             keys: SigningKeys::new(metadata.jwks_uri, keys),

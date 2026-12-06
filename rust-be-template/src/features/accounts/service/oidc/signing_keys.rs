@@ -54,7 +54,8 @@ pub(super) async fn fetch_key_set(
 }
 
 impl SigningKeys {
-    /// Starts from the set fetched at startup, which counts as the latest attempt.
+    /// Starts from the set fetched at startup, which counts as the latest attempt even when
+    /// it holds no usable key, so the first refresh comes [`MIN_REFRESH_INTERVAL`] later.
     pub(super) fn new(jwks_uri: Url, keys: KeySet) -> Self {
         Self {
             jwks_uri,

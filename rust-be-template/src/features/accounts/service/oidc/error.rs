@@ -76,8 +76,6 @@ pub(super) enum OidcClientError {
         "OIDC provider metadata omitted the token endpoint required by Authorization Code flow"
     )]
     MissingTokenEndpoint,
-    #[error("OIDC provider supports neither client_secret_basic nor client_secret_post")]
-    NoClientAuthenticationMethod,
     #[error("token response token_type is not Bearer")]
     UnexpectedTokenType,
     #[error("missing ID token")]
@@ -149,7 +147,6 @@ impl OidcClientError {
             | Self::MalformedDocument(..)
             | Self::DiscoveryIssuerMismatch
             | Self::MissingTokenEndpoint
-            | Self::NoClientAuthenticationMethod
             | Self::UnexpectedTokenType => true,
             Self::MalformedTokenJson { part, .. } => match part {
                 TokenPart::TokenResponse => true,
@@ -185,5 +182,40 @@ impl OidcClientError {
             line: error.line(),
             column: error.column(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// True when the failure becomes a non-retryable `OidcTokenValidation`.
+    fn is_validation(error: OidcClientError) -> bool {
+        let account_error = error.into_account_error();
+        !account_error.is_retryable()
+            && matches!(account_error, AccountError::OidcTokenValidation(_))
+    }
+
+    /// A malformed ID token, whether its segments, header, or claims, is refused as a
+    /// validation failure: retrying the exchange cannot cure it, and its redacted cause is
+    /// safe to log. Only a malformed token response stays a retryable exchange failure.
+    #[test]
+    fn malformed_id_tokens_are_validation_failures() -> anyhow::Result<()> {
+        let syntax = match serde_json::from_str::<serde_json::Value>("{") {
+            Err(error) => error,
+            Ok(_) => return Err(anyhow::anyhow!("an unterminated object must not parse")),
+        };
+        assert!(is_validation(OidcClientError::MalformedJws));
+        for part in [TokenPart::JoseHeader, TokenPart::IdTokenClaims] {
+            assert!(is_validation(OidcClientError::malformed_token_json(
+                part, &syntax
+            )));
+        }
+        let response = OidcClientError::malformed_token_json(TokenPart::TokenResponse, &syntax);
+        assert!(matches!(
+            response.into_account_error(),
+            AccountError::OidcTokenExchange(_)
+        ));
+        Ok(())
     }
 }
