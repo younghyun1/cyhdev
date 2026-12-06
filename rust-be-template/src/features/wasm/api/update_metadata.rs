@@ -15,24 +15,23 @@ use crate::{
     errors::code_error::{CodeErrorResp, HandlerResponse},
     features::wasm::domain::metadata::ModuleTextField,
     init::state::ServerState,
-    util::{extract::bounded_json::BoundedJson, time::now::tokio_now},
+    util::{
+        extract::bounded_json::{BoundedJson, JSON_ENVELOPE_BYTES, MAX_JSON_BYTES_PER_BYTE},
+        time::now::tokio_now,
+    },
 };
 
 use super::error::{WasmMutation, map_wasm_error};
 
-/// Longest JSON form of one byte of text: a control character written `\u0001`.
-/// Both fields only need visible content somewhere, so the rest may be such characters.
-const MAX_ESCAPED_BYTES_PER_BYTE: usize = 6;
-/// Field names, quotes, braces and separators, with room for whitespace.
-const ENVELOPE_BYTES: usize = 1024;
-
 /// Byte ceiling for a metadata edit: the largest title and description with
 /// every byte escaped at its longest, about 388 KiB, so no valid edit is
-/// refused. The router's default body limit is sized for bundle uploads and
-/// would let this route buffer a body hundreds of times larger.
-const METADATA_JSON_MAX_BYTES: usize = MAX_ESCAPED_BYTES_PER_BYTE
+/// refused. Both fields are bounded in bytes and only need visible content
+/// somewhere, so the rest may be control characters written `\u0001`. The
+/// router's default body limit is sized for bundle uploads and would let this
+/// route buffer a body hundreds of times larger.
+const METADATA_JSON_MAX_BYTES: usize = MAX_JSON_BYTES_PER_BYTE
     * (ModuleTextField::Title.max_bytes() + ModuleTextField::Description.max_bytes())
-    + ENVELOPE_BYTES;
+    + JSON_ENVELOPE_BYTES;
 
 #[utoipa::path(
     patch,

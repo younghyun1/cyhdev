@@ -29,6 +29,10 @@ Client addresses use the existing trusted-proxy resolver; forwarding headers fro
 
 Upload deadlines assume roughly 1.4 to 2.4 Mbit/s for a full-size body. Client-supplied `Upgrade` headers never disable these limits. WebSocket handshakes use the ordinary deadline; sessions run after the 101 response and carry their own limits. Response streaming after the head is not timed; HTTP/2 pings and the connection caps bound clients that stop reading.
 
+## Request body ceilings
+
+Small JSON write routes read their body with a ceiling of their own (`util/extract/bounded_json.rs`, or a route-group `DefaultBodyLimit` for the forum) instead of the 150 MiB upload default. Each ceiling is computed from the domain limits of the fields it carries, with every character in its longest JSON form: twelve bytes for a character outside the Basic Multilingual Plane written as an escaped surrogate pair, as clients that escape non-ASCII text send it, and six bytes per byte for byte-bounded text. A valid request is therefore never refused for its size. Blog posts (500,000 Markdown characters) allow about 5.75 MiB and are limited to superusers, whose session is checked before the body is read; blog and photograph comments (4,000 characters) about 48 KiB; forum requests about 237 KiB; WebAssembly metadata edits about 388 KiB. A photograph deletion allows 64 KiB for at most 1,000 identifiers, which are hex digits and hyphens that no encoder escapes.
+
 ## WebSocket limits
 
 The host-stats socket (`features/server_status/api/host_stats.rs`) admits 256 sockets and four per client network, limits inbound frames and messages to 1 KiB with a 4 KiB read buffer, writes each 20-byte sample with a five-second deadline, pings every 30 seconds, and closes a socket that sends nothing, including pongs, for 75 seconds. Live-chat socket limits belong to that feature.

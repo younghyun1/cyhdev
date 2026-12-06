@@ -15,10 +15,55 @@ use serde::de::DeserializeOwned;
 
 use crate::errors::code_error::{CodeError, CodeErrorResp, code_err};
 
-/// Byte ceiling for comment and vote bodies. A 4,000-character comment is at
-/// most 16,000 bytes of UTF-8; the extra room admits clients that escape control
-/// characters or quotes as `\uXXXX`, so a domain-valid body is never rejected.
-pub const SOCIAL_JSON_BODY_MAX_BYTES: usize = 32 * 1024;
+/// Longest JSON form of one character of text. A character outside the Basic
+/// Multilingual Plane, such as an emoji, is four bytes of raw UTF-8 but twelve
+/// when a client escapes non-ASCII text, as Python's default encoder does: two
+/// `\uXXXX` escapes for its UTF-16 surrogate pair. Every other character takes
+/// at most six bytes (`\u0001`, or `\uAC00` for a Hangul syllable).
+pub const MAX_JSON_BYTES_PER_CHAR: usize = 12;
+
+/// Longest JSON form of one byte of text: an ASCII character written as an escape
+/// such as `\u0001`. A multi-byte character costs at most three bytes per byte.
+pub const MAX_JSON_BYTES_PER_BYTE: usize = 6;
+
+/// Field names, separators, numbers, booleans and identifiers of a small
+/// request object, with room for whitespace.
+pub const JSON_ENVELOPE_BYTES: usize = 1024;
+
+/// Longest JSON string, quotes included, for text of at most `max_chars`
+/// characters. Ceilings are sized from the domain limits with this rule so that
+/// no valid value is refused however the client encodes it.
+pub const fn json_text_max_bytes(max_chars: usize) -> usize {
+    MAX_JSON_BYTES_PER_CHAR * max_chars + 2
+}
+
+/// Longest JSON string, quotes included, for text bounded both by characters and
+/// by UTF-8 bytes; whichever bound is tighter decides.
+pub const fn json_text_max_bytes_within(max_chars: usize, max_bytes: usize) -> usize {
+    let by_chars = MAX_JSON_BYTES_PER_CHAR * max_chars;
+    let by_bytes = MAX_JSON_BYTES_PER_BYTE * max_bytes;
+    (if by_chars < by_bytes {
+        by_chars
+    } else {
+        by_bytes
+    }) + 2
+}
+
+/// Writes `text` as a JSON string with every character escaped, the longest
+/// form a client can send, for tests of the ceilings above.
+#[cfg(test)]
+pub(crate) fn fully_escaped_json_string(text: &str) -> String {
+    use std::fmt::Write as _;
+
+    let mut out = String::with_capacity(text.len() * MAX_JSON_BYTES_PER_BYTE + 2);
+    out.push('"');
+    for unit in text.encode_utf16() {
+        // Writing to a String cannot fail.
+        let _ = write!(out, "\\u{unit:04x}");
+    }
+    out.push('"');
+    out
+}
 
 /// Deserializes a JSON body of at most `MAX_BYTES` bytes.
 pub struct BoundedJson<T, const MAX_BYTES: usize>(pub T);
@@ -63,7 +108,10 @@ mod tests {
     };
     use serde_derive::Deserialize;
 
-    use super::{BoundedJson, is_json_content_type};
+    use super::{
+        BoundedJson, MAX_JSON_BYTES_PER_BYTE, fully_escaped_json_string, is_json_content_type,
+        json_text_max_bytes, json_text_max_bytes_within,
+    };
     use crate::errors::code_error::CodeError;
 
     #[derive(Deserialize)]
@@ -106,5 +154,30 @@ mod tests {
             Err(error) if error.http_status_code == StatusCode::PAYLOAD_TOO_LARGE
                 && error.error_code == CodeError::REQUEST_BODY_TOO_LARGE.error_code
         ));
+    }
+
+    #[test]
+    fn escaped_text_reaches_the_per_character_and_per_byte_bounds() {
+        // An astral character is the longest per character, ASCII per byte.
+        let emoji = "\u{1F980}".repeat(10);
+        assert_eq!(
+            fully_escaped_json_string(&emoji).len(),
+            json_text_max_bytes(10)
+        );
+        let ascii = "a".repeat(10);
+        assert_eq!(
+            fully_escaped_json_string(&ascii).len(),
+            MAX_JSON_BYTES_PER_BYTE * 10 + 2
+        );
+        assert_eq!(
+            json_text_max_bytes_within(10, 10),
+            MAX_JSON_BYTES_PER_BYTE * 10 + 2
+        );
+        assert_eq!(json_text_max_bytes_within(10, 40), json_text_max_bytes(10));
+        // The escaped form decodes back to the same text.
+        assert_eq!(
+            serde_json::from_str::<String>(&fully_escaped_json_string(&emoji)).ok(),
+            Some(emoji)
+        );
     }
 }
