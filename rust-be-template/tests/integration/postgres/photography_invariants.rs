@@ -1,9 +1,11 @@
-//! PostgreSQL coverage for photograph vote-total serialization.
+//! PostgreSQL coverage for photograph vote-total serialization and gallery order.
 
 use std::sync::Arc;
 
 use diesel::{ExpressionMethods, QueryDsl};
 use diesel_async::RunQueryDsl;
+use jiff::Timestamp;
+use jiff_diesel::ToDiesel;
 use tokio::sync::Barrier;
 use uuid::Uuid;
 
@@ -23,6 +25,70 @@ use crate::support::{
 #[ignore = "requires explicit TEST_DATABASE_URL and PostgreSQL 18"]
 async fn concurrent_votes_leave_exact_denormalized_totals() -> TestResult {
     run_database_test(concurrent_vote_case).await
+}
+
+#[tokio::test]
+#[ignore = "requires explicit TEST_DATABASE_URL and PostgreSQL 18"]
+async fn gallery_places_an_undated_photograph_by_its_upload_time() -> TestResult {
+    run_database_test(gallery_order_case).await
+}
+
+fn gallery_order_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {
+    Box::pin(async move {
+        let context = account_test_context(database)?;
+        let owner = seed_account(&context, "GalleryOrderOwner").await?;
+        let timestamp = |value: &str| value.parse::<Timestamp>();
+        // (label, capture time, upload time), inserted out of display order.
+        let fixtures = [
+            ("undated-2024", None, timestamp("2024-03-01T00:00:00Z")?),
+            (
+                "shot-2025",
+                Some(timestamp("2025-06-01T00:00:00Z")?),
+                timestamp("2026-01-01T00:00:00Z")?,
+            ),
+            ("undated-2026", None, timestamp("2026-02-01T00:00:00Z")?),
+            (
+                "shot-2023",
+                Some(timestamp("2023-01-01T00:00:00Z")?),
+                timestamp("2026-03-01T00:00:00Z")?,
+            ),
+        ];
+        let mut connection = context.pool.get().await?;
+        for (label, shot_at, created_at) in fixtures {
+            diesel::insert_into(photographs::table)
+                .values((
+                    photographs::user_id.eq(owner.user_id),
+                    photographs::photograph_shot_at.eq(shot_at.to_diesel()),
+                    photographs::photograph_created_at.eq(created_at.to_diesel()),
+                    photographs::photograph_image_type.eq(4),
+                    photographs::photograph_context.eq(DbPhotographContext::Photography),
+                    photographs::photograph_is_on_cloud.eq(true),
+                    photographs::photograph_link
+                        .eq(format!("https://objects.example.test/images/{label}.avif")),
+                    photographs::photograph_comments.eq(label),
+                    photographs::photograph_lat.eq(0.0),
+                    photographs::photograph_lon.eq(0.0),
+                    photographs::photograph_thumbnail_link.eq(format!(
+                        "https://objects.example.test/thumbnails/{label}.avif"
+                    )),
+                ))
+                .execute(&mut connection)
+                .await?;
+        }
+        drop(connection);
+
+        let repository = PhotographyRepository::new(context.pool.clone());
+        let page = repository.photograph_page(1, 10).await?;
+        let order = page
+            .items
+            .iter()
+            .map(|photograph| photograph.photograph_comments.as_str())
+            .collect::<Vec<_>>();
+        require(
+            order == ["undated-2026", "shot-2025", "undated-2024", "shot-2023"],
+            "the gallery did not order photographs by capture time, falling back to upload time",
+        )
+    })
 }
 
 fn concurrent_vote_case(database: &TestDatabase) -> DatabaseTestFuture<'_> {

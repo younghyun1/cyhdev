@@ -1,6 +1,6 @@
 use diesel::{
     ExpressionMethods, OptionalExtension, QueryDsl, SelectableHelper,
-    sql_types::{Array, BigInt, Uuid as SqlUuid},
+    sql_types::{Array, BigInt, Nullable, Timestamptz, Uuid as SqlUuid},
 };
 use diesel_async::{AsyncPgConnection, RunQueryDsl};
 use tracing::warn;
@@ -28,6 +28,13 @@ UPDATE photographs AS photograph \
 SET photograph_view_count = photograph.photograph_view_count + view_delta.delta \
 FROM unnest($1::uuid[], $2::bigint[]) AS view_delta(photograph_id, delta) \
 WHERE photograph.photograph_id = view_delta.photograph_id";
+
+diesel::define_sql_function! {
+    /// PostgreSQL's built-in `COALESCE` for a capture time that may be
+    /// absent and the upload time that stands in for it.
+    #[sql_name = "coalesce"]
+    fn capture_or_upload_time(shot_at: Nullable<Timestamptz>, created_at: Timestamptz) -> Timestamptz;
+}
 
 impl PhotographyRepository {
     pub async fn apply_view_deltas(
@@ -86,10 +93,18 @@ impl PhotographyRepository {
             .filter(photographs::photograph_context.eq(DbPhotographContext::Photography))
             .count()
             .get_result::<i64>(&mut &*connection);
+        // A photograph without a capture time is placed by its upload time,
+        // the date the gallery shows for it. Ordering by the nullable column
+        // alone would put every undated photograph first, because PostgreSQL
+        // sorts NULL ahead of all values in descending order.
         let page_rows = photographs::table
             .filter(photographs::photograph_context.eq(DbPhotographContext::Photography))
             .order((
-                photographs::photograph_shot_at.desc(),
+                capture_or_upload_time(
+                    photographs::photograph_shot_at,
+                    photographs::photograph_created_at,
+                )
+                .desc(),
                 photographs::photograph_id.desc(),
             ))
             .offset((page - 1).saturating_mul(page_size))
