@@ -181,8 +181,15 @@ impl SeedTileService {
                     tokio::spawn(async move {
                         let result =
                             super::seed_profile_refresh::refresh(&world, &cached, dimension).await;
+                        // Clear the slot and publish under one lock. A caller that finds a
+                        // flight in the slot then always joins one whose outcome is still to
+                        // come; a caller arriving after the outcome finds the slot empty and
+                        // starts its own refresh instead of adopting a failure settled
+                        // before it asked.
+                        let mut slot = refreshing.lock().await;
+                        *slot = None;
                         let _ = sender.send(Some(result));
-                        *refreshing.lock().await = None;
+                        drop(slot);
                     });
                     receiver
                 }
