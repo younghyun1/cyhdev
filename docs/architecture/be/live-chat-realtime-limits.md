@@ -29,7 +29,7 @@ Call and participant rows without an end time are closed during startup synchron
 
 ## Browser history window
 
-The chat panel keeps at most 300 entries and trims the end farther from the reader: live messages at the bottom drop the oldest, older pages drop the newest, and a full window is never trimmed under a reader scrolled into history. A window that no longer reaches the newest message buffers up to 50 live messages and reloads the latest page when the reader returns to the bottom or sends. The logic and its tests live in `solid-csr-spa-template/src/services/live_chat_history.ts`.
+The chat panel keeps at most 300 entries and trims the end farther from the reader: live messages at the bottom drop the oldest, older pages drop the newest, and a full window is never trimmed under a reader scrolled into history. A window that no longer reaches the newest message buffers up to 50 live messages and reloads the latest page when the reader returns to the bottom or sends; a reload that fails keeps the window detached with its buffer and shows an error. Loading an older page keeps the reader on the same message: the distance from the bottom is measured as the page is applied, not when it is requested, so a live message that renders in between cannot use it up. The logic and its tests live in `solid-csr-spa-template/src/services/live_chat_history.ts`.
 
 ## Verification
 
