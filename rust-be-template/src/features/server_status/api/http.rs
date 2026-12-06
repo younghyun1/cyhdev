@@ -6,7 +6,7 @@ use serde_derive::Serialize;
 use utoipa::ToSchema;
 
 use crate::{
-    build_info::{BUILD_TIME_UTC, LIB_VERSION_MAP, RUSTC_VERSION},
+    build_info::{AXUM_SERVER_NAME, BUILD_TIME_UTC, RUSTC_VERSION},
     dto::responses::response_data::http_resp,
     errors::code_error::{CodeError, CodeErrorResp, HandlerResponse, code_err},
     init::state::ServerState,
@@ -59,7 +59,8 @@ pub async fn root_handler(
 #[derive(Serialize, ToSchema)]
 pub struct ServerHealthcheckResponse {
     pub build_time: &'static str,
-    pub axum_version: String,
+    // Framework name and version, identical to the `x-server-name` response header.
+    pub axum_version: &'static str,
     pub rust_version: &'static str,
 }
 
@@ -67,15 +68,11 @@ pub struct ServerHealthcheckResponse {
     (status = 200, description = "Server is healthy", body = ServerHealthcheckResponse)
 ))]
 pub async fn healthcheck() -> impl IntoResponse {
-    let axum_version = LIB_VERSION_MAP
-        .get("axum")
-        .map(|library| [library.get_name(), library.get_version()].concat())
-        .unwrap_or_else(|| "Unknown".to_owned());
     (
         StatusCode::OK,
         Json(ServerHealthcheckResponse {
             build_time: BUILD_TIME_UTC,
-            axum_version,
+            axum_version: AXUM_SERVER_NAME.as_str(),
             rust_version: RUSTC_VERSION,
         }),
     )

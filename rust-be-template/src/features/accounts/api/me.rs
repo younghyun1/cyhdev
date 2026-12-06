@@ -5,7 +5,7 @@ use std::sync::Arc;
 use axum::{Extension, extract::State, response::IntoResponse};
 
 use crate::{
-    build_info::{BUILD_TIME_UTC, LIB_VERSION_MAP, RUSTC_VERSION},
+    build_info::{AXUM_SERVER_NAME, BUILD_TIME_UTC, RUSTC_VERSION},
     dto::responses::{
         auth::me_response::{MeResponse, UserInfo, UserProfilePicture},
         response_data::http_resp,
@@ -52,17 +52,10 @@ pub async fn me_handler(
             user_info,
             user_profile_picture,
             build_time: BUILD_TIME_UTC,
-            axum_version: axum_version(),
+            axum_version: AXUM_SERVER_NAME.as_str().to_owned(),
             rust_version: RUSTC_VERSION,
         },
         (),
         start,
     ))
-}
-
-fn axum_version() -> String {
-    match LIB_VERSION_MAP.get("axum") {
-        Some(version) => [version.get_name(), version.get_version()].concat(),
-        None => "Unknown".to_string(),
-    }
 }

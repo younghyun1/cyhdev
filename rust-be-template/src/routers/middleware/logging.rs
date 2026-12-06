@@ -1,6 +1,6 @@
 use std::{
     net::{IpAddr, SocketAddr},
-    sync::Arc,
+    sync::{Arc, LazyLock},
 };
 
 use axum::{
@@ -15,12 +15,24 @@ use tracing::Level;
 use uuid::Uuid;
 
 use crate::{
-    build_info::{BUILD_TIME_UTC, LIB_VERSION_MAP, RUSTC_VERSION},
+    build_info::{AXUM_SERVER_NAME, BUILD_TIME_UTC, RUSTC_VERSION},
     errors::code_error::CodeErrorLogContext,
     init::state::{DeploymentEnvironment, ServerState},
     routers::middleware::is_logged_in::AuthSession,
     util::extract::client_ip::extract_client_ip,
 };
+
+/// `x-server-name` value. The name is fixed at build time, so it is validated once
+/// instead of being looked up and formatted for every response.
+static SERVER_NAME_HEADER: LazyLock<HeaderValue> = LazyLock::new(|| {
+    match HeaderValue::from_str(&AXUM_SERVER_NAME) {
+        Ok(header_value) => header_value,
+        Err(e) => {
+            tracing::warn!(error = %e, value = %*AXUM_SERVER_NAME, "Failed to build x-server-name header");
+            HeaderValue::from_static("unknown")
+        }
+    }
+});
 
 #[derive(Debug, Clone)]
 pub struct RequestLogContext {
@@ -60,11 +72,11 @@ struct CompletedRequestLog<'a> {
 macro_rules! log_request_completion {
     ($level:expr_2021, request_id = $request_id:expr_2021, method = $method:expr_2021, path = $path:expr_2021, client_ip = $client_ip:expr_2021, actor = $actor:expr_2021, status_code = $status_code:expr_2021, duration = $duration:expr_2021, error_code = $error_code:expr_2021, message = $message:expr_2021, detail = $detail:expr_2021) => {
         match $level {
-            Level::ERROR => tracing::error!(event = "request_completed", request_id = %$request_id, method = %$method, path = %$path, client_ip = ?$client_ip, user_id = ?$actor.as_ref().map(|actor| actor.user_id), user_name = ?$actor.as_ref().map(|actor| &*actor.user_name), role_type = ?$actor.as_ref().map(|actor| actor.role_type), status_code = %$status_code, duration = %$duration, error_code = ?$error_code, message = ?$message, detail = ?$detail),
-            Level::WARN => tracing::warn!(event = "request_completed", request_id = %$request_id, method = %$method, path = %$path, client_ip = ?$client_ip, user_id = ?$actor.as_ref().map(|actor| actor.user_id), user_name = ?$actor.as_ref().map(|actor| &*actor.user_name), role_type = ?$actor.as_ref().map(|actor| actor.role_type), status_code = %$status_code, duration = %$duration, error_code = ?$error_code, message = ?$message, detail = ?$detail),
-            Level::INFO => tracing::info!(event = "request_completed", request_id = %$request_id, method = %$method, path = %$path, client_ip = ?$client_ip, user_id = ?$actor.as_ref().map(|actor| actor.user_id), user_name = ?$actor.as_ref().map(|actor| &*actor.user_name), role_type = ?$actor.as_ref().map(|actor| actor.role_type), status_code = %$status_code, duration = %$duration, error_code = ?$error_code, message = ?$message, detail = ?$detail),
-            Level::DEBUG => tracing::debug!(event = "request_completed", request_id = %$request_id, method = %$method, path = %$path, client_ip = ?$client_ip, user_id = ?$actor.as_ref().map(|actor| actor.user_id), user_name = ?$actor.as_ref().map(|actor| &*actor.user_name), role_type = ?$actor.as_ref().map(|actor| actor.role_type), status_code = %$status_code, duration = %$duration, error_code = ?$error_code, message = ?$message, detail = ?$detail),
-            Level::TRACE => tracing::trace!(event = "request_completed", request_id = %$request_id, method = %$method, path = %$path, client_ip = ?$client_ip, user_id = ?$actor.as_ref().map(|actor| actor.user_id), user_name = ?$actor.as_ref().map(|actor| &*actor.user_name), role_type = ?$actor.as_ref().map(|actor| actor.role_type), status_code = %$status_code, duration = %$duration, error_code = ?$error_code, message = ?$message, detail = ?$detail),
+            Level::ERROR => tracing::error!(event = "request_completed", request_id = %$request_id, method = %$method, path = %$path, client_ip = ?$client_ip, user_id = ?$actor.as_ref().map(|actor| actor.user_id), user_name = ?$actor.as_ref().map(|actor| &*actor.user_name), role_type = ?$actor.as_ref().map(|actor| actor.role_type), status_code = %$status_code, duration = ?$duration, error_code = ?$error_code, message = ?$message, detail = ?$detail),
+            Level::WARN => tracing::warn!(event = "request_completed", request_id = %$request_id, method = %$method, path = %$path, client_ip = ?$client_ip, user_id = ?$actor.as_ref().map(|actor| actor.user_id), user_name = ?$actor.as_ref().map(|actor| &*actor.user_name), role_type = ?$actor.as_ref().map(|actor| actor.role_type), status_code = %$status_code, duration = ?$duration, error_code = ?$error_code, message = ?$message, detail = ?$detail),
+            Level::INFO => tracing::info!(event = "request_completed", request_id = %$request_id, method = %$method, path = %$path, client_ip = ?$client_ip, user_id = ?$actor.as_ref().map(|actor| actor.user_id), user_name = ?$actor.as_ref().map(|actor| &*actor.user_name), role_type = ?$actor.as_ref().map(|actor| actor.role_type), status_code = %$status_code, duration = ?$duration, error_code = ?$error_code, message = ?$message, detail = ?$detail),
+            Level::DEBUG => tracing::debug!(event = "request_completed", request_id = %$request_id, method = %$method, path = %$path, client_ip = ?$client_ip, user_id = ?$actor.as_ref().map(|actor| actor.user_id), user_name = ?$actor.as_ref().map(|actor| &*actor.user_name), role_type = ?$actor.as_ref().map(|actor| actor.role_type), status_code = %$status_code, duration = ?$duration, error_code = ?$error_code, message = ?$message, detail = ?$detail),
+            Level::TRACE => tracing::trace!(event = "request_completed", request_id = %$request_id, method = %$method, path = %$path, client_ip = ?$client_ip, user_id = ?$actor.as_ref().map(|actor| actor.user_id), user_name = ?$actor.as_ref().map(|actor| &*actor.user_name), role_type = ?$actor.as_ref().map(|actor| actor.role_type), status_code = %$status_code, duration = ?$duration, error_code = ?$error_code, message = ?$message, detail = ?$detail),
         }
     };
 }
@@ -144,22 +156,7 @@ fn add_server_headers(response: &mut Response<Body>, request_id: &str) {
         "x-server-built-time",
         HeaderValue::from_static(BUILD_TIME_UTC),
     );
-    headers.insert(
-        "x-server-name",
-        match LIB_VERSION_MAP.get("axum") {
-            Some(libversion) => {
-                let value = format!("{} {}", libversion.get_name(), libversion.get_version());
-                match HeaderValue::from_str(&value) {
-                    Ok(header_value) => header_value,
-                    Err(e) => {
-                        tracing::warn!(error = %e, value = %value, "Failed to build x-server-name header");
-                        HeaderValue::from_static("unknown")
-                    }
-                }
-            }
-            None => HeaderValue::from_static("unknown"),
-        },
-    );
+    headers.insert("x-server-name", SERVER_NAME_HEADER.clone());
     headers.insert(
         "x-server-rust-version",
         HeaderValue::from_static(RUSTC_VERSION),
@@ -175,7 +172,8 @@ fn add_server_headers(response: &mut Response<Body>, request_id: &str) {
 }
 
 fn log_completed_request(completed: CompletedRequestLog<'_>) {
-    let duration = format!("{:?}", completed.duration);
+    // Formatted by the subscriber only when the event's level is enabled.
+    let duration = completed.duration;
     match completed.error_context {
         Some(context) => {
             log_request_completion!(
@@ -214,5 +212,39 @@ fn log_completed_request(completed: CompletedRequestLog<'_>) {
                 detail = Option::<&str>::None
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::{
+        body::{Body, to_bytes},
+        http::Response,
+        response::IntoResponse,
+    };
+
+    use super::add_server_headers;
+    use crate::{build_info::AXUM_SERVER_NAME, features::server_status::api::http::healthcheck};
+
+    #[tokio::test]
+    async fn header_and_healthcheck_report_the_same_server_name()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut response = Response::new(Body::empty());
+        add_server_headers(&mut response, "0190a8c4-6f2e-7b1a-9c3d-5e4f3a2b1c0d");
+        let header = response
+            .headers()
+            .get("x-server-name")
+            .and_then(|value| value.to_str().ok());
+        assert_eq!(header, Some(AXUM_SERVER_NAME.as_str()));
+        // Name, one space, version: the form the header has always used.
+        assert!(matches!(
+            AXUM_SERVER_NAME.split_once(' '),
+            Some(("axum", version)) if !version.is_empty() && !version.contains(' ')
+        ));
+
+        let body = to_bytes(healthcheck().await.into_response().into_body(), 4096).await?;
+        let body: serde_json::Value = serde_json::from_slice(&body)?;
+        assert_eq!(body["axum_version"].as_str(), header);
+        Ok(())
     }
 }
