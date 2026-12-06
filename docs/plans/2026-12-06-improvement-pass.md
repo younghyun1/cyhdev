@@ -1,7 +1,7 @@
 # Workspace improvement pass, December 6
 
-- Status: complete locally, 2026-12-06; nothing is pushed or deployed. Outcome: reviewed and verified correctness, security, performance, cleanup and explicit-state changes across the backend, the browser application, the KCNA archive, the Minecraft integration, the tooling, the WebAssembly demos and the vendored EU5 Location Filter, plus a maximal dependency upgrade and a packed Geo-IP format.
-- Checkout: branch `improvement-pass-2026-12-06` from `main` at `de846d09`, head `5841d012` before this record. The parent gitlink pins the EU5 Location Filter's own branch `improvement-pass-2026-12-06` at `17aec93` in that repository. Both branches exist only locally; push the EU5 branch first.
+- Status: complete and fast-forwarded onto `main` in both repositories, 2026-12-06; nothing is pushed or deployed. Outcome: reviewed and verified correctness, security, performance, cleanup and explicit-state changes across the backend, the browser application, the KCNA archive, the Minecraft integration, the tooling, the WebAssembly demos and the vendored EU5 Location Filter, plus a maximal dependency upgrade and a packed Geo-IP format.
+- Checkout: `main`, fast-forwarded from `de846d09` through branch `improvement-pass-2026-12-06` to `f01029c9` before this record. The parent gitlink pins the EU5 Location Filter's `main` at `b0fcf33`, likewise fast-forwarded from `0a43c47`. Both are ahead of their remotes and exist only locally; push the EU5 repository's `main` first.
 - Completed: see [Completed](#completed) and [Behavior and contract changes](#behavior-and-contract-changes).
 - Verification: see [Verification](#verification).
 - Remaining: see [Remaining](#remaining). The next step is pushing both branches and the deployment checklist there.
@@ -62,7 +62,7 @@ Not run: release and PGO builds, the optimized Docker stages (`cargo xtask image
 
 ## Remaining
 
-- Push the EU5 Location Filter branch `improvement-pass-2026-12-06` before the parent branch; the parent gitlink points at a commit that exists only locally.
+- Push the EU5 Location Filter's `main` before the parent's `main`; the parent gitlink points at a commit that exists only locally.
 - Rotate the SES SMTP credential and remove or restrict existing backend log files and archives on every host (`TODO` W0-B).
 - Before deploying: list accounts whose stored email the new validation refuses (`SELECT user_id, user_email FROM users WHERE user_deleted_at IS NULL AND NOT user_is_system_actor AND (user_email LIKE '%<%' OR user_email LIKE '%[%' OR user_email NOT LIKE '%@%.%')`); give the service supervisor a stop timeout of at least 30 s; check `RTC_MAX_PARTICIPANTS`; copy `geo_ipv4.db` and `geo_ipv6.db` next to the backend, or run `convert_geo_ip_bundles` from `rust-be-template` beside the previous files.
 - Deploy backend and frontend together (error codes, call signaling, migrations `2026-12-06-000001` and `000002`), then rebuild the KCNA snapshot once, since copies orphaned by earlier re-dating were never stamped.
