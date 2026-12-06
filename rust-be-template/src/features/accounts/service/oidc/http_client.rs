@@ -166,4 +166,31 @@ mod tests {
         assert!(!check("text/html"));
         assert!(!check("application/jsonp"));
     }
+
+    /// Every request rechecks its URL, so plain HTTP is refused before a connection is tried;
+    /// a missing check would surface as a transport error instead.
+    #[tokio::test]
+    async fn plain_http_is_refused_before_any_request() -> anyhow::Result<()> {
+        let loopback = Url::parse("http://127.0.0.1:9/jwks")?;
+        let remote = Url::parse("http://id.example.test/jwks")?;
+        let strict = OidcHttpClient::new(false)?;
+        let local = OidcHttpClient::new(true)?;
+        let refused = |result: Result<Vec<u8>, OidcClientError>, expected: &str| matches!(result, Err(OidcClientError::InsecureEndpoint { field }) if field == expected);
+        let media_types = [JSON_MEDIA_TYPE];
+        assert!(refused(
+            strict.get_json(&loopback, "jwks_uri", &media_types).await,
+            "jwks_uri"
+        ));
+        assert!(refused(
+            strict
+                .post_form(&loopback, "token_endpoint", String::new(), None)
+                .await,
+            "token_endpoint"
+        ));
+        assert!(refused(
+            local.get_json(&remote, "jwks_uri", &media_types).await,
+            "jwks_uri"
+        ));
+        Ok(())
+    }
 }
