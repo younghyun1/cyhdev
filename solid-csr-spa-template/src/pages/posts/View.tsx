@@ -856,7 +856,9 @@ function PostView(props: { readonly postKey: string }) {
               );
               let renderedPostElement: HTMLDivElement | undefined;
               const [outline, setOutline] = createSignal<OutlineEntry[]>([]);
-              const [readingMinutes, setReadingMinutes] = createSignal(0);
+              // The post's text as rendered, measured from the DOM; null until
+              // the first measurement.
+              const [renderedText, setRenderedText] = createSignal<string | null>(null);
               createEffect(
                 () => renderedPostHtml(),
                 () => {
@@ -869,13 +871,18 @@ function PostView(props: { readonly postKey: string }) {
                   // of its own text. Code keeps its left-to-right handling in
                   // prose.css.
                   if (renderedPostElement) applyBlockDirections(renderedPostElement);
-                  // Derive the contents list and reading time from the
-                  // sanitized DOM once it is in place.
+                  // Derive the contents list and the text from the sanitized
+                  // DOM once it is in place.
                   setOutline(renderedPostElement ? outlineHeadings(renderedPostElement) : []);
-                  const text = renderedPostElement?.textContent ?? fallbackPostText();
-                  setReadingMinutes(text.trim() ? estimateReadingMinutes(text, locale()) : 0);
+                  setRenderedText(renderedPostElement?.textContent ?? null);
                 },
               );
+              // Counted by the selected language's reading rule, so it follows
+              // a language change as well as the text.
+              const readingMinutes = createMemo(() => {
+                const text = renderedText() ?? fallbackPostText();
+                return text.trim() ? estimateReadingMinutes(text, locale()) : 0;
+              });
 
               return (
                 <>
