@@ -86,8 +86,13 @@ pub fn snippet(text: &str, clauses: &[Clause]) -> Vec<Segment> {
     let first = ranges.first().map_or(0, |range| range.start);
     let start = back_by_chars(text, first, LEAD_CHARS);
     // Start on a word where possible so the snippet does not open mid-word.
-    let start = match text[start..first].find(char::is_whitespace) {
-        Some(space) if start > 0 => start + space + 1,
+    // The space is skipped by its own width: a no-break or ideographic space
+    // is two or three bytes, and a start inside it is not a character boundary.
+    let lead = text[start..first]
+        .char_indices()
+        .find(|(_, character)| character.is_whitespace());
+    let start = match lead {
+        Some((offset, space)) if start > 0 => start + offset + space.len_utf8(),
         _ => start,
     };
     let end = forward_by_chars(text, start, SNIPPET_CHARS);
@@ -261,6 +266,17 @@ mod tests {
             .map(|part| part.text.chars().count())
             .sum::<usize>();
         assert!(visible <= SNIPPET_CHARS + 2);
+    }
+
+    #[test]
+    fn snippet_starts_after_a_space_wider_than_one_byte() {
+        // Bodies from the public dataset are stored without whitespace
+        // normalization, so the lead-in can meet these spaces.
+        for space in ['\u{3000}', '\u{a0}'] {
+            let text = format!("{}{space}{} 핵", "가".repeat(40), "나".repeat(10));
+            let rendered = marked(&snippet(&text, &clauses("핵")));
+            assert_eq!(rendered, format!("…{} [핵]", "나".repeat(10)), "{space:?}");
+        }
     }
 
     #[test]
