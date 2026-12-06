@@ -30,6 +30,7 @@ export default function AccountDeletionPanel() {
   const [error, setError] = createSignal<string | null>(null);
   const [receipt, setReceipt] = createSignal<DeleteAccountResponse | null>(null);
   let redirectTimer: ReturnType<typeof setTimeout> | undefined;
+  let disposed = false;
 
   const clearAuthAndLeave = () => {
     sessionAnonymous();
@@ -37,6 +38,7 @@ export default function AccountDeletionPanel() {
   };
 
   onCleanup(() => {
+    disposed = true;
     if (redirectTimer !== undefined) clearTimeout(redirectTimer);
     // Leaving the receipt by a link, Back, or the command palette cancels the
     // timer above, and nothing else would end the leaving state: the header
@@ -62,6 +64,13 @@ export default function AccountDeletionPanel() {
       });
       if (!response.success) {
         setError(t("profile.delete_account.failed"));
+        return;
+      }
+      if (disposed) {
+        // The visitor left while the request was out, so no receipt is on
+        // screen to keep the leaving state for. The account and its cookie are
+        // gone, so the session ends here; where the visitor went is theirs.
+        sessionAnonymous();
         return;
       }
       setReceipt(response.data);
