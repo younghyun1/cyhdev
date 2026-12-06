@@ -144,6 +144,8 @@ zeroize = { version = "1.9.2", features = ["derive"] }
 mimalloc.workspace = true
 
 # email
+# The `tracing` feature stays off: it logs every SMTP line the client writes at DEBUG,
+# which includes the AUTH credential and each message with its one-time links.
 lettre = { version = "0.11.25", default-features = false, features = [
     "builder",
     "hostname",
@@ -151,7 +153,6 @@ lettre = { version = "0.11.25", default-features = false, features = [
     "smtp-transport",
     "tokio1",
     "tokio1-rustls-tls",
-    "tracing",
     "serde",
 ] }
 
