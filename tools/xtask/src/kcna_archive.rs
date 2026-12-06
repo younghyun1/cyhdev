@@ -18,6 +18,24 @@ use crate::{TaskError, TaskResult, run_command};
 /// working directory.
 const LOCAL_SNAPSHOT: &str = "rust-be-template/data/kcna_archive";
 
+/// Final directory name of the local snapshot and of the backend's default
+/// `KCNA_ARCHIVE_DIR`, and so of every destination a push normally targets.
+const SNAPSHOT_DIRECTORY: &str = "kcna_archive";
+
+/// Follows the destination to push into a directory with another name.
+const ANY_DIRECTORY_FLAG: &str = "--any-directory";
+
+const PUSH_USAGE: &str = "usage: cargo xtask kcna-snapshot-push DESTINATION [--any-directory] (an rsync target such as host:dist/data/kcna_archive/)";
+
+/// Which remote directory names a push may write into.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RemoteDirectory {
+    /// Only a directory named like the snapshot directory.
+    Snapshot,
+    /// Any directory; the operator vouched for it with `--any-directory`.
+    Any,
+}
+
 /// Brings the local snapshot up to date with the collector's database.
 ///
 /// Runs the collector in the development profile, whose search and
@@ -43,6 +61,10 @@ pub(crate) fn snapshot_command(root: &Path, arguments: &[String]) -> Command {
 /// Copies the local snapshot to `DESTINATION`, an rsync target such as
 /// `host:dist/data/kcna_archive/`.
 ///
+/// The transfer deletes remote files that are not part of the snapshot, so
+/// the destination must be a directory named `kcna_archive` unless
+/// `--any-directory` follows it.
+///
 /// Changed files are staged beside their final names and moved into place
 /// together at the end of the transfer, so a server that loads the directory
 /// meanwhile sees either the old snapshot or the new one. Index segments are
@@ -50,16 +72,12 @@ pub(crate) fn snapshot_command(root: &Path, arguments: &[String]) -> Command {
 /// its new segments. A running server keeps serving its loaded copy until it
 /// restarts or an administrator reloads the snapshot from the status page.
 pub(super) fn run_push(root: &Path, arguments: &[String]) -> TaskResult<()> {
-    let destination = match arguments {
-        [destination] => destination,
-        _ => {
-            return Err(TaskError(
-                "usage: cargo xtask kcna-snapshot-push DESTINATION (an rsync target such as host:dist/data/kcna_archive/)"
-                    .to_owned(),
-            ));
-        }
+    let (destination, directory) = match arguments {
+        [destination] => (destination, RemoteDirectory::Snapshot),
+        [destination, flag] if flag == ANY_DIRECTORY_FLAG => (destination, RemoteDirectory::Any),
+        _ => return Err(TaskError(PUSH_USAGE.to_owned())),
     };
-    validate_destination(destination)?;
+    validate_destination(destination, directory)?;
     let source = local_snapshot(root);
     if !source.join("snapshot.json").is_file() {
         return Err(TaskError(format!(
@@ -97,7 +115,16 @@ fn local_snapshot(root: &Path) -> PathBuf {
 
 /// Accepts a plain rsync target and nothing rsync would read as an option or
 /// that a remote shell could expand.
-pub(crate) fn validate_destination(destination: &str) -> TaskResult<()> {
+///
+/// The push runs `rsync --delete-delay`, which removes everything under the
+/// destination that the snapshot does not contain. One dropped path segment,
+/// such as `host:dist/`, would therefore erase the deployment beside the
+/// snapshot, so the final directory must carry the snapshot's name unless the
+/// caller allows any.
+pub(crate) fn validate_destination(
+    destination: &str,
+    directory: RemoteDirectory,
+) -> TaskResult<()> {
     let allowed = |character: char| {
         character.is_ascii_alphanumeric()
             || matches!(character, '.' | '_' | '-' | '/' | ':' | '@' | '~')
@@ -112,5 +139,32 @@ pub(crate) fn validate_destination(destination: &str) -> TaskResult<()> {
             "`{destination}` is not an accepted rsync destination: use letters, digits and . _ - / : @ ~ only, and end with a slash"
         )));
     }
+    let name = final_directory(destination);
+    // A root, a home directory or a parent is never where a snapshot lives,
+    // whatever the operator vouched for.
+    if matches!(name, "" | "~" | "." | "..") {
+        return Err(TaskError(format!(
+            "`{destination}` names a root, home or parent directory, and the push deletes remote files that are not in the snapshot; name the snapshot directory itself"
+        )));
+    }
+    if directory == RemoteDirectory::Snapshot && name != SNAPSHOT_DIRECTORY {
+        return Err(TaskError(format!(
+            "`{destination}` does not end in `{SNAPSHOT_DIRECTORY}/`: the push deletes remote files that are not in the snapshot, so it only writes to a directory of that name; add {ANY_DIRECTORY_FLAG} after the destination if the server keeps the snapshot under another name"
+        )));
+    }
     Ok(())
+}
+
+/// Last directory name of an rsync target, without the `host:` prefix of a
+/// remote one and without trailing slashes.
+fn final_directory(destination: &str) -> &str {
+    let path = match destination.rsplit_once(':') {
+        Some((_, path)) => path,
+        None => destination,
+    };
+    let trimmed = path.trim_end_matches('/');
+    match trimmed.rsplit_once('/') {
+        Some((_, name)) => name,
+        None => trimmed,
+    }
 }

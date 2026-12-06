@@ -2,8 +2,9 @@
 
 use super::{
     bootstrap_inputs::{self, Inputs},
-    bootstrap_resources::{self, Database, OwnedChild, Signals},
-    campaign, inventory, process,
+    bootstrap_resources::{self, Database, OwnedChild},
+    campaign, inventory,
+    process::{self, Signals},
 };
 use crate::{TaskError, TaskResult};
 use std::{
@@ -213,7 +214,7 @@ fn execute(
     )?;
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
-        if bootstrap_resources::interrupted() || !server.alive()? {
+        if process::interrupted() || !server.alive()? {
             return Err(TaskError(
                 "fixture server stopped before readiness; inspect fixture-server.log".into(),
             ));

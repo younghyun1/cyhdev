@@ -4,7 +4,7 @@ use std::{path::Path, process::Command};
 
 use crate::{TaskError, TaskResult, run_command};
 
-use super::{nightly, process};
+use super::{nightly, process, state::CompiledStage};
 
 pub(super) const TARGET: &str = "x86_64-unknown-linux-gnu";
 
@@ -77,6 +77,12 @@ dpkg-query -W > /optimize/packages.txt
 "#;
 
 /// Network is disabled after locked dependencies and assets enter the image.
+///
+/// `--init` puts a small init process at PID 1. The kernel does not deliver
+/// SIGINT or SIGTERM to a container's PID 1 unless that process installs
+/// handlers, and Cargo installs none, so without it a cancelled campaign would
+/// leave its release build running. The init forwards the signal the Docker
+/// client proxies, and the container exits with the compiler.
 pub(super) fn base(image: &str, run: &Path) -> TaskResult<Command> {
     let run_path = match run.to_str() {
         Some(path) if !path.contains(',') => path,
@@ -87,7 +93,7 @@ pub(super) fn base(image: &str, run: &Path) -> TaskResult<Command> {
         }
     };
     let mut command = Command::new("docker");
-    command.args(["run", "--rm", "--network", "none"]);
+    command.args(["run", "--rm", "--init", "--network", "none"]);
     #[cfg(unix)]
     {
         let uid = process::output(Command::new("id").arg("-u"))?;
@@ -107,11 +113,12 @@ pub(super) fn base(image: &str, run: &Path) -> TaskResult<Command> {
 pub(super) fn compile(
     image: &str,
     run: &Path,
-    stage: &str,
+    stage: CompiledStage,
     cpu: &str,
     epoch: &str,
 ) -> TaskResult<()> {
     let flags = encoded_flags(run, stage, cpu)?;
+    let stage = stage.stage();
     // All variants share CPU, linker, standard-library, LTO and panic settings.
     run_command(base(image, run)?.args([
         "env",
@@ -143,31 +150,35 @@ pub(super) fn compile(
         "-Z",
         "build-std-features=backtrace,panic-unwind",
     ]))?;
-    for binary in ["rust-be-template", "minecraft-seed"] {
+    for (binary, staged) in [
+        ("rust-be-template", stage.binary()),
+        ("minecraft-seed", stage.seed_binary()),
+    ] {
         super::files::copy(
             &run.join(format!("cargo-{stage}/{TARGET}/release/{binary}")),
-            &run.join(format!("{stage}-{binary}")),
+            &run.join(staged),
         )?;
     }
-    super::artifacts::verify_elf(image, run, &format!("{stage}-rust-be-template"), false)
+    super::artifacts::verify_elf(image, run, stage.binary(), false)
 }
 
 /// The prediction subprocess clears its environment, so its embedded default
 /// must name the native run directory. Cargo's encoded argv preserves spaces.
-pub(super) fn encoded_flags(run: &Path, stage: &str, cpu: &str) -> TaskResult<String> {
+pub(super) fn encoded_flags(run: &Path, stage: CompiledStage, cpu: &str) -> TaskResult<String> {
     let mut flags = vec![
         format!("-Ctarget-cpu={cpu}"),
         "-Cforce-frame-pointers=yes".into(),
         "-Clink-arg=-Wl,--emit-relocs".into(),
     ];
     match stage {
-        "baseline" => {}
-        "instrumented" => flags.push(format!("-Cprofile-generate={}/raw/pgo", run.display())),
-        "pgo" => flags.extend([
+        CompiledStage::Baseline => {}
+        CompiledStage::Instrumented => {
+            flags.push(format!("-Cprofile-generate={}/raw/pgo", run.display()));
+        }
+        CompiledStage::Pgo => flags.extend([
             "-Cprofile-use=/optimize/pgo.profdata".into(),
             "-Cllvm-args=-pgo-warn-missing-function".into(),
         ]),
-        _ => return Err(TaskError("unknown compilation stage".into())),
     }
     if flags.iter().any(|flag| flag.contains('\u{1f}')) {
         return Err(TaskError(

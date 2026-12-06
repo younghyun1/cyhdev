@@ -16,16 +16,20 @@ ARG ALPINE_DOCKER_TAG=3.23@sha256:85fe1e81d6758c208f3e1eed4338a1997e19d4be002d4d
 # it fails when the locked wasm-bindgen version is absent, and it would skip
 # wasm-opt silently, so the build step checks both first.
 FROM rustlang/rust:${RUST_ALPINE_DOCKER_TAG} AS eu5-wasm
-ARG WASM_PACK_VERSION=0.15.0
 RUN apk add --no-cache binaryen clang lld musl-dev git ca-certificates make perl
-ARG CYHDEV_BUILD_TOOLCHAIN=${RUST_VERSION}
-ENV RUSTUP_TOOLCHAIN="${CYHDEV_BUILD_TOOLCHAIN}"
-RUN rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown \
-    && cargo install wasm-pack --version "$WASM_PACK_VERSION" --locked
+# Both tools are compiled by the image's own pinned nightly, above the build
+# toolchain argument: what they emit does not depend on the compiler that built
+# them, so a newly published nightly reuses these layers instead of recompiling
+# two tool crates from source.
+ARG WASM_PACK_VERSION=0.15.0
+RUN cargo install wasm-pack --version "$WASM_PACK_VERSION" --locked
 # Must equal the wasm-bindgen version in vendor/eu5-location-filter/Cargo.lock;
 # the build step rejects a mismatch after the submodule moves.
 ARG WASM_BINDGEN_VERSION=0.2.127
 RUN cargo install wasm-bindgen-cli --version "$WASM_BINDGEN_VERSION" --locked
+ARG CYHDEV_BUILD_TOOLCHAIN=${RUST_VERSION}
+ENV RUSTUP_TOOLCHAIN="${CYHDEV_BUILD_TOOLCHAIN}"
+RUN rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
 WORKDIR /workspace/vendor/eu5-location-filter
 COPY vendor/eu5-location-filter/ ./
 RUN --mount=type=cache,id=cyhdev-eu5-target,target=/workspace/vendor/eu5-location-filter/target,sharing=locked \
@@ -92,9 +96,14 @@ COPY --from=eu5-wasm /workspace/vendor/eu5-location-filter/pkg/eu5_location_filt
 COPY --from=eu5-wasm /eu5-assets/ ./public/eu5-locations-db/app/
 ARG APP_BUILD_EPOCH
 ARG SOURCE_DATE_EPOCH
+# The EU5 app is served gzip-only, so the zstd pass skips it: its WebAssembly
+# module and fonts are the largest inputs to the slowest compressor setting,
+# and the cleanup below would delete that output again.
 RUN npm run build \
     && find ./dist -type f ! -iname '*.png' ! -iname '*.jpg' ! -iname '*.gz' ! -iname '*.zst' \
-        -exec sh -c 'gzip -9 -c "$1" > "$1.gz"; zstd --ultra -22 -q -c "$1" > "$1.zst"' _ {} \; \
+        -exec sh -c 'gzip -9 -c "$1" > "$1.gz"' _ {} \; \
+    && find ./dist -type f ! -path './dist/eu5-locations-db/app/*' ! -iname '*.png' ! -iname '*.jpg' ! -iname '*.gz' ! -iname '*.zst' \
+        -exec sh -c 'zstd --ultra -22 -q -c "$1" > "$1.zst"' _ {} \; \
     && find ./dist/eu5-locations-db/app -type f ! -name '*.gz' ! -path './dist/eu5-locations-db/app/lang/*.bitcode.zst' -delete \
     && test -z "$(find ./dist/eu5-locations-db/app -type f ! -name '*.gz' ! -path './dist/eu5-locations-db/app/lang/*.bitcode.zst' -print -quit)" \
     && find ./dist/eu5-locations-db/app -type f -name '*.gz' -exec gzip -t {} + \

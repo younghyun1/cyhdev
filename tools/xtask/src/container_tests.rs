@@ -171,6 +171,24 @@ fn container_build_persists_expensive_package_caches() {
     );
 }
 
+/// The EU5 app keeps only gzip files, so compressing it with zstd first is
+/// wasted work at the slowest setting.
+#[test]
+fn frontend_compression_skips_zstd_for_the_gzip_only_eu5_app() {
+    let dockerfile = include_str!("../../../rust-be-template/Dockerfile");
+    let start = required_index(dockerfile, "FROM frontend-source AS frontend\n");
+    let frontend = &dockerfile[start..required_index(dockerfile, " AS host-release")];
+    let zstd_pass = frontend
+        .lines()
+        .zip(frontend.lines().skip(1))
+        .find(|(_, command)| command.contains("zstd --ultra -22"))
+        .map(|(selection, _)| selection)
+        .unwrap_or_default();
+    assert!(zstd_pass.contains("! -path './dist/eu5-locations-db/app/*'"));
+    assert!(!frontend.contains("gzip -9 -c \"$1\" > \"$1.gz\"; zstd"));
+    assert!(frontend.contains("-exec sh -c 'gzip -9 -c \"$1\" > \"$1.gz\"' _ {} \\;"));
+}
+
 fn locked_wasm_bindgen_version(lockfile: &str) -> Option<&str> {
     let mut lines = lockfile.lines();
     lines.find(|line| *line == "name = \"wasm-bindgen\"")?;
@@ -199,6 +217,19 @@ fn eu5_build_uses_integrity_checked_tools() -> Result<(), Box<dyn std::error::Er
         );
     }
     assert!(!stage.contains(".wasm-pack"));
+    // A new nightly changes the build toolchain argument; layers above it stay
+    // cached, so both tool installs must precede it.
+    let toolchain = required_index(stage, "ARG CYHDEV_BUILD_TOOLCHAIN=");
+    for install in [
+        "cargo install wasm-pack ",
+        "cargo install wasm-bindgen-cli ",
+    ] {
+        assert!(
+            required_index(stage, install) < toolchain,
+            "a new nightly would recompile: {install}"
+        );
+    }
+    assert!(toolchain < required_index(stage, "rustup toolchain install "));
     let pinned = stage
         .lines()
         .find_map(|line| line.strip_prefix("ARG WASM_BINDGEN_VERSION="))

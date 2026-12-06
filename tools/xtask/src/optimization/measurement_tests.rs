@@ -120,7 +120,9 @@ fn different_environment_binary_or_invalid_samples_cannot_pass_comparison() {
 #[test]
 fn rotation_puts_every_stage_in_every_position_once_per_three_rounds() {
     for position in 0..3 {
-        let mut seen: Vec<&str> = (0..3).map(|round| rounds::order(round)[position]).collect();
+        let mut seen: Vec<&str> = (0..3)
+            .map(|round| rounds::order(round)[position].name())
+            .collect();
         seen.sort_unstable();
         assert_eq!(seen, ["baseline", "bolt", "pgo"]);
     }

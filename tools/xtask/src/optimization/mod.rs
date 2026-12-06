@@ -22,7 +22,11 @@ mod nightly;
 #[cfg(test)]
 mod nightly_tests;
 mod process;
+#[cfg(test)]
+mod process_tests;
 mod rounds;
 mod state;
+#[cfg(test)]
+mod state_tests;
 #[cfg(test)]
 mod tests;

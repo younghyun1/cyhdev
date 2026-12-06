@@ -80,3 +80,20 @@ description = "Throwaway service-container login in a removed workflow, reachabl
 condition = "AND"
 paths = ['''\.github/workflows/validation\.yml$''']
 regexes = ['''^postgres$''']
+
+# libpq and most other drivers also accept the password as a URI query parameter. Such a
+# URI has no colon before the host, so the rule above cannot match it.
+[[rules]]
+id = "connection-string-query-password"
+description = "Password query parameter in a database or broker connection string"
+regex = '''(?i)\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?)://[^\s'"`]*[?&]password=([^&#\s'"`]+)'''
+secretGroup = 1
+keywords = ["postgres", "mysql", "mariadb", "mongodb", "redis", "amqp"]
+
+[[rules.allowlists]]
+description = "Redacted history and documentation placeholders"
+regexes = ['''(?i)^(?:REDACTED|password|passwd|pass|secret|changeme)$''']
+
+[[rules.allowlists]]
+description = "Connection URI parser test vectors, reviewed by file"
+paths = ['''tools/xtask/src/psql_connection\.rs$''']

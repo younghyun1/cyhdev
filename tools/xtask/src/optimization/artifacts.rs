@@ -6,7 +6,7 @@ use serde_json::json;
 
 use crate::{TaskError, TaskResult, run_command};
 
-use super::{container, files, process};
+use super::{container, files, process, state::Stage};
 
 pub(super) const BOLT_EXECUTABLE: &str = "/usr/lib/llvm-19/bin/llvm-bolt";
 
@@ -96,11 +96,11 @@ pub(super) fn profiles(run: &Path, kind: &str) -> TaskResult<Vec<String>> {
 pub(super) fn instrument_bolt(image: &str, run: &Path) -> TaskResult<()> {
     run_command(container::base(image, run)?.args([
         BOLT_EXECUTABLE,
-        "/optimize/pgo-rust-be-template",
+        &format!("/optimize/{}", Stage::Pgo.binary()),
         "-instrument",
         "-runtime-instrumentation-lib=libbolt_rt_instr.a",
         "-o",
-        "/optimize/bolt-instrumented-rust-be-template",
+        &format!("/optimize/{}", Stage::BoltInstrumented.binary()),
         &format!(
             "-instrumentation-file={}/raw/bolt/profile.fdata",
             run.display()
@@ -126,7 +126,7 @@ pub(super) fn optimize_bolt(image: &str, run: &Path, profiles: &[String]) -> Tas
     )?;
     run_command(container::base(image, run)?.args([
         BOLT_EXECUTABLE,
-        "/optimize/pgo-rust-be-template",
+        &format!("/optimize/{}", Stage::Pgo.binary()),
         "-o",
         "/optimize/bolt-unstripped",
         "-data=/optimize/bolt.fdata",
@@ -139,14 +139,14 @@ pub(super) fn optimize_bolt(image: &str, run: &Path, profiles: &[String]) -> Tas
     ]))?;
     files::copy(
         &run.join("bolt-unstripped"),
-        &run.join("bolt-rust-be-template"),
+        &run.join(Stage::Bolt.binary()),
     )?;
     run_command(container::base(image, run)?.args([
         "strip",
         "--strip-all",
-        "/optimize/bolt-rust-be-template",
+        &format!("/optimize/{}", Stage::Bolt.binary()),
     ]))?;
-    verify_elf(image, run, "bolt-rust-be-template", true)
+    verify_elf(image, run, Stage::Bolt.binary(), true)
 }
 
 pub(super) fn publish(root: &Path, run: &Path) -> TaskResult<()> {
@@ -159,9 +159,10 @@ pub(super) fn publish(root: &Path, run: &Path) -> TaskResult<()> {
             )));
         }
     }
+    // The accepted backend ships with the seed worker it was measured beside.
     for (source, name) in [
-        ("bolt-rust-be-template", "rust-be-template"),
-        ("pgo-minecraft-seed", "minecraft-seed"),
+        (Stage::Bolt.binary(), "rust-be-template"),
+        (Stage::Bolt.seed_binary(), "minecraft-seed"),
     ] {
         files::copy(&run.join(source), &dist.join(name))?;
     }

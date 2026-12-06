@@ -9,13 +9,15 @@ Use workspace Rust binaries for standalone automation. `xtask/src/main.rs` owns 
 - Commands resolve paths from the workspace root and use locked dependency inputs. Preserve argument forwarding, exit status, contextual errors, and root-relative invocation.
 - Register changed commands consistently in dispatch, help, tests, and `final-review/evidence.manifest` where applicable. `xtask/src/evidence_manifest.rs` validates that manifest; evidence receipts belong under ignored `target/`.
 - `xtask/src/test_database.rs` guards disposable database selection. Preserve these guards and redaction in `xtask/src/secret_scan/`. Secret scans cover the working tree and all Git refs; do not broaden fixture allowlists to conceal findings.
+- `kcna-snapshot-push` runs `rsync --delete-delay`, which removes remote files the snapshot does not contain. Keep the destination guard in `xtask/src/kcna_archive.rs`: the final directory must be `kcna_archive` unless `--any-directory` follows the destination, and a root, home, or parent directory is always refused.
+- A cancelled optimization campaign must leave nothing running: `optimization/process.rs` owns the SIGINT/SIGTERM guard and the driver's process group, and campaign containers start with `--init` so a proxied signal ends the compiler.
 - There is no CI. Every gate runs locally through `cargo xtask`; do not add hosted workflows.
 - `cargo xtask evidence` checks current registrations, source evidence, and passing JSON runtime reports; it does not establish the checkout identity of reports supplied separately. `final-review` removes prior runtime receipts before invoking their producers. The unit suite validates checked-in registrations and source paths without requiring ignored runtime reports.
 - `throughput/README.md` owns benchmark topology, calibration, environment digest, and threshold policy. Never replace failed thresholds with a debug-profile benchmark or invent hardware-independent limits.
 
 ## Verification
 
-Use `cargo test --locked --package xtask` for tooling changes and root `cargo xtask clippy` for the implementation gate. Formatting coverage in `cargo xtask fmt` includes the backend, xtask, and Minecraft seed worker; format/check other changed packages explicitly.
+Use `cargo test --locked --package xtask` for tooling changes and root `cargo xtask clippy` for the implementation gate. `cargo xtask fmt` checks every workspace package (`cargo fmt --all -- --check`), including the throughput harness, the optimization fixtures, and the browser demos; the vendored EU5 checkout is outside the workspace and is not formatted. `rust-toolchain.toml` lists `rustfmt`, so a toolchain installed from it can run the gate.
 
 No release builds: `cargo xtask throughput` always passes `--release`, even for calibration. `final-review` calls it; `wasm-build` uses `wasm-release`; `image` and `build.sh` optimize the backend. Run relevant safe gates individually and report deferred evidence. `cargo xtask image-smoke` selects the non-release Docker `smoke` target but still requires Docker and network access. Do not edit benchmark or release behavior just to make documentation verification pass.
 
