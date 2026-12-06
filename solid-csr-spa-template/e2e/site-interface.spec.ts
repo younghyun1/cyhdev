@@ -202,6 +202,26 @@ test.describe("appearance controls", () => {
     }
   });
 
+  test("a preset is the accent on a phone in light mode, and amber stays darkened", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await installApiMocks(page, "logged-out");
+    await page.goto("/");
+    await expect(page.locator("#mobile-navigation-trigger")).toBeVisible();
+    // With no preset the phone keeps the darker amber it uses for small text.
+    expect((await accentReport(page, false, "amber")).accent).toBe("#92400e");
+
+    for (const name of ["lagoon", "cobalt", "orchid", "graphite"]) {
+      await page.evaluate((value) => localStorage.setItem("accent", value), name);
+      await page.reload();
+      await expect(page.locator("html")).toHaveAttribute("data-accent", name);
+      await page.locator("#mobile-navigation-trigger").click();
+      await expect(page.locator(`.accent-swatch[data-swatch="${name}"]`)).toBeVisible();
+      const report = await accentReport(page, false, name);
+      expect(report.swatch, `${name} swatch`).toBe(report.accent);
+      expect(report.lowest, `${name} contrast`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
   test("a typed RGB value becomes the accent, persists, and can be reselected", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await installApiMocks(page, "logged-out");
@@ -311,6 +331,20 @@ test.describe("appearance controls", () => {
     const field = dialog.getByRole("textbox", { name: "RGB value" });
     await field.fill("255, 255, 0");
     await expect(dialog.locator(".accent-custom-note")).toBeVisible();
+    // The phone's darker amber must not outrank the visitor's own color.
+    const tokens = () =>
+      page.locator("html").evaluate((root) => {
+        root.classList.remove("dark");
+        const styles = getComputedStyle(root);
+        return {
+          accent: styles.getPropertyValue("--accent").trim(),
+          custom: styles.getPropertyValue("--custom-accent-light").trim(),
+        };
+      });
+    await expect.poll(async () => (await tokens()).custom).toMatch(/^#[0-9a-f]{6}$/);
+    const applied = await tokens();
+    expect(applied.accent).toBe(applied.custom);
+    expect(applied.accent).not.toBe("#92400e");
     const box = await field.boundingBox();
     expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(320);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);

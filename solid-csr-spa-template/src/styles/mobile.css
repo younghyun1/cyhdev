@@ -1,6 +1,12 @@
 @media (max-width: 767px) {
   html:root:not(.dark) {
     --ink-faint: #655d53;
+  }
+
+  /* The default amber is darkened for small text on phones. A preset or the
+     visitor's own color already clears the contrast floor, and this selector
+     would outrank it, so the override applies only when no accent is chosen. */
+  html:root:not(.dark):not([data-accent]) {
     --accent: #92400e;
   }
 
