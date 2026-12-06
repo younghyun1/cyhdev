@@ -178,7 +178,7 @@ impl RtcSession {
         attempt.participant_id = Some(participant_id);
 
         let (rtc_signal_tx, rtc_signal_rx) = mpsc::channel::<RtcServerSignal>(RTC_SIGNAL_QUEUE);
-        self.spawn_signal_relay(rtc_signal_rx);
+        self.spawn_signal_relay(rtc_signal_rx, Arc::downgrade(&attempt.room));
 
         let peer = RtcPeer::new(
             RtcPeerIdentity {

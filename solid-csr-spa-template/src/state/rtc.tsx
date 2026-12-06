@@ -94,6 +94,8 @@ const FATAL_RTC_ERROR_CODES = new Set([
   // Another connection with the same identity is in the call: a second tab of
   // one account, or another guest behind the same address.
   "already_in_call",
+  // The SFU could not fit an offer or answer into a signaling frame.
+  "sdp_too_large",
 ]);
 
 function callStateOf(phase: CallPhase): CallState {
@@ -275,15 +277,26 @@ export const RtcProvider: ParentComponent = (props) => {
   const answerOffer = async (sdp: string) => {
     const peer = activePeer();
     if (!peer) return;
+    let answer: RTCSessionDescriptionInit;
     try {
       await peer.setRemoteDescription({ type: "offer", sdp });
-      const answer = await peer.createAnswer();
+      answer = await peer.createAnswer();
       await peer.setLocalDescription(answer);
-      if (activePeer() !== peer) return;
-      sendRtc({ kind: "answer", sdp: answer.sdp ?? "" });
     } catch (err) {
       console.error("Failed to answer SFU renegotiation offer:", err);
+      return;
     }
+    if (activePeer() !== peer) return;
+    let sent = false;
+    try {
+      sent = sendRtc({ kind: "answer", sdp: answer.sdp ?? "" });
+    } catch (err) {
+      // The binary encoder refuses an answer that does not fit a frame.
+      console.error("Failed to send the answer to an SFU offer:", err);
+    }
+    // An answer that cannot be sent stalls negotiation for good: the SFU
+    // would re-offer and get the same answer. End the call instead.
+    if (!sent) end(t("call.connection_failed"));
   };
 
   const handleRtcSignal = async (signal: RtcServerSignal) => {

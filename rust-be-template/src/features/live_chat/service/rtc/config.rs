@@ -6,11 +6,23 @@ use tracing::warn;
 /// Default upper bound on simultaneous participants in a single room call.
 const DEFAULT_RTC_MAX_PARTICIPANTS: usize = 16;
 
+/// Largest room the signaling protocol can carry.
+///
+/// The SFU offers a subscriber two media sections for every other
+/// participant, and the whole offer travels as one length-prefixed string of
+/// at most 65,534 bytes. Each further participant adds about 2.6 KB, mostly
+/// the stream and track ids repeated on every `ssrc` line, so the offer for a
+/// 24-person room is about 63 KB and the one for 25 no longer fits. The
+/// browser's answer is about half the offer. `sdp_size_tests` measures this
+/// and fails if the offer for this many participants stops fitting.
+pub const MAX_ROOM_PARTICIPANTS: usize = 24;
+
 /// Validated maximum number of participants allowed in one room call. Used to
 /// range-check the `RTC_MAX_PARTICIPANTS` env value at parse time; the validated
-/// inner value is stored as a plain `usize` on [`RtcConfig`].
+/// inner value is stored as a plain `usize` on [`RtcConfig`]. The upper bound
+/// is [`MAX_ROOM_PARTICIPANTS`]; a unit test keeps the two equal.
 #[nutype(
-    validate(greater_or_equal = 1, less_or_equal = 64),
+    validate(greater_or_equal = 1, less_or_equal = 24),
     derive(Debug, Clone, Copy, PartialEq, Eq)
 )]
 pub struct MaxParticipants(usize);
@@ -33,7 +45,7 @@ pub struct RtcConfig {
     pub public_ip: String,
     /// First UDP port in the per-peer ICE/media port range.
     pub udp_port_start: u16,
-    /// Maximum participants per room call (validated to `1..=64`).
+    /// Maximum participants per room call (validated to `1..=24`).
     pub max_participants: usize,
     /// Optional TURN relay fallback.
     pub turn: Option<TurnConfig>,
@@ -57,12 +69,10 @@ impl RtcConfig {
             })
             .unwrap_or(false);
 
-        let max_participants = std::env::var("RTC_MAX_PARTICIPANTS")
-            .ok()
-            .and_then(|value| value.trim().parse::<usize>().ok())
-            .and_then(|value| MaxParticipants::try_new(value).ok())
-            .map(MaxParticipants::into_inner)
-            .unwrap_or(DEFAULT_RTC_MAX_PARTICIPANTS);
+        let max_participants = match std::env::var("RTC_MAX_PARTICIPANTS") {
+            Ok(value) => max_participants_from(&value),
+            Err(_) => DEFAULT_RTC_MAX_PARTICIPANTS,
+        };
 
         let turn = match (
             std::env::var("RTC_TURN_URL").ok(),
@@ -129,6 +139,29 @@ impl RtcConfig {
     }
 }
 
+/// The configured participant cap, or the default when the value is not a
+/// number in the accepted range. A rejected value is logged: silently using
+/// the default would hide that a larger room was asked for and refused.
+fn max_participants_from(value: &str) -> usize {
+    let accepted = value
+        .trim()
+        .parse::<usize>()
+        .ok()
+        .and_then(|value| MaxParticipants::try_new(value).ok());
+    match accepted {
+        Some(accepted) => accepted.into_inner(),
+        None => {
+            warn!(
+                value,
+                max = MAX_ROOM_PARTICIPANTS,
+                default = DEFAULT_RTC_MAX_PARTICIPANTS,
+                "RTC_MAX_PARTICIPANTS is not a number from 1 to the maximum; using the default"
+            );
+            DEFAULT_RTC_MAX_PARTICIPANTS
+        }
+    }
+}
+
 /// Whether a contiguous range starting at `start` has `port_count` valid ports.
 fn udp_port_range_fits(start: u16, port_count: usize) -> bool {
     let end_exclusive = usize::from(start).saturating_add(port_count);
@@ -137,18 +170,33 @@ fn udp_port_range_fits(start: u16, port_count: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{MaxParticipants, udp_port_range_fits};
+    use super::{
+        DEFAULT_RTC_MAX_PARTICIPANTS, MAX_ROOM_PARTICIPANTS, MaxParticipants,
+        max_participants_from, udp_port_range_fits,
+    };
 
     #[test]
     fn participant_limit_preserves_inclusive_bounds() {
-        for limit in [1, 64] {
+        for limit in [1, MAX_ROOM_PARTICIPANTS] {
             assert_eq!(
                 MaxParticipants::try_new(limit).map(MaxParticipants::into_inner),
                 Ok(limit)
             );
         }
-        for limit in [0, 65, usize::MAX] {
+        for limit in [0, MAX_ROOM_PARTICIPANTS + 1, 64, usize::MAX] {
             assert!(MaxParticipants::try_new(limit).is_err());
+        }
+    }
+
+    #[test]
+    fn a_cap_outside_the_range_falls_back_to_the_default() {
+        assert_eq!(max_participants_from(" 8 "), 8);
+        assert_eq!(max_participants_from("24"), MAX_ROOM_PARTICIPANTS);
+        for rejected in ["0", "25", "64", "many", ""] {
+            assert_eq!(
+                max_participants_from(rejected),
+                DEFAULT_RTC_MAX_PARTICIPANTS
+            );
         }
     }
 

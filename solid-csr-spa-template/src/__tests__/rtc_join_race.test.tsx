@@ -30,6 +30,7 @@ const harness = vi.hoisted(() => ({
   resolveMedia: null as ((stream: MediaStream) => void) | null,
   deferOffer: false,
   rejectAnswer: false,
+  refuseAnswerFrames: false,
   peers: [] as FakePeer[],
 }));
 
@@ -41,7 +42,9 @@ vi.mock("../state/live_chat_socket", async () => {
     connectionState,
     isBinary: () => false,
     send: (frame: ArrayBuffer | string) => {
-      harness.frames.push(typeof frame === "string" ? frame : "binary");
+      const text = typeof frame === "string" ? frame : "binary";
+      if (harness.refuseAnswerFrames && text.includes('"answer"')) return false;
+      harness.frames.push(text);
       return true;
     },
     acquire: () => () => undefined,
@@ -80,6 +83,7 @@ vi.mock("../services/rtc", async (importOriginal) => {
             peer.resolveOffer = () => resolve(offer);
           }),
         setLocalDescription: () => Promise.resolve(),
+        createAnswer: () => Promise.resolve({ type: "answer" as const, sdp: "v=0" }),
         setRemoteDescription: () =>
           harness.rejectAnswer
             ? Promise.reject(new Error("answer rejected"))
@@ -191,6 +195,7 @@ beforeEach(() => {
   harness.resolveMedia = null;
   harness.deferOffer = false;
   harness.rejectAnswer = false;
+  harness.refuseAnswerFrames = false;
   harness.setConnectionState?.("open");
   flush();
 });
@@ -356,6 +361,29 @@ describe("call lifecycle", () => {
 
     expectReleased(rtc, tracks);
     expect(rtc.callError()).toBe("You are already in this call from another tab or device.");
+  });
+
+  it("answers an SFU offer and stays in the call", async () => {
+    const rtc = renderRtc();
+    await connect(rtc);
+
+    harness.emit?.({ type: "rtc", kind: "offer", sdp: "v=0" });
+    await settle();
+
+    expect(framesOfKind("answer")).toHaveLength(1);
+    expect(rtc.callState()).toBe("in_call");
+  });
+
+  it("ends the call when its answer to an SFU offer cannot be sent", async () => {
+    harness.refuseAnswerFrames = true;
+    const rtc = renderRtc();
+    const tracks = await connect(rtc);
+
+    harness.emit?.({ type: "rtc", kind: "offer", sdp: "v=0" });
+    await settle();
+
+    expectReleased(rtc, tracks);
+    expect(rtc.callError()).not.toBeNull();
   });
 
   it("keeps the call on an error that is not fatal", async () => {

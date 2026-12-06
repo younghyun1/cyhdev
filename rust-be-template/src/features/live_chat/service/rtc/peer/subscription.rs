@@ -13,11 +13,12 @@ use tracing::warn;
 use webrtc::media_stream::track_local::TrackLocal;
 use webrtc::media_stream::track_local::static_rtp::TrackLocalStaticRTP;
 
+use super::super::config::MAX_ROOM_PARTICIPANTS;
 use super::super::publication::{RtcPublication, spawn_rtp_forward};
 use super::RtcPeer;
 
-// The configured room admits at most 64 participants, each publishing audio and video.
-const MAX_SUBSCRIPTIONS: usize = 128;
+/// A room admits at most [`MAX_ROOM_PARTICIPANTS`], each publishing audio and video.
+const MAX_SUBSCRIPTIONS: usize = 2 * MAX_ROOM_PARTICIPANTS;
 
 /// A subscriber-local track waiting for its negotiation answer before forwarding starts.
 pub(super) struct PendingSubscription {
