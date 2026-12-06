@@ -1,6 +1,7 @@
 import { ApiContractError, type MinecraftSeedTileQuery } from "../generated";
 import { decodeSeedTileBinary, SEED_TILE_CONTENT_TYPE, SEED_TILE_MAX_BYTES } from "../components/minecraft/seedTileBinary";
 import { decodeSeedTilePng, SEED_PNG_MAX_BYTES } from "../components/minecraft/seedTilePng";
+import type { SeedTileFailure } from "../components/minecraft/seedTiles";
 import { apiFetch } from "./api";
 
 /** Binary success has a bounded decoder; errors retain the ordinary HTTP status contract. */
@@ -12,9 +13,16 @@ export async function readSeedTilePng(query: MinecraftSeedTileQuery, signal: Abo
   return decodeSeedTilePng(await readSeedBytes(query, signal, "/api/minecraft/map/seed-tile.png", "image/png", SEED_PNG_MAX_BYTES), signal);
 }
 
+/** Keep the server's whole-second `Retry-After` so the tile store can pause for exactly that long. */
+function seedTileFailure(response: Response): SeedTileFailure {
+  const header = response.headers.get("retry-after"), seconds = header !== null && /^\d{1,6}$/.test(header.trim()) ? Number(header.trim()) : null;
+  const failure = new ApiContractError(response.status, "Seed map is temporarily unavailable.");
+  return seconds === null ? failure : Object.assign(failure, { retryAfterMs: seconds * 1000 });
+}
+
 async function readSeedBytes(query: MinecraftSeedTileQuery, signal: AbortSignal, endpoint: string, contentType: string, limit: number) {
   const response = await apiFetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json", Accept: contentType }, body: JSON.stringify(query), signal });
-  if (!response.ok) { await response.body?.cancel(); throw new ApiContractError(response.status, "Seed map is temporarily unavailable."); }
+  if (!response.ok) { await response.body?.cancel(); throw seedTileFailure(response); }
   if (response.headers.get("content-type")?.split(";")[0]?.trim() !== contentType || !response.body) { await response.body?.cancel(); throw new Error("Invalid seed tile response."); }
   // Fetch already decoded HTTP content encoding; this fixed buffer bounds decompressed bytes and chunk overhead.
   const reader = response.body.getReader(), bytes = new Uint8Array(limit); let size = 0;

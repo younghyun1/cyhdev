@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MinecraftSeedTile, MinecraftSeedTileQuery } from "../generated";
 import { ApiContractError } from "../generated";
-import { createSeedTiles, decodeSeedTile, seedTileOrigin, seedCacheBudget, SEED_MAX_TILES, type SeedTiles } from "../components/minecraft/seedTiles";
+import { createSeedTiles, decodeSeedTile, seedRetryHint, seedTileOrigin, seedCacheBudget, SEED_MAX_TILES, type SeedTiles } from "../components/minecraft/seedTiles";
 import { alphaBoundary, decodeAlphaEdge, minimumMapZoom, nativeTerrainZoom, packedAlphaAt } from "../components/minecraft/seedTileLayer";
 
 const query: MinecraftSeedTileQuery = { world: "minecraft:overworld", tile_x: -1, tile_z: 0, level: 0, y: 64 };
@@ -157,13 +157,58 @@ describe("continuous seed tile cache", () => {
     expect(draw.mock.lastCall?.[0]).toBeNull(); expect(store.stats().entries).toBe(0);
   });
 
-  it("retries overload with backoff while permanent client errors remain stopped", async () => {
+  it("retries overload after the service pause while permanent client errors remain stopped", async () => {
     const { store, read } = setup(); read.mockRejectedValueOnce(new ApiContractError(429, "Busy"));
-    store.subscribe(query, () => undefined, () => 0); await tick(1999); expect(read).toHaveBeenCalledTimes(1);
+    store.subscribe(query, () => undefined, () => 0); await tick(999); expect(read).toHaveBeenCalledTimes(1);
     await tick(1); expect(read).toHaveBeenCalledTimes(2);
     read.mockRejectedValue(new ApiContractError(400, "Invalid"));
     store.subscribe({ ...query, tile_x: 0 }, () => undefined, () => 0); await tick(3000);
     expect(read).toHaveBeenCalledTimes(3);
+  });
+
+  it("pauses every target after one busy reply and resumes them together", async () => {
+    const { store, read } = setup(), drawn = new Set<number>();
+    read.mockRejectedValueOnce(new ApiContractError(429, "Busy"));
+    for (let x = 0; x < 8; ++x) store.subscribe({ ...query, tile_x: x }, tile => { if (tile) drawn.add(x); }, () => x);
+    // The first four were already in flight; nothing else is sent while the service is busy.
+    await tick(999); expect(read).toHaveBeenCalledTimes(4); expect(drawn.size).toBe(3);
+    await tick(1); await tick();
+    expect(drawn.size).toBe(8); expect(read).toHaveBeenCalledTimes(9);
+    // The tile that met the busy reply was charged no attempt: a later transient failure starts at two seconds.
+    read.mockRejectedValueOnce(new Error("Network")); store.invalidate(); await tick();
+    expect(read).toHaveBeenCalledTimes(17);
+    await tick(1999); expect(read).toHaveBeenCalledTimes(17);
+    await tick(1); expect(read).toHaveBeenCalledTimes(18);
+  });
+
+  it("honours a bounded retry hint and lengthens the pause while the service stays unavailable", async () => {
+    expect([undefined, "2", Number.NaN, 0, 1500, 60_000].map(seedRetryHint)).toEqual([1000, 1000, 1000, 1000, 1500, 5000]);
+    const { store, read } = setup();
+    read.mockRejectedValue(Object.assign(new ApiContractError(503, "Unavailable"), { retryAfterMs: 2000 }));
+    for (let x = 0; x < 6; ++x) store.subscribe({ ...query, tile_x: x }, () => undefined, () => x);
+    await tick(1999); expect(read).toHaveBeenCalledTimes(4);
+    // Each further failed round doubles the pause up to five seconds, four requests at a time.
+    await tick(1); expect(read).toHaveBeenCalledTimes(8);
+    await tick(3999); expect(read).toHaveBeenCalledTimes(8);
+    await tick(1); expect(read).toHaveBeenCalledTimes(12);
+    await tick(4999); expect(read).toHaveBeenCalledTimes(12);
+    await tick(1); expect(read).toHaveBeenCalledTimes(16);
+    // One success ends the streak; the next busy reply waits only for its own hint again.
+    read.mockImplementation(async q => reply(q)); await tick(5000); await tick();
+    expect(store.stats().entries).toBe(6);
+    read.mockRejectedValueOnce(Object.assign(new ApiContractError(429, "Busy"), { retryAfterMs: 1000 }));
+    const calls = read.mock.calls.length;
+    store.subscribe({ ...query, tile_x: 9 }, () => undefined, () => 0);
+    await tick(999); expect(read).toHaveBeenCalledTimes(calls + 1);
+    await tick(1); expect(read).toHaveBeenCalledTimes(calls + 2);
+  });
+
+  it("leaves the pause when the map context changes", async () => {
+    const { store, read } = setup(); read.mockRejectedValueOnce(Object.assign(new ApiContractError(429, "Busy"), { retryAfterMs: 5000 }));
+    store.subscribe(query, () => undefined, () => 0); await tick(); expect(read).toHaveBeenCalledTimes(1);
+    store.configure("minecraft:the_nether", 64, true);
+    store.subscribe({ ...query, world: "minecraft:the_nether" }, () => undefined, () => 0); await tick();
+    expect(read).toHaveBeenCalledTimes(2);
   });
 
   it("bounds cache allocations across long pans", async () => {
