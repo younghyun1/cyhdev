@@ -47,7 +47,7 @@ import Eu5LocationsDb, {
   sameEu5HostSettings,
   withEu5ViewStateParam,
 } from "../pages/eu5_locations_db";
-import { setAuthenticated } from "../state/auth";
+import { sessionAnonymous } from "../state/auth";
 import { setLocaleSignal, setTexts } from "../state/i18n";
 import { setMotionSignal } from "../state/motion";
 import { setTheme } from "../state/theme";
@@ -75,7 +75,7 @@ const send = (target: Window, data: unknown, origin = "null"): void => {
 
 describe("EU5 Locations DB page", () => {
   beforeEach(() => {
-    setAuthenticated(false);
+    sessionAnonymous();
     setLocaleSignal("en-US");
     setTexts(EN_US_DEFAULT_TEXTS);
     setTheme("light");

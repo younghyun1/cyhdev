@@ -2,11 +2,7 @@ import { Show, createSignal, onCleanup } from "solid-js";
 import { useNavigate } from "@solidjs/router";
 import type { DeleteAccountResponse } from "../../generated";
 import { authApi } from "../../services/all_api";
-import {
-  setAuthenticated,
-  setSuperuser,
-  setUser,
-} from "../../state/auth";
+import { sessionAnonymous, sessionLeaving } from "../../state/auth";
 import { locale, t, tx } from "../../state/i18n";
 import { isolateAuto } from "../admin/operations/operationsFormat";
 import { pageStyles } from "../../styles/pageStyles";
@@ -36,9 +32,7 @@ export default function AccountDeletionPanel() {
   let redirectTimer: ReturnType<typeof setTimeout> | undefined;
 
   const clearAuthAndLeave = () => {
-    setUser(null);
-    setSuperuser(false);
-    setAuthenticated(false);
+    sessionAnonymous();
     navigate("/", { replace: true });
   };
 
@@ -62,8 +56,8 @@ export default function AccountDeletionPanel() {
       }
       setReceipt(response.data);
       setConfirmed(false);
-      setUser(null);
-      setSuperuser(false);
+      // The account is gone but this guarded page must stay for the receipt.
+      sessionLeaving();
       redirectTimer = setTimeout(clearAuthAndLeave, REDIRECT_DELAY_MS);
     } catch (caught: unknown) {
       setError(

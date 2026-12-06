@@ -4,8 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useArchiveAccess } from "../components/kcna_archive/access";
 import { withArchiveAccess } from "../components/kcna_archive/RequireArchiveAccess";
-import { setAuthenticated, setSuperuser, setUser } from "../state/auth";
+import { sessionAnonymous, sessionReset } from "../state/auth";
 import { archiveAccess, NO_ARCHIVE_ACCESS, setArchiveAccess } from "../state/kcna_archive_access";
+import { signIn } from "./session_fixture";
 
 // The real page reads the router; the guard only needs to mount something in its place.
 vi.mock("../errors/404", () => ({ default: () => <p data-testid="not-found">Not found</p> }));
@@ -29,9 +30,7 @@ const shown = async (Guarded: typeof Reading): Promise<string[]> => {
 };
 
 beforeEach(() => {
-  setAuthenticated(false);
-  setSuperuser(false);
-  setUser(null);
+  sessionAnonymous();
   setArchiveAccess(NO_ARCHIVE_ACCESS);
 });
 
@@ -42,10 +41,10 @@ afterEach(() => {
 
 describe("archive route guard", () => {
   it("shows nothing while the session or the server's answer is unknown", async () => {
-    setAuthenticated(null);
+    sessionReset();
     expect(await shown(Reading)).toEqual([]);
     cleanup();
-    setAuthenticated(true);
+    signIn();
     setArchiveAccess(null);
     expect(await shown(Reading)).toEqual([]);
   });
@@ -57,12 +56,12 @@ describe("archive route guard", () => {
   });
 
   it("answers a member who is not listed with Not Found", async () => {
-    setAuthenticated(true);
+    signIn();
     expect(await shown(Reading)).toEqual(["not-found"]);
   });
 
   it("lets a listed member read but not manage", async () => {
-    setAuthenticated(true);
+    signIn();
     setArchiveAccess({ canRead: true, adminOnly: false });
     expect(await shown(Reading)).toEqual(["archive-page"]);
     cleanup();
@@ -70,8 +69,7 @@ describe("archive route guard", () => {
   });
 
   it("lets a superuser read and manage", async () => {
-    setAuthenticated(true);
-    setSuperuser(true);
+    signIn("superuser");
     setArchiveAccess({ canRead: true, adminOnly: true });
     expect(await shown(Reading)).toEqual(["archive-page"]);
     cleanup();
@@ -114,12 +112,12 @@ describe("archive access follows the session", () => {
       useArchiveAccess();
       return dispose;
     });
-    setAuthenticated(true);
+    signIn();
     await settle();
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(archiveAccess()).toEqual({ canRead: true, adminOnly: false });
 
-    setAuthenticated(false);
+    sessionAnonymous();
     await settle();
     expect(archiveAccess()).toEqual(NO_ARCHIVE_ACCESS);
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -132,7 +130,7 @@ describe("archive access follows the session", () => {
       useArchiveAccess();
       return dispose;
     });
-    setAuthenticated(true);
+    signIn();
     await settle();
     expect(archiveAccess()).toEqual(NO_ARCHIVE_ACCESS);
     dispose();

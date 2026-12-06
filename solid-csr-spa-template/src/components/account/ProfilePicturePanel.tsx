@@ -11,7 +11,7 @@ import type {
 } from "../../generated";
 import { authApi, userApi } from "../../services/all_api";
 import { uploadWithProgress } from "../../services/upload_with_progress";
-import { setUser, user } from "../../state/auth";
+import { sessionUserUpdated, user } from "../../state/auth";
 import { t } from "../../state/i18n";
 import { pageStyles } from "../../styles/pageStyles";
 import ProfilePictureHistory from "./ProfilePictureHistory";
@@ -81,7 +81,7 @@ export default function ProfilePicturePanel() {
           historyResponse.data.maximum_profile_pictures,
         ),
       );
-      setUser(meResponse.data);
+      sessionUserUpdated(meResponse.data);
       setProfilePictureUrl(
         meResponse.data.user_profile_picture?.user_profile_picture_link ?? null,
       );

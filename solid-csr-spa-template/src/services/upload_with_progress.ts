@@ -1,5 +1,9 @@
 import { ApiContractError, type ApiResponse } from "../generated";
-import { apiUrl, handleUnauthorizedResponse } from "./api";
+import {
+  apiUrl,
+  handleAdminForbiddenResponse,
+  handleUnauthorizedResponse,
+} from "./api";
 
 type UploadRequest = {
   readonly url: string;
@@ -35,9 +39,10 @@ export function uploadWithProgress<T>({
     };
 
     xhr.onload = () => {
-      if (xhr.status === 401 || xhr.status === 403) {
-        handleUnauthorizedResponse();
-      }
+      // The same reading as apiFetch: only a missing session ends the
+      // session. A refusal is about this request, not about who is signed in.
+      if (xhr.status === 401) handleUnauthorizedResponse();
+      else if (xhr.status === 403) handleAdminForbiddenResponse(url);
       if (xhr.status < 200 || xhr.status >= 300) {
         reject(new ApiContractError(xhr.status, xhr.responseText));
         return;

@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Minecraft from "../pages/minecraft";
 import MinecraftControls from "../components/minecraft/MinecraftControls";
 import { contractApi } from "../services/account_api";
-import { setAuthenticated, setSuperuser } from "../state/auth";
+import { sessionAnonymous } from "../state/auth";
+import { signIn } from "./session_fixture";
 import { EN_US_DEFAULT_TEXTS } from "../i18n/defaults/en-us";
 import { setLocaleSignal, setTexts } from "../state/i18n";
 
@@ -12,8 +13,7 @@ vi.mock("../services/account_api", () => ({ contractApi: { minecraftStatus: tran
 
 describe("Minecraft controls", () => {
   beforeEach(() => {
-    setAuthenticated(false);
-    setSuperuser(false);
+    sessionAnonymous();
     setLocaleSignal("en-US");
     setTexts(EN_US_DEFAULT_TEXTS);
     transport.status.mockReset().mockResolvedValue({ data: { players: [{ id: "00000000-0000-4000-8000-000000000001", name: "Alex", map_hidden: false }], whitelist: [], whitelist_enabled: true } });
@@ -28,8 +28,7 @@ describe("Minecraft controls", () => {
   });
 
   it("keeps the public map free of controls even for superusers", () => {
-    setAuthenticated(true);
-    setSuperuser(true);
+    signIn("superuser");
     render(() => <Minecraft />);
     expect(screen.queryByRole("button", { name: "Server controls" })).toBeNull();
     expect(contractApi.minecraftStatus).not.toHaveBeenCalled();

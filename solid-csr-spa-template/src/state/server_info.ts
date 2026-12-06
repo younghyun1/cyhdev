@@ -26,21 +26,37 @@ const sanitize = (value?: string | null): string | undefined => {
   return trimmed.length > 0 ? trimmed : undefined;
 };
 
-export const [serverBuildInfo, setServerBuildInfo] =
-  createSignal<ServerBuildInfo>(readCachedServerBuildInfo());
+// The value last written. Every API response reports the same build, so the
+// comparison below runs against this plain variable and the signal, with its
+// readers and the storage write, is touched only when a value changes.
+let latest: ServerBuildInfo = readCachedServerBuildInfo();
 
-export const updateServerBuildInfo = (partial: Partial<ServerBuildInfo>) => {
-  setServerBuildInfo((prev) => {
-    const next: ServerBuildInfo = {
-      built_time: sanitize(partial.built_time) ?? prev.built_time,
-      name: sanitize(partial.name) ?? prev.name,
-      rust_version: sanitize(partial.rust_version) ?? prev.rust_version,
-    };
-    try {
-      window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // ignore storage errors
-    }
-    return next;
-  });
+const [serverBuildInfo, setServerBuildInfo] =
+  createSignal<ServerBuildInfo>(latest);
+
+export { serverBuildInfo };
+
+/** Merges the non-empty fields of `partial` into the known build info. */
+export const updateServerBuildInfo = (
+  partial: Partial<ServerBuildInfo>,
+): void => {
+  const next: ServerBuildInfo = {
+    built_time: sanitize(partial.built_time) ?? latest.built_time,
+    name: sanitize(partial.name) ?? latest.name,
+    rust_version: sanitize(partial.rust_version) ?? latest.rust_version,
+  };
+  if (
+    next.built_time === latest.built_time &&
+    next.name === latest.name &&
+    next.rust_version === latest.rust_version
+  ) {
+    return;
+  }
+  latest = next;
+  setServerBuildInfo(next);
+  try {
+    window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Storage may be full or disabled; the footer still has the value.
+  }
 };

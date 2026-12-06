@@ -13,7 +13,7 @@ The application uses stable Solid 2, not Solid 1 or React semantics. `package.js
 
 ## API ownership
 
-`src/services/api.ts` owns `apiFetch`, cookie credentials, build headers, and unauthorized-session handling. Feature wrappers in `src/services/contracts/` adapt generated clients. Preserve progress-aware upload behavior in `src/services/upload_with_progress.ts`. `VITE_API_URL` defaults to same-origin; Vite does not configure a backend proxy.
+`src/services/api.ts` owns `apiFetch`, cookie credentials, build headers, and unauthorized-session handling. `src/state/auth.ts` owns the session as one value that changes only through its named transitions, and `src/services/session.ts` asks the server who is signed in; see [browser authentication](../docs/design/fe/browser-authentication.md). Feature wrappers in `src/services/contracts/` adapt generated clients. Preserve progress-aware upload behavior in `src/services/upload_with_progress.ts`. `VITE_API_URL` defaults to same-origin; Vite does not configure a backend proxy.
 
 Read [API contracts](../docs/design/fe/api-contracts.md) before adding HTTP calls. `src/generated/` is generated from Rust OpenAPI and must not be edited manually or shadowed with handwritten HTTP DTOs. Update the backend source and run the root generation command in backend instructions. Persistent/binary protocols such as chat and RTC retain their explicitly typed protocol modules.
 

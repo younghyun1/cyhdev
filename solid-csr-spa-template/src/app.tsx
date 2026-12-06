@@ -9,10 +9,8 @@ import TopBar from "./components/TopBar";
 import BottomBar from "./components/BottomBar";
 import CommandPaletteHost from "./components/CommandPaletteHost";
 import { theme, applyTheme } from "./state/theme";
-import { authApi } from "./services/all_api";
-import { fetchServerBuildInfo } from "./services/api";
-import { setAuthenticated, setSuperuser, setUser } from "./state/auth";
-import { updateServerBuildInfo } from "./state/server_info";
+import { hydrateSession } from "./services/session";
+import { sessionAnonymous } from "./state/auth";
 import { applyLocale, loadUiTextBundle, locale, t } from "./state/i18n";
 import { LiveChatSocketProvider } from "./state/live_chat_socket";
 import { RtcProvider } from "./state/rtc";
@@ -22,58 +20,12 @@ import { useArchiveAccess } from "./components/kcna_archive/access";
 const App: ParentComponent = (props) => {
   useSiteBarMeasurements();
   useArchiveAccess();
-  const bootstrap = async () => {
+  onSettled(() => {
     applyLocale(locale());
     void loadUiTextBundle(locale());
-
-    fetchServerBuildInfo()
-      .then((info) => {
-        updateServerBuildInfo({
-          built_time: info.build_time,
-          name: info.axum_version,
-          rust_version: info.rust_version,
-        });
-      })
-      .catch(() => {
-        // Non-fatal; header-based updates can still populate build info.
-      });
-    try {
-      const resp = await authApi.me();
-      if (resp?.success && resp.data) {
-        const hasUser = !!resp.data.user_info?.user_id;
-        setAuthenticated(hasUser);
-        setUser(hasUser ? resp.data : null);
-
-        // Save backend build info from response without clobbering header-based info
-        updateServerBuildInfo({
-          built_time: resp.data.build_time,
-          name: resp.data.axum_version,
-          rust_version: resp.data.rust_version,
-        });
-
-        if (hasUser) {
-          try {
-            const superuserResp = await authApi.isSuperuser();
-            setSuperuser(!!superuserResp.data?.is_superuser);
-          } catch {
-            setSuperuser(false);
-          }
-        } else {
-          setSuperuser(false);
-        }
-      } else {
-        setAuthenticated(false);
-        setUser(null);
-        setSuperuser(false);
-      }
-    } catch {
-      setAuthenticated(false);
-      setUser(null);
-      setSuperuser(false);
-    }
-  };
-  onSettled(() => {
-    void bootstrap();
+    // An unanswered first question reads as signed out; guarded pages then
+    // send the visitor to the login form instead of waiting forever.
+    hydrateSession().catch(() => sessionAnonymous());
   });
   createEffect(
     () => theme(),

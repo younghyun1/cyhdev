@@ -1,12 +1,6 @@
 import { Show, createEffect, createSignal, onCleanup } from "solid-js";
 import { useLocation } from "@solidjs/router";
-import {
-  isAuthenticated,
-  setSuperuser,
-  user,
-  setAuthenticated,
-  setUser,
-} from "../state/auth";
+import { isAuthenticated, sessionAnonymous, user } from "../state/auth";
 import { authApi } from "../services/all_api";
 import { pageStyles } from "../styles/pageStyles";
 import LanguageSelect from "./LanguageSelect";
@@ -71,9 +65,7 @@ const TopBar = () => {
     } catch {
       // Local authority must still be cleared if the session is already gone.
     }
-    setAuthenticated(false);
-    setUser(null);
-    setSuperuser(false);
+    sessionAnonymous();
     setMenuOpen(false);
     setSidebarOpen(false);
   };

@@ -2,7 +2,7 @@ import { Show, createEffect, createSignal, onSettled, untrack } from "solid-js";
 import { ApiContractError } from "../../generated";
 import type { IsoCountry, IsoCountrySubdivision, IsoLanguage } from "../../generated";
 import { authApi, dropdownApi } from "../../services/all_api";
-import { setUser, user } from "../../state/auth";
+import { sessionUserUpdated, user } from "../../state/auth";
 import { t } from "../../state/i18n";
 import { pageStyles } from "../../styles/pageStyles";
 import ProfileFieldError from "./ProfileFieldError";
@@ -147,8 +147,8 @@ export default function ProfileSummaryPanel() {
       setLanguage(updated.user_language);
       setSubdivision(updated.user_subdivision ?? null);
       const current = user();
-      if (current?.user_info) {
-        setUser({
+      if (current) {
+        sessionUserUpdated({
           ...current,
           user_info: {
             ...current.user_info,

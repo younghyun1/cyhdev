@@ -2,7 +2,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MinecraftMapData, MinecraftWaypoint } from "../generated";
 import Minecraft from "../pages/minecraft";
-import { setSuperuser } from "../state/auth";
+import { sessionAnonymous } from "../state/auth";
+import { signIn } from "./session_fixture";
 
 const transport = vi.hoisted(() => ({ query: vi.fn(), waypoints: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn(), worlds: vi.fn(), settings: vi.fn(), players: vi.fn() }));
 vi.mock("../services/account_api", () => ({ contractApi: { minecraftMapQuery: transport.query, minecraftMapWaypoints: transport.waypoints, createMinecraftMapWaypoint: transport.create, updateMinecraftMapWaypoint: transport.update, deleteMinecraftMapWaypoint: transport.remove } }));
@@ -27,7 +28,7 @@ async function observedLayers() {
 
 describe("Minecraft explorer", () => {
   beforeEach(() => {
-    setSuperuser(false);
+    sessionAnonymous();
     for (const mock of Object.values(transport)) mock.mockReset();
     transport.worlds.mockResolvedValue([{ name: "minecraft_overworld", displayName: "Overworld", type: "normal" }, { name: "minecraft_the_nether", displayName: "Nether", type: "nether" }, { name: "minecraft_the_end", displayName: "The End", type: "the_end" }]);
     transport.settings.mockResolvedValue({ maxZoom: 3, defaultZoom: 3, extraZoom: 2, spawn: { x: 0, z: 0 } });
@@ -173,7 +174,7 @@ describe("Minecraft explorer", () => {
   });
 
   it("allows administrators to edit and delete a public waypoint", async () => {
-    setSuperuser(true); render(() => <Minecraft />); await screen.findByTestId("terrain");
+    signIn("superuser"); render(() => <Minecraft />); await screen.findByTestId("terrain");
     fireEvent.click(screen.getByRole("button", { name: "Places" }));
     fireEvent.click(await screen.findByRole("button", { name: "Edit waypoint Spawn house" }));
     fireEvent.input(await screen.findByLabelText("Name"), { target: { value: "New name" } });

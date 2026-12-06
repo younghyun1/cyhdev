@@ -1,12 +1,14 @@
 import { cleanup, render } from "@solidjs/testing-library";
+import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import AdminNavigation from "../components/AdminNavigation";
 import { ADMIN_DEFAULT_HREF } from "../components/admin/navigation";
 import { EN_US_DEFAULT_TEXTS } from "../i18n/defaults/en-us";
 import { handleAdminForbiddenResponse } from "../services/api";
-import { isSuperuser, setAuthenticated, setSuperuser } from "../state/auth";
+import { isSuperuser, sessionAnonymous } from "../state/auth";
 import { setLocaleSignal, setTexts } from "../state/i18n";
+import { signIn } from "./session_fixture";
 
 const renderedHrefs = (container: HTMLElement): ReadonlyArray<string> =>
   Array.from(
@@ -16,8 +18,7 @@ const renderedHrefs = (container: HTMLElement): ReadonlyArray<string> =>
 
 describe("administration navigation", () => {
   beforeEach(() => {
-    setAuthenticated(false);
-    setSuperuser(false);
+    sessionAnonymous();
     setLocaleSignal("en-US");
     setTexts(EN_US_DEFAULT_TEXTS);
   });
@@ -25,13 +26,13 @@ describe("administration navigation", () => {
   afterEach(() => cleanup());
 
   it("drops stale admin controls after an authoritative admin denial", async () => {
-    setSuperuser(true);
+    signIn("superuser");
     await Promise.resolve();
     handleAdminForbiddenResponse("/api/admin/media-cleanup/unresolved");
     await Promise.resolve();
     expect(isSuperuser()).toBe(false);
 
-    setSuperuser(true);
+    signIn("superuser");
     await Promise.resolve();
     handleAdminForbiddenResponse("/api/administrator-profile");
     await Promise.resolve();
@@ -39,7 +40,7 @@ describe("administration navigation", () => {
   });
 
   it("stays absent until authentication confirms superuser access", () => {
-    setAuthenticated(true);
+    signIn("pending");
     const result = render(() => (
       <AdminNavigation
         variant="desktop"
@@ -49,16 +50,23 @@ describe("administration navigation", () => {
 
     expect(renderedHrefs(result.container)).toEqual([]);
 
-    setAuthenticated(false);
-    setSuperuser(true);
+    signIn("member");
+    flush();
+    expect(renderedHrefs(result.container)).toEqual([]);
+
+    signIn("superuser");
+    flush();
+    expect(renderedHrefs(result.container)).toEqual([ADMIN_DEFAULT_HREF]);
+
+    sessionAnonymous();
+    flush();
     expect(renderedHrefs(result.container)).toEqual([]);
   });
 
   it.each(["desktop", "mobile"] as const)(
     "renders one plain admin link in the %s navigation",
     (variant) => {
-      setAuthenticated(true);
-      setSuperuser(true);
+      signIn("superuser");
 
       const result = render(() => (
         <AdminNavigation
@@ -74,8 +82,7 @@ describe("administration navigation", () => {
   );
 
   it("marks the single link active across admin routes", () => {
-    setAuthenticated(true);
-    setSuperuser(true);
+    signIn("superuser");
 
     const result = render(() => (
       <AdminNavigation

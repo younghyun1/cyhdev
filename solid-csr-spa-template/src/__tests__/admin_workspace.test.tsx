@@ -18,8 +18,9 @@ import {
   ADMIN_WORKSPACE_LINKS,
 } from "../components/admin/navigation";
 import { EN_US_DEFAULT_TEXTS } from "../i18n/defaults/en-us";
-import { setAuthenticated, setSuperuser } from "../state/auth";
+import { sessionAnonymous } from "../state/auth";
 import { setLocaleSignal, setTexts } from "../state/i18n";
+import { signIn } from "./session_fixture";
 
 const hrefsWithin = (element: Element): ReadonlyArray<string> =>
   Array.from(element.querySelectorAll("a"), (link) => link.getAttribute("href"))
@@ -29,8 +30,7 @@ describe("administration workspace", () => {
   beforeEach(() => {
     testLocation.pathname = "/admin/operations";
     testLocation.hash = "";
-    setAuthenticated(true);
-    setSuperuser(true);
+    signIn("superuser");
     setLocaleSignal("en-US");
     setTexts(EN_US_DEFAULT_TEXTS);
   });
@@ -38,7 +38,7 @@ describe("administration workspace", () => {
   afterEach(() => cleanup());
 
   it("does not render before both authentication checks authorize access", async () => {
-    setAuthenticated(false);
+    sessionAnonymous();
     const result = render(() => (
       <AdminWorkspace>
         <p>Protected content</p>
@@ -46,12 +46,11 @@ describe("administration workspace", () => {
     ));
     expect(result.container.querySelector(".admin-workspace")).toBeNull();
 
-    setAuthenticated(true);
-    setSuperuser(false);
+    signIn("member");
     await Promise.resolve();
     expect(result.container.querySelector(".admin-workspace")).toBeNull();
 
-    setSuperuser(true);
+    signIn("superuser");
     await Promise.resolve();
     expect(result.container.querySelector(".admin-workspace")).not.toBeNull();
   });

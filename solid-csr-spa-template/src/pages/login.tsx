@@ -2,7 +2,8 @@ import { createSignal, onSettled, Show } from "solid-js";
 import { useNavigate, useSearchParams } from "@solidjs/router";
 import { authApi, oidcApi } from "../services/all_api";
 import type { OidcStatusResponse } from "../generated";
-import { setAuthenticated, setSuperuser, setUser } from "../state/auth";
+import { sessionAnonymous } from "../state/auth";
+import { hydrateSession } from "../services/session";
 import {
   consumePostLoginRedirect,
   rememberPostLoginRedirect,
@@ -35,24 +36,6 @@ function LoginPage() {
       ? searchParams.next[0]
       : searchParams.next;
     return safeRedirectTarget(next);
-  };
-
-  const hydrateSession = async (): Promise<boolean> => {
-    const meResp = await authApi.me();
-    const hasUser = !!meResp.data?.user_info?.user_id;
-    setAuthenticated(hasUser);
-    setUser(hasUser ? meResp.data : null);
-    if (!hasUser) {
-      setSuperuser(false);
-      return false;
-    }
-    try {
-      const superuserResp = await authApi.isSuperuser();
-      setSuperuser(!!superuserResp.data?.is_superuser);
-    } catch {
-      setSuperuser(false);
-    }
-    return true;
   };
 
   const finishLogin = async () => {
@@ -93,15 +76,11 @@ function LoginPage() {
         await finishLogin();
         return;
       } else {
-        setAuthenticated(false);
-        setUser(null);
-        setSuperuser(false);
+        sessionAnonymous();
         setError(t("auth.login.failed"));
       }
     } catch (caught: unknown) {
-      setAuthenticated(false);
-      setUser(null);
-      setSuperuser(false);
+      sessionAnonymous();
       if (apiErrorCode(caught) === LOGIN_EMAIL_NOT_VERIFIED) {
         setVerificationRequired(true);
       } else {

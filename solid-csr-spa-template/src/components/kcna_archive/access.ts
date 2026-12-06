@@ -1,4 +1,4 @@
-import { createEffect } from "solid-js";
+import { createEffect, createMemo } from "solid-js";
 
 import { kcnaArchiveApi } from "../../services/contracts/kcna_archive";
 import { isAuthenticated, isSuperuser, user } from "../../state/auth";
@@ -25,16 +25,27 @@ export const archiveIsRestricted = (): boolean => archiveAccess()?.adminOnly ===
  */
 export function useArchiveAccess(): void {
   let latest = 0;
+  // Whose access to ask for: null while the session is unknown, "" when there
+  // is no account to ask for, otherwise the account id. It is a memo because
+  // an effect runs every time its inputs change, even to an equal value. A
+  // profile edit replaces the user object but keeps its id, and a session
+  // without an account (signed out, or just deleted) would only be refused,
+  // so neither asks the server.
+  const accountKey = createMemo(() => {
+    const authenticated = isAuthenticated();
+    if (authenticated === null) return null;
+    return authenticated ? (user()?.user_info?.user_id ?? "") : "";
+  });
   createEffect(
-    () => [isAuthenticated(), user()?.user_info?.user_id] as const,
-    ([authenticated]) => {
+    () => accountKey(),
+    (account) => {
       latest += 1;
       const ticket = latest;
-      if (authenticated === null) {
+      if (account === null) {
         setArchiveAccess(null);
         return;
       }
-      if (!authenticated) {
+      if (account === "") {
         setArchiveAccess(NO_ARCHIVE_ACCESS);
         return;
       }

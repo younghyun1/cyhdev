@@ -1,16 +1,17 @@
 import { cleanup, render } from "@solidjs/testing-library";
-import { flush } from "solid-js";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createRoot, flush } from "solid-js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ADMIN_WORKSPACE_LINKS } from "../components/admin/navigation";
 import ArchiveEntryCard from "../components/kcna_archive/ArchiveEntryCard";
-import { canManageArchive, canViewArchive } from "../components/kcna_archive/access";
+import { canManageArchive, canViewArchive, useArchiveAccess } from "../components/kcna_archive/access";
 import { ARCHIVE_NAV_LINK, NAV_ITEMS, NAV_LINKS, visibleGroupLinks } from "../components/PublicNavigation";
 import { EN_US_DEFAULT_TEXTS } from "../i18n/defaults/en-us";
-import { setAuthenticated, setSuperuser } from "../state/auth";
+import { sessionAnonymous, sessionLeaving, sessionReset, sessionUserUpdated } from "../state/auth";
 import { setLocaleSignal, setTexts } from "../state/i18n";
-import { NO_ARCHIVE_ACCESS, setArchiveAccess } from "../state/kcna_archive_access";
+import { archiveAccess, NO_ARCHIVE_ACCESS, setArchiveAccess } from "../state/kcna_archive_access";
 import { ARCHIVE_ADMIN_PATH, ARCHIVE_PATH } from "../utils/kcna_archive/routes";
+import { signIn, testAccount } from "./session_fixture";
 
 const entryLinks = (container: HTMLElement): HTMLAnchorElement[] =>
   Array.from(container.querySelectorAll<HTMLAnchorElement>(`a[href="${ARCHIVE_PATH}"]`));
@@ -24,22 +25,24 @@ const projectsGroup = () => {
 };
 
 beforeEach(() => {
-  setAuthenticated(false);
-  setSuperuser(false);
+  sessionAnonymous();
   setArchiveAccess(NO_ARCHIVE_ACCESS);
   setLocaleSignal("en-US");
   setTexts(EN_US_DEFAULT_TEXTS);
 });
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 describe("archive entry on the Projects page", () => {
   it("shows nothing before the session or the server's answer is known", () => {
-    setAuthenticated(null);
+    sessionReset();
     setArchiveAccess(null);
     expect(render(() => <ArchiveEntryCard />).container.textContent).toBe("");
     cleanup();
-    setAuthenticated(true);
+    signIn();
     expect(render(() => <ArchiveEntryCard />).container.textContent).toBe("");
   });
 
@@ -51,12 +54,12 @@ describe("archive entry on the Projects page", () => {
   });
 
   it("shows nothing to a member who is not listed", () => {
-    setAuthenticated(true);
+    signIn();
     expect(render(() => <ArchiveEntryCard />).container.textContent).toBe("");
   });
 
   it("shows the card without a badge to a listed member", () => {
-    setAuthenticated(true);
+    signIn();
     setArchiveAccess({ canRead: true, adminOnly: false });
     const result = render(() => <ArchiveEntryCard />);
     const [link] = entryLinks(result.container);
@@ -65,8 +68,7 @@ describe("archive entry on the Projects page", () => {
   });
 
   it("marks the archive for a superuser while nobody else is listed", () => {
-    setAuthenticated(true);
-    setSuperuser(true);
+    signIn("superuser");
     setArchiveAccess({ canRead: true, adminOnly: true });
     const result = render(() => <ArchiveEntryCard />);
     const [link] = entryLinks(result.container);
@@ -74,7 +76,7 @@ describe("archive entry on the Projects page", () => {
   });
 
   it("appears and disappears as the access changes", async () => {
-    setAuthenticated(true);
+    signIn();
     setArchiveAccess({ canRead: true, adminOnly: false });
     const result = render(() => <ArchiveEntryCard />);
     expect(entryLinks(result.container)).toHaveLength(1);
@@ -90,7 +92,7 @@ describe("archive navigation entries", () => {
     expect(visibleGroupLinks(projectsGroup()).some((link) => link.href === ARCHIVE_PATH)).toBe(false);
     expect(ARCHIVE_NAV_LINK.visible()).toBe(false);
 
-    setAuthenticated(true);
+    signIn();
     setArchiveAccess({ canRead: true, adminOnly: false });
     flush();
     expect(ARCHIVE_NAV_LINK.visible()).toBe(true);
@@ -105,13 +107,93 @@ describe("archive navigation entries", () => {
   });
 
   it("separates reading from managing", () => {
-    setAuthenticated(true);
+    signIn();
     setArchiveAccess({ canRead: true, adminOnly: false });
     flush();
     expect(canViewArchive()).toBe(true);
     expect(canManageArchive()).toBe(false);
-    setSuperuser(true);
+    signIn("superuser");
     flush();
     expect(canManageArchive()).toBe(true);
+  });
+});
+
+describe("archive access requests", () => {
+  const ACCESS = { canRead: true, adminOnly: false };
+
+  /** Answers every request with the access above and counts the archive ones. */
+  const stubAccess = () => {
+    const fetchMock = vi.fn(
+      async (_input: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(JSON.stringify({ success: true, data: ACCESS, meta: {} }), { status: 200 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  };
+
+  const settle = async (): Promise<void> => {
+    flush();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    flush();
+  };
+
+  // Disposed after each case, also a failed one, so a hook cannot outlive it.
+  let dispose: (() => void) | undefined;
+  const mountHook = (): void => {
+    dispose = createRoot((disposeRoot) => {
+      useArchiveAccess();
+      return disposeRoot;
+    });
+  };
+  afterEach(() => {
+    dispose?.();
+    dispose = undefined;
+  });
+
+  it("asks once for a signed-in account", async () => {
+    const fetchMock = stubAccess();
+    mountHook();
+    signIn();
+    await settle();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain("/api/kcna-archive/access");
+    expect(archiveAccess()).toEqual(ACCESS);
+  });
+
+  it("does not ask for an account that was just deleted", async () => {
+    const fetchMock = stubAccess();
+    mountHook();
+    signIn();
+    await settle();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Still authenticated, so the receipt page stays, but with no account.
+    sessionLeaving();
+    await settle();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(archiveAccess()).toEqual(NO_ARCHIVE_ACCESS);
+  });
+
+  it("does not ask again when the same account's profile changes", async () => {
+    const fetchMock = stubAccess();
+    mountHook();
+    signIn();
+    await settle();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    sessionUserUpdated(testAccount({ user_name: "renamed" }));
+    await settle();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(archiveAccess()).toEqual(ACCESS);
+  });
+
+  it("asks again for another account", async () => {
+    const fetchMock = stubAccess();
+    mountHook();
+    signIn();
+    await settle();
+    signIn("member", testAccount({ user_id: "22222222-2222-4222-8222-222222222222" }));
+    await settle();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

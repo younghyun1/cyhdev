@@ -1,9 +1,9 @@
-import { setAuthenticated, setSuperuser, setUser } from "../state/auth";
-import type {
-  ApiResponse,
-  RootHandlerResponse,
-  ServerHealthcheckResponse,
-} from "../generated";
+import {
+  currentSession,
+  sessionAnonymous,
+  sessionDemoted,
+} from "../state/auth";
+import type { ApiResponse, RootHandlerResponse } from "../generated";
 import { updateServerBuildInfo } from "../state/server_info";
 
 export const API_URL = import.meta.env.VITE_API_URL || "";
@@ -11,9 +11,6 @@ export const API_URL = import.meta.env.VITE_API_URL || "";
 export function apiUrl(path: string) {
   return `${API_URL}${path}`;
 }
-
-declare const __BUILD_TIMESTAMP__: string;
-declare const __APP_NAME__: string;
 
 export type HealthStateResponse = ApiResponse<RootHandlerResponse>;
 
@@ -101,15 +98,17 @@ export async function apiFetch(path: string, options: RequestInit = {}) {
 /** Drops stale privileged UI immediately after a database-authoritative denial. */
 export function handleAdminForbiddenResponse(path: string): void {
   if (path.startsWith("/api/admin/")) {
-    setSuperuser(false);
+    sessionDemoted();
   }
 }
 
 /** Clears local authority and redirects after an authenticated request fails. */
 export function handleUnauthorizedResponse(): void {
-  setAuthenticated(false);
-  setUser(null);
-  setSuperuser(false);
+  // A deleted account's requests are refused by design. The page that shows
+  // the deletion receipt ends the session itself, so a refusal must not
+  // replace that receipt with the login form.
+  if (currentSession().kind === "leaving") return;
+  sessionAnonymous();
 
   if (window.location.pathname.startsWith("/login")) return;
   const currentUrl =
@@ -141,11 +140,4 @@ export async function apiGetJson<T = unknown>(
 // Dedicated helper for /api/healthcheck/state
 export async function fetchHealthState(): Promise<HealthStateResponse> {
   return apiGetJson<HealthStateResponse>("/api/healthcheck/state");
-}
-
-export async function fetchServerBuildInfo(): Promise<ServerHealthcheckResponse> {
-  return apiGetJson<ServerHealthcheckResponse>("/api/healthcheck/server", {
-    cache: "no-store",
-    credentials: "omit",
-  });
 }
