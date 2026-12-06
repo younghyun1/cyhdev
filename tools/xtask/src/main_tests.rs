@@ -61,7 +61,7 @@ fn format_gate_checks_every_workspace_member_from_the_root() {
     assert_eq!(arguments, ["fmt", "--all", "--", "--check"]);
     assert_eq!(command.get_current_dir(), Some(Path::new("/workspace")));
     let manifest = include_str!("../../../Cargo.toml");
-    assert!(manifest.contains("exclude = [\"vendor/eu5-location-filter\"]"));
+    assert!(manifest.contains("exclude = [\"vendor/eu5-location-filter\", \"vendor/paste\"]"));
 }
 
 #[test]
