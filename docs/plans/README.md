@@ -6,6 +6,7 @@ For resumable work, follow the status and handoff fields in [documentation instr
 
 ## Current Plans
 
+- [PGO and BOLT instrumented build fix and campaign resume](2026-12-06-pgo-bolt-instrumented-build-and-resume.md)
 - [Port the EU5 Location Filter from Slint to iced](2026-11-24-eu5-iced-port.md)
 - [Minecraft live integration fixes](2026-09-28-minecraft-live-fixes.md)
 - [Live chat](live-chat.md)
