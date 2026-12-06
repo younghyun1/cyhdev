@@ -4960,7 +4960,7 @@ dependencies = [
 [[package]]
 name = "pumpkin-codecs"
 version = "0.2.2+26.3-26.63"
-source = "git+https://github.com/Pumpkin-MC/Pumpkin?rev=a49be4bee2113e4cf812de3117c61bc3e9d06d3f#a49be4bee2113e4cf812de3117c61bc3e9d06d3f"
+source = "git+https://github.com/Pumpkin-MC/Pumpkin?rev=06735bf2f41951f1f486be892787dbcd6d24289a#06735bf2f41951f1f486be892787dbcd6d24289a"
 dependencies = [
  "serde_json",
  "tracing",
@@ -4969,12 +4969,13 @@ dependencies = [
 [[package]]
 name = "pumpkin-config"
 version = "0.2.2+26.3-26.63"
-source = "git+https://github.com/Pumpkin-MC/Pumpkin?rev=a49be4bee2113e4cf812de3117c61bc3e9d06d3f#a49be4bee2113e4cf812de3117c61bc3e9d06d3f"
+source = "git+https://github.com/Pumpkin-MC/Pumpkin?rev=06735bf2f41951f1f486be892787dbcd6d24289a#06735bf2f41951f1f486be892787dbcd6d24289a"
 dependencies = [
  "pumpkin-util",
  "rand 0.10.4",
  "serde",
  "toml",
+ "toml-spanner",
  "tracing",
  "uuid",
 ]
@@ -4982,7 +4983,7 @@ dependencies = [
 [[package]]
 name = "pumpkin-data"
 version = "0.2.2+26.3-26.63"
-source = "git+https://github.com/Pumpkin-MC/Pumpkin?rev=a49be4bee2113e4cf812de3117c61bc3e9d06d3f#a49be4bee2113e4cf812de3117c61bc3e9d06d3f"
+source = "git+https://github.com/Pumpkin-MC/Pumpkin?rev=06735bf2f41951f1f486be892787dbcd6d24289a#06735bf2f41951f1f486be892787dbcd6d24289a"
 dependencies = [
  "crc32c",
  "flate2",
@@ -5001,7 +5002,7 @@ dependencies = [
 [[package]]
 name = "pumpkin-nbt"
 version = "0.2.2+26.3-26.63"
-source = "git+https://github.com/Pumpkin-MC/Pumpkin?rev=a49be4bee2113e4cf812de3117c61bc3e9d06d3f#a49be4bee2113e4cf812de3117c61bc3e9d06d3f"
+source = "git+https://github.com/Pumpkin-MC/Pumpkin?rev=06735bf2f41951f1f486be892787dbcd6d24289a#06735bf2f41951f1f486be892787dbcd6d24289a"
 dependencies = [
  "bytes",
  "flate2",
@@ -5014,7 +5015,7 @@ dependencies = [
 [[package]]
 name = "pumpkin-util"
 version = "0.2.2+26.3-26.63"
-source = "git+https://github.com/Pumpkin-MC/Pumpkin?rev=a49be4bee2113e4cf812de3117c61bc3e9d06d3f#a49be4bee2113e4cf812de3117c61bc3e9d06d3f"
+source = "git+https://github.com/Pumpkin-MC/Pumpkin?rev=06735bf2f41951f1f486be892787dbcd6d24289a#06735bf2f41951f1f486be892787dbcd6d24289a"
 dependencies = [
  "bytes",
  "colored",
@@ -5032,7 +5033,7 @@ dependencies = [
 [[package]]
 name = "pumpkin-world"
 version = "0.2.2+26.3-26.63"
-source = "git+https://github.com/Pumpkin-MC/Pumpkin?rev=a49be4bee2113e4cf812de3117c61bc3e9d06d3f#a49be4bee2113e4cf812de3117c61bc3e9d06d3f"
+source = "git+https://github.com/Pumpkin-MC/Pumpkin?rev=06735bf2f41951f1f486be892787dbcd6d24289a#06735bf2f41951f1f486be892787dbcd6d24289a"
 dependencies = [
  "arc-swap",
  "bitflags 2.13.2",
@@ -5050,7 +5051,6 @@ dependencies = [
  "rand 0.10.4",
  "rayon",
  "rustc-hash 2.1.4",
- "ruzstd",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -5061,6 +5061,7 @@ dependencies = [
  "tracing",
  "uuid",
  "xxhash-rust",
+ "zrip",
 ]
 
 [[package]]
@@ -6072,12 +6073,6 @@ name = "rustversion"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
-
-[[package]]
-name = "ruzstd"
-version = "0.9.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "69e4ce4a039f42bf25920b95667e4d789e98749ab11bbb8d2c2936f788421bb5"
 
 [[package]]
 name = "ryu"
@@ -7189,6 +7184,23 @@ dependencies = [
  "toml_writer",
  "winnow",
 ]
+
+[[package]]
+name = "toml-spanner"
+version = "1.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0454309849e01bb15a8591a5032d706694445b393f0b1ac84b5e3b0b07ca8d69"
+dependencies = [
+ "foldhash 0.2.0",
+ "serde",
+ "toml-spanner-macros",
+]
+
+[[package]]
+name = "toml-spanner-macros"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8e31f017b6327c4d14f8a90240489076bdb23ea7d1c514ed1a45f72739c717ec"
 
 [[package]]
 name = "toml_datetime"
@@ -8564,6 +8576,43 @@ dependencies = [
  "crc32fast",
  "log",
  "simd-adler32",
+]
+
+[[package]]
+name = "zrip"
+version = "0.8.35"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bbd672771defaad6be6f2e1162a3d7dca0e48de549e53fc30903385200a01591"
+dependencies = [
+ "zrip-core",
+ "zrip-decode",
+ "zrip-encode",
+]
+
+[[package]]
+name = "zrip-core"
+version = "0.14.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e844454a6c680b855f29249030f9720e692571916eafdcf588fa8a50bc7354a0"
+
+[[package]]
+name = "zrip-decode"
+version = "0.8.25"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a201ece37017d826bc04ea96fd049400a0feb37aae496af44f7ba1721d3828c9"
+dependencies = [
+ "fearless_simd",
+ "zrip-core",
+]
+
+[[package]]
+name = "zrip-encode"
+version = "0.10.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9da2c55532dbf13078afbebe13275deedfca52a509ae6009d53eff22d129e9eb"
+dependencies = [
+ "fearless_simd",
+ "zrip-core",
 ]
 
 [[package]]
