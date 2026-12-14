@@ -3,7 +3,7 @@
 use crate::microfacet::{shadow, visible_normal};
 use crate::rng::Rng;
 use crate::scene::{DIFFUSE, EPS, GLASS, METAL, Ray, Surface, trace_scene};
-use crate::studio::{direct, environment, floor_color, hoop};
+use crate::studio::{direct, environment, floor_color};
 use crate::vec3::V3;
 
 const MAX_BOUNCE: u32 = 10;
@@ -25,15 +25,23 @@ pub(crate) fn path_trace(primary: &Ray, rng: &mut Rng) -> (V3, u32) {
 
     for bounce in 0..MAX_BOUNCE {
         rays += 1;
-        let hit = match trace_scene(&ray) {
-            Some(h) => h,
-            None => {
-                radiance = radiance
-                    + throughput * (hoop(&ray, f32::INFINITY) + environment(&ray, specular));
-                break;
-            }
+        let hit = trace_scene(&ray);
+        let limit = match &hit {
+            Some(h) => h.t,
+            None => f32::INFINITY,
         };
-        radiance = radiance + throughput * hoop(&ray, hit.t);
+        if let Some(portal) = crate::portal::cross(&ray, limit) {
+            radiance = radiance + throughput * portal.glow;
+            if let Some(exit) = portal.exit {
+                throughput = throughput * 0.88;
+                ray = exit;
+                continue;
+            }
+        }
+        let Some(hit) = hit else {
+            radiance = radiance + throughput * environment(&ray, specular);
+            break;
+        };
         let p = ray.o + ray.d * hit.t;
         let n = hit.normal;
         let cosine = (-ray.d).dot(n).clamp(0.0, 1.0);

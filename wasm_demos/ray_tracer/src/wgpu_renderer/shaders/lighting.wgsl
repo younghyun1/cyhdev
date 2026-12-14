@@ -41,26 +41,19 @@ fn environment(ro: vec3<f32>, rd: vec3<f32>, specular: bool) -> vec3<f32> {
             return LIGHT;
         }
     }
+    let arc = rd.y - 0.11 - 0.042*sin(rd.x*7.0+rd.z*2.0);
+    let aurora = vec3<f32>(0.002,0.024,0.042)*exp(-arc*arc*90.0);
     let horizon = exp(-abs(rd.y) * 13.0);
     let rim = pow(max(rd.x * 0.92 + rd.y * 0.38, 0.0), 16.0);
     let fill = pow(max(rd.z * 0.86 + rd.y * 0.5, 0.0), 5.0);
     let strip = pow(max(-rd.x * 0.96 + rd.y * 0.28, 0.0), 28.0);
-    return vec3<f32>(0.012, 0.020, 0.046)
-        + vec3<f32>(0.06, 0.145, 0.215) * horizon
-        + vec3<f32>(1.0, 1.85, 2.5) * rim
+    return stars(rd) + aurora + vec3<f32>(0.005, 0.003, 0.022)
+        + vec3<f32>(0.075, 0.032, 0.161) * horizon
+        + vec3<f32>(0.4, 1.85, 2.8) * rim
         + vec3<f32>(0.68, 0.48, 0.33) * fill
-        + vec3<f32>(4.8, 2.45, 1.0) * strip;
+        + vec3<f32>(4.5, 1.2, 1.7) * strip;
 }
 
-fn hoop(ro: vec3<f32>, rd: vec3<f32>, limit: f32) -> vec3<f32> {
-    if (abs(rd.z) < EPS) { return vec3<f32>(0.0); }
-    let t = (-1.84 - ro.z) / rd.z;
-    if (t < EPS || t >= limit) { return vec3<f32>(0.0); }
-    let r = length((ro + rd * t).xy - vec2<f32>(-1.03, 1.54));
-    let gap = max(abs(r - 1.45) - 0.032, 0.0);
-    let intensity = 7.0 * exp(-gap * 150.0) + 0.48 * exp(-gap * 9.0);
-    return vec3<f32>(1.0, 0.47, 0.15) * intensity;
-}
 
 fn floor_color(p: vec3<f32>) -> vec3<f32> {
     let r = length(p.xz);
@@ -109,4 +102,18 @@ fn column_finish(p: vec3<f32>, n: vec3<f32>, height: f32) -> vec3<f32> {
     }
     let patina = textureSampleLevel(masks,tiled,vec2<f32>(longitude,p.y*0.48),0.0).b;
     return mix(vec3<f32>(0.012,0.085,0.164),vec3<f32>(0.084,0.68,0.54),patina);
+}
+
+fn stars(d: vec3<f32>) -> vec3<f32> {
+    let cell = vec2<f32>(atan2(d.x,d.z)*(256.0/PI2),d.y*42.0);
+    let i = u32(i32(floor(cell.x)) & 255);
+    let j = u32(floor(cell.y)+43.0);
+    var hash = (i+256u*j)*0x9e3779b9u;
+    hash = (hash ^ (hash >> 16u))*0x7feb352du;
+    hash ^= hash >> 15u;
+    if ((hash & 3u) != 0u) {return vec3<f32>(0.0);}
+    let jitter = vec2<f32>(f32((hash >> 8u)&255u),f32((hash >> 16u)&255u))/255.0;
+    let delta = fract(cell)-0.2-0.6*jitter;
+    let power = f32(hash >> 24u)/255.0;
+    return vec3<f32>(0.72,0.86,1.0)*power*power*1.4*exp(-480.0*dot(delta,delta));
 }

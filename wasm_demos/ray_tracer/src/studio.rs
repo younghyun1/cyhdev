@@ -48,32 +48,19 @@ pub(crate) fn environment(ray: &Ray, show_key: bool) -> V3 {
             return LIGHT;
         }
     }
+    let arc = d.y - 0.11 - 0.042 * (d.x * 7.0 + d.z * 2.0).sin();
+    let aurora = V3::new(0.002, 0.024, 0.042) * (-arc * arc * 90.0).exp();
     let horizon = (-d.y.abs() * 13.0).exp();
     let rim = (d.x * 0.92 + d.y * 0.38).max(0.0).powi(16);
     let fill = (d.z * 0.86 + d.y * 0.5).max(0.0).powi(5);
     let strip = (-d.x * 0.96 + d.y * 0.28).max(0.0).powi(28);
-    V3::new(0.012, 0.020, 0.046)
-        + V3::new(0.06, 0.145, 0.215) * horizon
-        + V3::new(1.0, 1.85, 2.5) * rim
+    stars(d)
+        + aurora
+        + V3::new(0.005, 0.003, 0.022)
+        + V3::new(0.075, 0.032, 0.161) * horizon
+        + V3::new(0.4, 1.85, 2.8) * rim
         + V3::new(0.68, 0.48, 0.33) * fill
-        + V3::new(4.8, 2.45, 1.0) * strip
-}
-
-// A thin luminous hoop behind the group. Evaluate only the visible segment
-// of each path so the glow follows reflections, refraction and occlusion.
-pub(crate) fn hoop(ray: &Ray, limit: f32) -> V3 {
-    if ray.d.z.abs() < EPS {
-        return V3::splat(0.0);
-    }
-    let t = (-1.84 - ray.o.z) / ray.d.z;
-    if t < EPS || t >= limit {
-        return V3::splat(0.0);
-    }
-    let p = ray.o + ray.d * t;
-    let r = ((p.x + 1.03).powi(2) + (p.y - 1.54).powi(2)).sqrt();
-    let distance = ((r - 1.45).abs() - 0.032).max(0.0);
-    let intensity = 7.0 * (-distance * 150.0).exp() + 0.48 * (-distance * 9.0).exp();
-    V3::new(1.0, 0.47, 0.15) * intensity
+        + V3::new(4.5, 1.2, 1.7) * strip
 }
 
 pub(crate) fn floor_color(p: V3) -> V3 {
@@ -87,4 +74,23 @@ pub(crate) fn floor_color(p: V3) -> V3 {
     } else {
         crate::finishes::tile(p)
     }
+}
+
+// Stable spherical cells keep the stars fixed as the camera moves. The
+// longitude wraps at 256 cells, including the jitter of each star centre.
+fn stars(d: V3) -> V3 {
+    let x = d.x.atan2(d.z) * (256.0 / std::f32::consts::TAU);
+    let y = d.y * 42.0;
+    let i = (x.floor() as i32 & 255) as u32;
+    let j = (y.floor() as i32 + 43) as u32;
+    let mut hash = (i + 256 * j).wrapping_mul(0x9e37_79b9);
+    hash = (hash ^ (hash >> 16)).wrapping_mul(0x7feb_352d);
+    hash ^= hash >> 15;
+    if hash & 3 != 0 {
+        return V3::splat(0.0);
+    }
+    let dx = x - x.floor() - 0.2 - 0.6 * ((hash >> 8) & 255) as f32 / 255.0;
+    let dy = y - y.floor() - 0.2 - 0.6 * ((hash >> 16) & 255) as f32 / 255.0;
+    let power = (hash >> 24) as f32 / 255.0;
+    V3::new(0.72, 0.86, 1.0) * power * power * 1.4 * (-480.0 * (dx * dx + dy * dy)).exp()
 }

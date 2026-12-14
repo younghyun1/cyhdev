@@ -136,7 +136,15 @@ fn path_trace(ro0: vec3<f32>, rd0: vec3<f32>, primary_fresnel: f32, state: ptr<f
         }
         let hit = geometry(ro, rd, limit);
         if (bounce == 0u && hit.t < INF) { surface = f32(hit.id); }
-        radiance += throughput * hoop(ro, rd, hit.t);
+        let gate = portal(ro,rd,hit.t);
+        radiance += throughput * gate.glow;
+        if (gate.crossed) {
+            if (bounce == 0u) { surface = f32(BALL_COUNT + COLUMN_COUNT); }
+            throughput *= 0.88;
+            ro = OUT*8.2 + UP*2.48;
+            rd = gate.exit_dir;
+            continue;
+        }
         if (hit.t == INF) {
             radiance += throughput * environment(ro, rd, specular);
             break;

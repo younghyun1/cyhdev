@@ -19,6 +19,7 @@ mod orbit;
 #[cfg(any(target_arch = "wasm32", test))]
 mod pass_budget;
 mod path_trace;
+mod portal;
 mod rng;
 mod scene;
 mod studio;

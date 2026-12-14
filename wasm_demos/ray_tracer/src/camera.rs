@@ -16,11 +16,11 @@ pub(crate) struct Camera {
 }
 
 pub(crate) const DISTANCE: f32 = 8.6;
-pub(crate) const APERTURE: f32 = 0.028;
+pub(crate) const APERTURE: f32 = 0.013;
 
 pub(crate) fn build_camera(w: u32, h: u32, yaw: f32, pitch: f32) -> Camera {
     let aspect = w as f32 / h as f32;
-    let target = V3::new(0.0, 1.18, 0.0);
+    let target = V3::new(0.0, 1.59, 0.0);
     let eye = target
         + V3::new(
             pitch.cos() * yaw.sin(),
@@ -32,7 +32,7 @@ pub(crate) fn build_camera(w: u32, h: u32, yaw: f32, pitch: f32) -> Camera {
     let up = right.cross(forward);
     // The nearest column can swing into the edge of a narrow viewport.
     // Fit the two ends of each column and its finial with a small lens margin.
-    let mut half_height = (0.49 / aspect).max(0.294);
+    let mut half_height = (0.50 / aspect).max(0.322);
     let mut fit = |position: V3, radius: f32| {
         let offset = position - eye;
         let depth = offset.dot(forward);

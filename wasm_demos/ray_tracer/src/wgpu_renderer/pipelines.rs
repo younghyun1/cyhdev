@@ -6,7 +6,9 @@
 const TRACE_WGSL: &str = concat!(
     include_str!("shaders/trace.wgsl"),
     "\n",
-    include_str!("shaders/lighting.wgsl")
+    include_str!("shaders/lighting.wgsl"),
+    "\n",
+    include_str!("shaders/portal.wgsl")
 );
 const PRESENT_WGSL: &str = include_str!("shaders/present.wgsl");
 
