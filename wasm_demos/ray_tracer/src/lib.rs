@@ -7,10 +7,12 @@ use wasm_bindgen_futures::spawn_local;
 
 mod browser;
 mod camera;
+mod columns;
 mod cpu_frame;
 mod cpu_renderer;
 mod cpu_state;
 mod hud;
+mod microfacet;
 mod orbit;
 // Only the GPU renderer budgets passes; host builds keep it for its tests.
 #[cfg(any(target_arch = "wasm32", test))]

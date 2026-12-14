@@ -1,7 +1,8 @@
 //! Light transport and tone mapping for the CPU fallback.
 
+use crate::microfacet::{shadow, visible_normal};
 use crate::rng::Rng;
-use crate::scene::{DIFFUSE, EPS, GLASS, METAL, Ray, trace_scene};
+use crate::scene::{DIFFUSE, EPS, GLASS, METAL, Ray, Surface, trace_scene};
 use crate::studio::{direct, environment, floor_color, hoop};
 use crate::vec3::V3;
 
@@ -10,11 +11,6 @@ const MAX_BOUNCE: u32 = 10;
 fn schlick(cosine: f32, ior: f32) -> f32 {
     let r0 = ((1.0 - ior) / (1.0 + ior)).powi(2);
     r0 + (1.0 - r0) * (1.0 - cosine).powi(5)
-}
-
-fn glossy(direction: V3, normal: V3, spread: f32, rng: &mut Rng) -> V3 {
-    let jitter = V3::new(rng.f32() - 0.5, rng.f32() - 0.5, rng.f32() - 0.5);
-    (direction.reflect(normal) + jitter * spread).norm()
 }
 
 pub(crate) fn path_trace(primary: &Ray, rng: &mut Rng) -> (V3, u32) {
@@ -41,55 +37,89 @@ pub(crate) fn path_trace(primary: &Ray, rng: &mut Rng) -> (V3, u32) {
         let p = ray.o + ray.d * hit.t;
         let n = hit.normal;
         let cosine = (-ray.d).dot(n).clamp(0.0, 1.0);
+        // Fade the distant floor into the horizon before grazing-angle
+        // microfacets turn a nearly horizontal ray into a noisy silhouette.
+        if matches!(hit.surface, Surface::Floor) && hit.t > 16.0 {
+            let haze = ((hit.t - 16.0) / 28.0).min(1.0);
+            radiance = radiance + throughput * environment(&ray, false) * haze;
+            if haze >= 1.0 {
+                break;
+            }
+            throughput = throughput * (1.0 - haze);
+        }
         ray.o = p + n * EPS;
         specular = true;
-        if let Some(sphere) = hit.sphere {
-            let [r, g, b] = sphere.color;
-            let tint = V3::new(r, g, b);
-            match sphere.kind {
-                DIFFUSE => {
-                    throughput = throughput * tint;
-                    radiance = radiance + throughput * direct(p, n, rng);
-                    ray.d = rng.cos_hemisphere(n);
-                    specular = false;
-                }
-                METAL => {
-                    ray.d = glossy(ray.d, n, sphere.param, rng);
-                    if ray.d.dot(n) <= 0.0 {
-                        break;
+        match hit.surface {
+            Surface::Ball(sphere) => {
+                let [r, g, b] = sphere.color;
+                let tint = V3::new(r, g, b);
+                match sphere.kind {
+                    DIFFUSE => {
+                        throughput = throughput * tint;
+                        radiance = radiance + throughput * direct(p, n, rng);
+                        ray.d = rng.cos_hemisphere(n);
+                        specular = false;
                     }
-                    throughput =
-                        throughput * (tint + (V3::splat(1.0) - tint) * (1.0 - cosine).powi(5));
-                }
-                GLASS => {
-                    // Beer-Lambert absorption applies only to the distance travelled inside.
-                    if !hit.front {
+                    METAL => {
+                        let facet = visible_normal(ray.d, n, sphere.param, rng);
+                        let incidence = (-ray.d).dot(facet).clamp(0.0, 1.0);
+                        ray.d = ray.d.reflect(facet);
+                        if ray.d.dot(n) <= 0.0 {
+                            break;
+                        }
                         throughput = throughput
-                            * V3::new((-r * hit.t).exp(), (-g * hit.t).exp(), (-b * hit.t).exp());
+                            * (tint + (V3::splat(1.0) - tint) * (1.0 - incidence).powi(5))
+                            * shadow(ray.d.dot(n), sphere.param);
                     }
-                    let ratio = if hit.front {
-                        1.0 / sphere.param
-                    } else {
-                        sphere.param
-                    };
-                    if ratio * ratio * (1.0 - cosine * cosine) > 1.0
-                        || schlick(cosine, ratio) > rng.f32()
-                    {
-                        ray.d = ray.d.reflect(n);
-                    } else {
-                        ray.d = ray.d.refract(n, ratio).norm();
-                        ray.o = p - n * EPS;
+                    GLASS => {
+                        // Beer-Lambert absorption applies only to the distance travelled inside.
+                        if !hit.front {
+                            throughput = throughput
+                                * V3::new(
+                                    (-r * hit.t).exp(),
+                                    (-g * hit.t).exp(),
+                                    (-b * hit.t).exp(),
+                                );
+                        }
+                        let ratio = if hit.front {
+                            1.0 / sphere.param
+                        } else {
+                            sphere.param
+                        };
+                        if ratio * ratio * (1.0 - cosine * cosine) > 1.0
+                            || schlick(cosine, ratio) > rng.f32()
+                        {
+                            ray.d = ray.d.reflect(n);
+                        } else {
+                            ray.d = ray.d.refract(n, ratio).norm();
+                            ray.o = p - n * EPS;
+                        }
                     }
+                    _ => break,
                 }
-                _ => break,
             }
-        } else {
-            // Directly light the slate base and continue through the glossy top coat.
-            let coat = 0.14 + 0.86 * (1.0 - cosine).powi(5);
-            radiance = radiance + throughput * floor_color(p) * direct(p, n, rng) * (1.0 - coat);
-            throughput = throughput * coat;
-            ray.d = glossy(ray.d, n, 0.028, rng);
-            ray.d.y = ray.d.y.abs();
+            Surface::Column(height) => {
+                let tint = crate::columns::finish(p.y, height);
+                radiance = radiance + throughput * tint * direct(p, n, rng) * 0.22;
+                throughput = throughput * tint * 0.78;
+                ray.d = ray.d.reflect(visible_normal(ray.d, n, 0.012, rng));
+                if ray.d.dot(n) <= 0.0 {
+                    break;
+                }
+                throughput = throughput * shadow(ray.d.dot(n), 0.012);
+            }
+            Surface::Floor => {
+                // Directly light the slate base and continue through the glossy top coat.
+                let coat = 0.14 + 0.86 * (1.0 - cosine).powi(5);
+                radiance =
+                    radiance + throughput * floor_color(p) * direct(p, n, rng) * (1.0 - coat);
+                throughput = throughput * coat;
+                ray.d = ray.d.reflect(visible_normal(ray.d, n, 0.006, rng));
+                if ray.d.y <= 0.0 {
+                    break;
+                }
+                throughput = throughput * shadow(ray.d.y, 0.006);
+            }
         }
         if bounce > 4 {
             let probability = throughput.max_comp().clamp(0.05, 1.0);

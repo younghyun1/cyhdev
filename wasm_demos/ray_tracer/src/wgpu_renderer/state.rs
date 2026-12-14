@@ -24,6 +24,7 @@ pub(super) struct Uniforms {
     pub(super) cam_up: [f32; 4],
     pub(super) cam_params: [f32; 4],
     pub(super) spheres: [crate::scene::Sphere; crate::scene::SPHERES.len()],
+    pub(super) columns: [[f32; 4]; crate::columns::COLUMNS.len()],
 }
 
 pub(super) struct AccumTarget {

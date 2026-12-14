@@ -6,6 +6,9 @@ struct Sphere {
     kind: vec4<u32>,
 };
 
+const BALL_COUNT = 9;
+const COLUMN_COUNT = 10;
+
 struct Uniforms {
     resolution: vec4<f32>,
     seed_data: vec4<u32>,
@@ -14,7 +17,8 @@ struct Uniforms {
     cam_right: vec4<f32>,
     cam_up: vec4<f32>,
     cam_params: vec4<f32>,
-    spheres: array<Sphere, 6>,
+    spheres: array<Sphere, BALL_COUNT>,
+    columns: array<vec4<f32>, COLUMN_COUNT>,
 };
 
 @group(0) @binding(0) var prev_accum: texture_2d<f32>;
@@ -75,9 +79,9 @@ fn sample_cos_hemisphere(n: vec3<f32>, state: ptr<function, u32>) -> vec3<f32> {
 }
 
 // A negative id leaves the caller's distance limit intact (floor, light or infinity).
-fn spheres(ro: vec3<f32>, rd: vec3<f32>, limit: f32) -> Hit {
+fn geometry(ro: vec3<f32>, rd: vec3<f32>, limit: f32) -> Hit {
     var hit = Hit(limit, -1);
-    for (var i = 0; i < 6; i++) {
+    for (var i = 0; i < BALL_COUNT; i++) {
         let s = u.spheres[i];
         let oc = ro - s.center;
         let hb = dot(oc, rd);
@@ -90,60 +94,31 @@ fn spheres(ro: vec3<f32>, rd: vec3<f32>, limit: f32) -> Hit {
             }
         }
     }
-    return hit;
-}
-
-// Keep the lighting, materials and sampling rules paired with studio.rs and path_trace.rs.
-fn direct(p: vec3<f32>, n: vec3<f32>, state: ptr<function, u32>) -> vec3<f32> {
-    let q = CORNER + vec3<f32>(SIZE.x * rand1(state), 0.0, SIZE.y * rand1(state));
-    let to = q - p;
-    let dist2 = dot(to, to);
-    let dist = sqrt(dist2);
-    let wi = to / dist;
-    let cosine = dot(n, wi);
-    if (cosine <= 0.0 || spheres(p + n * EPS, wi, dist).id >= 0) {
-        return vec3<f32>(0.0);
-    }
-    return LIGHT * (cosine * wi.y * SIZE.x * SIZE.y / (dist2 * PI));
-}
-
-fn environment(ro: vec3<f32>, rd: vec3<f32>, specular: bool) -> vec3<f32> {
-    if (specular && rd.y > EPS) {
-        let p = (ro + rd * ((CORNER.y - ro.y) / rd.y) - CORNER).xz;
-        if (all(p >= vec2<f32>(0.0)) && all(p < SIZE)) {
-            return LIGHT;
+    // Opaque capped columns. The base coincides with the floor.
+    let a = dot(rd.xz, rd.xz);
+    for (var i = 0; i < COLUMN_COUNT; i++) {
+        let c = u.columns[i];
+        let delta = ro.xz - c.xy;
+        let radius2 = c.z*c.z;
+        if (rd.y < 0.0 && ro.y > c.w) {
+            let t = (c.w - ro.y) / rd.y;
+            if (t >= hit.t) { continue; }
+            let cap = delta + rd.xz * t;
+            if (t >= EPS && dot(cap,cap) <= radius2) {
+                hit = Hit(t, BALL_COUNT + i);
+                continue;
+            }
+        }
+        let b = dot(delta,rd.xz);
+        let disc = b*b - a*(dot(delta,delta) - radius2);
+        if (a < 1e-8 || b >= 0.0 || disc < 0.0) { continue; }
+        let t = (-b - sqrt(disc)) / a;
+        let y = ro.y + rd.y * t;
+        if (t >= EPS && t < hit.t && y >= 0.0 && y <= c.w) {
+            hit = Hit(t, BALL_COUNT + i);
         }
     }
-    let horizon = exp(-abs(rd.y) * 13.0);
-    let rim = pow(max(rd.x * 0.92 + rd.y * 0.38, 0.0), 16.0);
-    let fill = pow(max(rd.z * 0.86 + rd.y * 0.5, 0.0), 5.0);
-    let strip = pow(max(-rd.x * 0.96 + rd.y * 0.28, 0.0), 28.0);
-    return vec3<f32>(0.012, 0.020, 0.046)
-        + vec3<f32>(0.06, 0.145, 0.215) * horizon
-        + vec3<f32>(1.0, 1.85, 2.5) * rim
-        + vec3<f32>(0.68, 0.48, 0.33) * fill
-        + vec3<f32>(4.8, 2.45, 1.0) * strip;
-}
-
-fn hoop(ro: vec3<f32>, rd: vec3<f32>, limit: f32) -> vec3<f32> {
-    if (abs(rd.z) < EPS) { return vec3<f32>(0.0); }
-    let t = (-1.84 - ro.z) / rd.z;
-    if (t < EPS || t >= limit) { return vec3<f32>(0.0); }
-    let r = length((ro + rd * t).xy - vec2<f32>(-1.03, 1.54));
-    let gap = max(abs(r - 1.45) - 0.032, 0.0);
-    let intensity = 7.0 * exp(-gap * 150.0) + 0.48 * exp(-gap * 9.0);
-    return vec3<f32>(1.0, 0.47, 0.15) * intensity;
-}
-
-fn floor_color(p: vec3<f32>) -> vec3<f32> {
-    let r = length(p.xz);
-    let brass = abs(r - 3.02) < 0.012 || abs(r - 3.11) < 0.006;
-    return select(vec3<f32>(0.042, 0.079, 0.103), vec3<f32>(0.40, 0.22, 0.08), brass);
-}
-
-fn glossy(rd: vec3<f32>, n: vec3<f32>, spread: f32, state: ptr<function, u32>) -> vec3<f32> {
-    let jitter = vec3<f32>(rand1(state), rand1(state), rand1(state)) - 0.5;
-    return normalize(reflect(rd, n) + jitter * spread);
+    return hit;
 }
 
 fn path_trace(ro0: vec3<f32>, rd0: vec3<f32>, primary_fresnel: f32, state: ptr<function, u32>) -> vec4<f32> {
@@ -159,7 +134,7 @@ fn path_trace(ro0: vec3<f32>, rd0: vec3<f32>, primary_fresnel: f32, state: ptr<f
         if (rd.y < 0.0 && -ro.y / rd.y >= EPS) {
             limit = -ro.y / rd.y;
         }
-        let hit = spheres(ro, rd, limit);
+        let hit = geometry(ro, rd, limit);
         if (bounce == 0u && hit.t < INF) { surface = f32(hit.id); }
         radiance += throughput * hoop(ro, rd, hit.t);
         if (hit.t == INF) {
@@ -170,13 +145,35 @@ fn path_trace(ro0: vec3<f32>, rd0: vec3<f32>, primary_fresnel: f32, state: ptr<f
         let p = ro + rd * hit.t;
         specular = true;
         if (hit.id < 0) {
+            if (hit.t > 16.0) {
+                let haze = min(1.0, (hit.t - 16.0) / 28.0);
+                radiance += throughput * environment(ro,rd,false) * haze;
+                if (haze >= 1.0) { break; }
+                throughput *= 1.0 - haze;
+            }
             let n = vec3<f32>(0.0, 1.0, 0.0);
             let coat = 0.14 + 0.86 * pow(clamp(1.0 + rd.y, 0.0, 1.0), 5.0);
             radiance += throughput * floor_color(p) * direct(p, n, state) * (1.0 - coat);
             throughput *= coat;
             ro = p + n * EPS;
-            rd = glossy(rd, n, 0.028, state);
-            rd.y = abs(rd.y);
+            rd = reflect(rd, visible_normal(rd,n,0.006,state));
+            if (rd.y <= 0.0) { break; }
+            throughput *= shadow(rd.y,0.006);
+        } else if (hit.id >= BALL_COUNT) {
+            let c = u.columns[hit.id-BALL_COUNT];
+            var n = vec3<f32>(0.0,1.0,0.0);
+            if (p.y < c.w - 0.00001) {
+                n = normalize(vec3<f32>(p.x - c.x, 0.0, p.z - c.y));
+            }
+            let rim = min(c.w-p.y,p.y);
+            let brass = rim < 0.044 || abs(rim-0.10) < 0.009;
+            let tint = select(vec3<f32>(0.12,0.30,0.42), vec3<f32>(0.96,0.50,0.14), brass);
+            radiance += throughput * tint * direct(p,n,state) * 0.22;
+            throughput *= tint * 0.78;
+            ro = p + n * EPS;
+            rd = reflect(rd, visible_normal(rd,n,0.012,state));
+            if (dot(rd,n) <= 0.0) { break; }
+            throughput *= shadow(dot(rd,n),0.012);
         } else {
             let s = u.spheres[hit.id];
             let outward = normalize(p - s.center);
@@ -190,9 +187,11 @@ fn path_trace(ro0: vec3<f32>, rd0: vec3<f32>, primary_fresnel: f32, state: ptr<f
                 rd = sample_cos_hemisphere(n, state);
                 specular = false;
             } else if (s.kind.x == MAT_METAL) {
-                rd = glossy(rd, n, s.param, state);
+                let facet = visible_normal(rd,n,s.param,state);
+                let incidence = clamp(dot(-rd,facet),0.0,1.0);
+                rd = reflect(rd,facet);
                 if (dot(rd, n) <= 0.0) { break; }
-                throughput *= mix(s.color, vec3<f32>(1.0), pow(1.0 - cosine, 5.0));
+                throughput *= mix(s.color, vec3<f32>(1.0), pow(1.0 - incidence, 5.0)) * shadow(dot(rd,n),s.param);
             } else if (s.kind.x == MAT_DIELECTRIC) {
                 if (!front) {
                     throughput *= exp(-s.color * hit.t);
@@ -235,8 +234,12 @@ fn trace_pixel(px: vec2<u32>, count: u32) -> vec4<f32> {
     var rng_state = px.x ^ (px.y * 4093u) ^ (count * 26699u) ^ u.seed_data.x;
     rng_state = pcg_hash(&rng_state);
 
-    let jitter = vec2<f32>(rand1(&rng_state), rand1(&rng_state)) - vec2<f32>(0.5);
-    let pixel = vec2<f32>(px) + 0.5 + jitter;
+    // Shift a low-discrepancy R2 sequence independently for each pixel.
+    var phase_seed = px.x + px.y * u32(u.resolution.x);
+    phase_seed = pcg_hash(&phase_seed);
+    let shift = vec2<f32>(rand1(&phase_seed), rand1(&phase_seed));
+    let jitter = fract(shift + vec2<f32>(0.754877666, 0.569840296) * f32(count % 65536u));
+    let pixel = vec2<f32>(px) + jitter;
 
     let ndc_x = ((2.0 * pixel.x) / u.resolution.x - 1.0) * u.cam_params.x;
     let ndc_y = ((2.0 * pixel.y) / u.resolution.y - 1.0) * u.cam_params.y;
@@ -249,8 +252,6 @@ fn trace_pixel(px: vec2<u32>, count: u32) -> vec4<f32> {
 
     // The softbox appears in only a few percent of glass paths. Space those
     // reflections out over time with a golden-ratio sequence per pixel.
-    var phase_seed = px.x + px.y * u32(u.resolution.x);
-    phase_seed = pcg_hash(&phase_seed);
     let draw = fract(rand1(&phase_seed) + f32(count % 4096u) * 0.61803399);
     let sample_hit = path_trace(origin, dir, draw, &rng_state);
     return vec4<f32>(min(sample_hit.rgb, vec3<f32>(FIREFLY_CLAMP)), sample_hit.a);

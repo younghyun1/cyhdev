@@ -3,7 +3,11 @@
 //! accumulation target; the present pipeline tone-maps that target onto the
 //! canvas.
 
-const TRACE_WGSL: &str = include_str!("shaders/trace.wgsl");
+const TRACE_WGSL: &str = concat!(
+    include_str!("shaders/trace.wgsl"),
+    "\n",
+    include_str!("shaders/lighting.wgsl")
+);
 const PRESENT_WGSL: &str = include_str!("shaders/present.wgsl");
 
 pub(super) enum TracePipeline {

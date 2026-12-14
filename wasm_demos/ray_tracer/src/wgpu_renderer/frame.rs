@@ -75,6 +75,7 @@ impl GpuState {
             cam_up: cam.up.uniform(),
             cam_params: [cam.half_width, cam.half_height, DISTANCE, APERTURE],
             spheres: crate::scene::SPHERES,
+            columns: crate::columns::COLUMNS,
         };
         self.queue
             .write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&uniforms));

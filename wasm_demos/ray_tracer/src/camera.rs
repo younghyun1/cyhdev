@@ -19,10 +19,7 @@ pub(crate) const DISTANCE: f32 = 8.6;
 pub(crate) const APERTURE: f32 = 0.028;
 
 pub(crate) fn build_camera(w: u32, h: u32, yaw: f32, pitch: f32) -> Camera {
-    // Fit the group horizontally on narrow displays and keep headroom on ultrawide ones.
     let aspect = w as f32 / h as f32;
-    let half_height = (0.43 / aspect).max(0.28);
-    let half_width = aspect * half_height;
     let target = V3::new(0.0, 1.18, 0.0);
     let eye = target
         + V3::new(
@@ -33,6 +30,25 @@ pub(crate) fn build_camera(w: u32, h: u32, yaw: f32, pitch: f32) -> Camera {
     let forward = (target - eye).norm();
     let right = forward.cross(V3::new(0.0, 1.0, 0.0)).norm();
     let up = right.cross(forward);
+    // The nearest column can swing into the edge of a narrow viewport.
+    // Fit the two ends of each column and its finial with a small lens margin.
+    let mut half_height = (0.49 / aspect).max(0.294);
+    let mut fit = |position: V3, radius: f32| {
+        let offset = position - eye;
+        let depth = offset.dot(forward);
+        let margin = radius + APERTURE;
+        let width = (offset.dot(right).abs() + margin) / (depth - margin);
+        let height = (offset.dot(up).abs() + margin) / (depth - margin);
+        half_height = half_height.max(width / aspect).max(height);
+    };
+    for [x, z, r, h] in crate::columns::COLUMNS {
+        fit(V3::new(x, 0.0, z), r);
+        fit(V3::new(x, h, z), r);
+    }
+    for sphere in crate::scene::SPHERES {
+        fit(sphere.position(), sphere.radius);
+    }
+    let half_width = aspect * half_height;
     Camera {
         eye,
         right,
@@ -65,17 +81,24 @@ mod tests {
     use crate::scene::SPHERES;
 
     #[test]
-    fn opening_view_keeps_every_sphere_in_the_frame() {
+    fn orbit_keeps_every_sphere_in_the_frame() {
         let orbit = OrbitDrag::initial();
         for (w, h) in [(390, 844), (640, 480), (1280, 720), (2560, 1080)] {
-            let cam = build_camera(w, h, orbit.yaw(), orbit.pitch());
-            for sphere in SPHERES {
-                let offset = sphere.position() - cam.eye;
-                let depth = offset.dot(cam.forward);
-                for (axis, extent) in [(cam.right, cam.half_width), (cam.up, cam.half_height)] {
-                    // Signed distances to the two frustum planes, allowing for lens jitter.
-                    let margin = depth * extent - offset.dot(axis).abs();
-                    assert!(margin > sphere.radius * (1.0 + extent * extent).sqrt() + APERTURE);
+            for (yaw, pitch) in [
+                (orbit.yaw(), orbit.pitch()),
+                (1.35, 0.49),
+                (-2.0, 0.1),
+                (2.5, 1.35),
+            ] {
+                let cam = build_camera(w, h, yaw, pitch);
+                for sphere in SPHERES {
+                    let offset = sphere.position() - cam.eye;
+                    let depth = offset.dot(cam.forward);
+                    for (axis, extent) in [(cam.right, cam.half_width), (cam.up, cam.half_height)] {
+                        // Signed distances to the two frustum planes, allowing for lens jitter.
+                        let margin = depth * extent - offset.dot(axis).abs();
+                        assert!(margin > sphere.radius * (1.0 + extent * extent).sqrt() + APERTURE);
+                    }
                 }
             }
         }

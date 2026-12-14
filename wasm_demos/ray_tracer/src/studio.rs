@@ -1,4 +1,4 @@
-//! Lighting for the open studio. Keep the analytic lights in sync with trace.wgsl.
+//! Lighting for the open studio. Keep the analytic lights in sync with lighting.wgsl.
 
 use crate::rng::Rng;
 use crate::scene::{EPS, Ray, occluded};
@@ -78,7 +78,11 @@ pub(crate) fn hoop(ray: &Ray, limit: f32) -> V3 {
 
 pub(crate) fn floor_color(p: V3) -> V3 {
     let r = (p.x * p.x + p.z * p.z).sqrt();
-    if (r - 3.02).abs() < 0.012 || (r - 3.11).abs() < 0.006 {
+    let tick = (2.82..3.02).contains(&r) && {
+        let angle = p.z.atan2(p.x);
+        (angle * 60.0).sin().abs() < 0.15 && (r > 2.93 || (angle * 12.0).sin().abs() < 0.05)
+    };
+    if tick || (r - 3.02).abs() < 0.012 || (r - 3.11).abs() < 0.006 {
         V3::new(0.40, 0.22, 0.08)
     } else {
         V3::new(0.042, 0.079, 0.103)

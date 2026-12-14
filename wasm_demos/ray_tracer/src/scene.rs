@@ -1,5 +1,6 @@
 //! Studio geometry shared by the CPU tracer and the GPU uniform buffer.
 
+use crate::columns::{self, COLUMNS};
 use crate::vec3::V3;
 
 pub(crate) struct Ray {
@@ -11,7 +12,13 @@ pub(crate) struct Hit {
     pub(crate) t: f32,
     pub(crate) normal: V3,
     pub(crate) front: bool,
-    pub(crate) sphere: Option<Sphere>,
+    pub(crate) surface: Surface,
+}
+
+pub(crate) enum Surface {
+    Floor,
+    Column(f32),
+    Ball(Sphere),
 }
 
 pub(crate) const EPS: f32 = 0.001;
@@ -43,14 +50,24 @@ const fn sphere(x: f32, z: f32, radius: f32, color: [f32; 3], kind: u32, param: 
     }
 }
 
-// Metal uses reflection spread, glass uses index of refraction and absorption per unit.
-pub(crate) const SPHERES: [Sphere; 6] = [
-    sphere(-0.99, -0.35, 1.12, [0.98, 0.52, 0.12], METAL, 0.035),
+const fn on_column(index: usize, radius: f32, color: [f32; 3], kind: u32) -> Sphere {
+    let [x, z, _, h] = COLUMNS[index];
+    let mut ball = sphere(x, z, radius, color, kind, 0.006);
+    ball.center[1] += h;
+    ball
+}
+
+// Metal uses GGX slope roughness. Glass uses index of refraction and absorption per unit.
+pub(crate) const SPHERES: [Sphere; 9] = [
+    sphere(-0.99, -0.35, 1.12, [0.98, 0.52, 0.12], METAL, 0.007),
     sphere(1.2, 0.21, 0.94, [0.65, 0.095, 0.055], GLASS, 1.50),
     sphere(-2.19, 0.78, 0.54, [0.82, 0.065, 0.026], DIFFUSE, 0.0),
     sphere(-0.25, 1.21, 0.40, [0.83, 0.77, 0.66], DIFFUSE, 0.0),
-    sphere(0.68, 1.53, 0.205, [0.98, 0.52, 0.12], METAL, 0.012),
-    sphere(2.61, -0.72, 0.48, [0.30, 0.48, 0.60], METAL, 0.09),
+    sphere(0.68, 1.53, 0.205, [0.98, 0.52, 0.12], METAL, 0.004),
+    sphere(2.61, -0.72, 0.48, [0.30, 0.48, 0.60], METAL, 0.018),
+    on_column(2, 0.245, [0.97, 0.57, 0.21], METAL),
+    on_column(6, 0.28, [0.88, 0.69, 0.45], DIFFUSE),
+    on_column(8, 0.18, [0.88, 0.10, 0.04], DIFFUSE),
 ];
 
 impl Sphere {
@@ -75,6 +92,9 @@ impl Sphere {
 
 pub(crate) fn occluded(ray: &Ray, distance: f32) -> bool {
     SPHERES.iter().any(|s| s.intersect(ray, distance).is_some())
+        || COLUMNS
+            .iter()
+            .any(|&c| columns::intersect(ray, c, distance).is_some())
 }
 
 pub(crate) fn trace_scene(ray: &Ray) -> Option<Hit> {
@@ -88,7 +108,7 @@ pub(crate) fn trace_scene(ray: &Ray) -> Option<Hit> {
                 t,
                 normal: V3::new(0.0, 1.0, 0.0),
                 front: true,
-                sphere: None,
+                surface: Surface::Floor,
             });
         }
     }
@@ -101,7 +121,18 @@ pub(crate) fn trace_scene(ray: &Ray) -> Option<Hit> {
                 t,
                 normal: if front { outward } else { -outward },
                 front,
-                sphere: Some(sphere),
+                surface: Surface::Ball(sphere),
+            });
+        }
+    }
+    for c in COLUMNS {
+        if let Some((t, normal)) = columns::intersect(ray, c, closest) {
+            closest = t;
+            result = Some(Hit {
+                t,
+                normal,
+                front: true,
+                surface: Surface::Column(c[3]),
             });
         }
     }
@@ -114,9 +145,14 @@ mod tests {
     use crate::vec3::V3;
 
     #[test]
-    fn spheres_rest_on_the_floor_without_overlapping() {
+    fn spheres_rest_on_the_floor_or_columns_without_overlapping() {
         for (index, sphere) in SPHERES.iter().enumerate() {
-            assert_eq!(sphere.center[1], sphere.radius);
+            assert!(
+                sphere.center[1] == sphere.radius
+                    || super::COLUMNS
+                        .iter()
+                        .any(|&[x, z, _, h]| sphere.center == [x, h + sphere.radius, z])
+            );
             for other in &SPHERES[..index] {
                 assert!(
                     (other.position() - sphere.position()).len() > other.radius + sphere.radius
