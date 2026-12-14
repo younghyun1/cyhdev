@@ -1,7 +1,7 @@
 //! State of the GPU renderer and the uniform block its shaders read.
 
 use bytemuck::{Pod, Zeroable};
-use web_sys::{HtmlCanvasElement, HtmlElement, Performance, Window};
+use web_sys::{HtmlCanvasElement, Performance, Window};
 
 use crate::orbit::OrbitDrag;
 use crate::pass_budget::PassBudget;
@@ -9,7 +9,6 @@ use crate::view::CameraInvalidation;
 
 /// Matches `MAX_BOUNCE` in the trace shader; used to estimate rays per pass.
 pub(super) const MAX_BOUNCE: u32 = 10;
-pub(super) const CAMERA_LENS_RADIUS: f32 = 0.035;
 /// Passes traced per frame before the budget adapts, and its ceiling.
 pub(super) const INITIAL_TRACE_PASSES_PER_FRAME: u32 = 4;
 pub(super) const MAX_TRACE_PASSES_PER_FRAME: u32 = 24;
@@ -24,6 +23,7 @@ pub(super) struct Uniforms {
     pub(super) cam_right: [f32; 4],
     pub(super) cam_up: [f32; 4],
     pub(super) cam_params: [f32; 4],
+    pub(super) spheres: [crate::scene::Sphere; crate::scene::SPHERES.len()],
 }
 
 pub(super) struct AccumTarget {
@@ -52,7 +52,7 @@ pub(super) struct GpuState {
     pub(super) window: Window,
     pub(super) perf: Performance,
     pub(super) canvas: HtmlCanvasElement,
-    pub(super) hud: HtmlElement,
+    pub(super) hud: crate::hud::Hud,
 
     pub(super) surface: wgpu::Surface<'static>,
     pub(super) device: wgpu::Device,

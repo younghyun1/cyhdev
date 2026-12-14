@@ -69,6 +69,7 @@ pub(crate) fn start() -> Result<(), String> {
         perf,
         canvas.clone(),
         ctx,
+        crate::hud::Hud::new(&document)?,
         size,
     )));
 

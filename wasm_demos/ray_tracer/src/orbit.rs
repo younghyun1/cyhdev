@@ -4,7 +4,8 @@
 /// Camera rotation per CSS pixel of pointer travel.
 const RADIANS_PER_PIXEL: f32 = 0.005;
 /// Keeps the camera from passing over the top or under the floor.
-const PITCH_LIMIT: f32 = 1.2;
+const PITCH_LIMIT: f32 = 1.35;
+const MIN_PITCH: f32 = -0.10;
 /// Bit of the primary button in a pointer event's pressed-buttons mask.
 const PRIMARY_BUTTON: u16 = 1;
 
@@ -17,6 +18,9 @@ pub(crate) struct OrbitDrag {
 }
 
 impl OrbitDrag {
+    pub(crate) fn initial() -> Self {
+        Self::new(0.50, 0.19)
+    }
     pub(crate) fn new(yaw: f32, pitch: f32) -> Self {
         Self {
             dragging: false,
@@ -68,14 +72,14 @@ impl OrbitDrag {
             return false;
         }
         self.yaw += dx as f32 * RADIANS_PER_PIXEL;
-        self.pitch = (self.pitch + dy as f32 * RADIANS_PER_PIXEL).clamp(-PITCH_LIMIT, PITCH_LIMIT);
+        self.pitch = (self.pitch + dy as f32 * RADIANS_PER_PIXEL).clamp(MIN_PITCH, PITCH_LIMIT);
         true
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{OrbitDrag, PITCH_LIMIT};
+    use super::{MIN_PITCH, OrbitDrag, PITCH_LIMIT};
 
     #[test]
     fn dragging_turns_the_camera_by_pointer_travel() {
@@ -98,7 +102,7 @@ mod tests {
         assert!(orbit.moved(0.0, 10_000.0, 1));
         assert_eq!(orbit.pitch(), PITCH_LIMIT);
         assert!(orbit.moved(0.0, -10_000.0, 1));
-        assert_eq!(orbit.pitch(), -PITCH_LIMIT);
+        assert_eq!(orbit.pitch(), MIN_PITCH);
     }
 
     /// The release happened outside the viewport, so only the mask on the

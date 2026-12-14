@@ -1,7 +1,7 @@
 //! Device, surface and resource creation for the GPU renderer. Any failure
 //! is returned so the caller can fall back to the CPU renderer.
 
-use web_sys::{HtmlCanvasElement, HtmlElement, Window};
+use web_sys::{HtmlCanvasElement, Window};
 
 use super::pipelines::Pipelines;
 use super::state::{
@@ -16,7 +16,7 @@ impl GpuState {
     pub(super) async fn new(
         window: Window,
         canvas: HtmlCanvasElement,
-        hud: HtmlElement,
+        hud: crate::hud::Hud,
     ) -> Result<Self, String> {
         let perf = browser::performance(&window)?;
         let (css_width, css_height) = browser::viewport_css_size(&window)
@@ -62,7 +62,7 @@ impl GpuState {
             .formats
             .iter()
             .copied()
-            .find(|f| f.has_srgb_suffix())
+            .find(|f| !f.has_srgb_suffix())
             .or_else(|| caps.formats.first().copied())
             .ok_or_else(|| "surface reports no texture formats".to_string())?;
 
@@ -144,7 +144,7 @@ impl GpuState {
             frame: 0,
             iteration: 0,
             seed_salt: 0xA53B_1F27,
-            orbit: OrbitDrag::new(0.0, 0.15),
+            orbit: OrbitDrag::initial(),
             camera_moved: CameraInvalidation::default(),
             last_frame_start: 0.0,
             pass_budget: PassBudget::new(

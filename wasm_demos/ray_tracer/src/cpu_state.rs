@@ -4,6 +4,7 @@ use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement, Performance, Window};
 
 use crate::browser;
 use crate::camera::{Camera, make_ray};
+use crate::hud::Hud;
 use crate::orbit::OrbitDrag;
 use crate::path_trace::{path_trace, tonemap};
 use crate::rng::Rng;
@@ -20,6 +21,7 @@ pub(crate) struct State {
     pub(crate) perf: Performance,
     pub(crate) canvas: HtmlCanvasElement,
     pub(crate) ctx: CanvasRenderingContext2d,
+    pub(crate) hud: Hud,
     pub(crate) render_w: u32,
     pub(crate) render_h: u32,
     pub(crate) accum: Vec<f32>,
@@ -57,6 +59,7 @@ impl State {
         perf: Performance,
         canvas: HtmlCanvasElement,
         ctx: CanvasRenderingContext2d,
+        hud: Hud,
         (render_w, render_h): (u32, u32),
     ) -> Self {
         let n = (render_w * render_h) as usize;
@@ -66,6 +69,7 @@ impl State {
             perf,
             canvas,
             ctx,
+            hud,
             render_w,
             render_h,
             accum: vec![0.0; n * 3],
@@ -88,7 +92,7 @@ impl State {
             passes_per_sec: 0.0,
             samples_per_sec: 0.0,
             rays_per_sec: 0.0,
-            orbit: OrbitDrag::new(0.0, 0.15),
+            orbit: OrbitDrag::initial(),
             camera_moved: CameraInvalidation::default(),
             last_time: now,
         };

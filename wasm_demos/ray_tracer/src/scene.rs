@@ -1,6 +1,4 @@
-//! The CPU path tracer's scene: a room, an area light, spheres and boxes,
-//! and the ray intersections against them. The GPU shader holds the same
-//! scene in WGSL.
+//! Studio geometry shared by the CPU tracer and the GPU uniform buffer.
 
 use crate::vec3::V3;
 
@@ -10,221 +8,139 @@ pub(crate) struct Ray {
 }
 
 pub(crate) struct Hit {
-    #[allow(dead_code)]
     pub(crate) t: f32,
-    pub(crate) pos: V3,
     pub(crate) normal: V3,
-    pub(crate) mat_id: u8,
     pub(crate) front: bool,
+    pub(crate) sphere: Option<Sphere>,
 }
 
 pub(crate) const EPS: f32 = 0.001;
-const INF: f32 = 1e20;
+pub(crate) const DIFFUSE: u32 = 0;
+pub(crate) const METAL: u32 = 1;
+pub(crate) const GLASS: u32 = 2;
 
-// ---- Intersections ----
-fn hit_sphere(center: V3, radius: f32, ray: &Ray, t_max: f32) -> Option<(f32, V3, bool)> {
-    let oc = ray.o - center;
-    let a = ray.d.dot(ray.d);
-    let hb = oc.dot(ray.d);
-    let c = oc.dot(oc) - radius * radius;
-    let disc = hb * hb - a * c;
-    if disc < 0.0 {
-        return None;
-    }
-    let sq = disc.sqrt();
-    let mut t = (-hb - sq) / a;
-    if t < EPS || t > t_max {
-        t = (-hb + sq) / a;
-        if t < EPS || t > t_max {
-            return None;
-        }
-    }
-    let pos = ray.o + ray.d * t;
-    let outward = (pos - center) / radius;
-    let front = ray.d.dot(outward) < 0.0;
-    let normal = if front { outward } else { -outward };
-    Some((t, normal, front))
+/// Three 16-byte rows, matching Sphere in trace.wgsl.
+#[repr(C)]
+#[derive(Clone, Copy)]
+#[cfg_attr(target_arch = "wasm32", derive(bytemuck::Pod, bytemuck::Zeroable))]
+pub(crate) struct Sphere {
+    pub(crate) center: [f32; 3],
+    pub(crate) radius: f32,
+    pub(crate) color: [f32; 3],
+    pub(crate) param: f32,
+    pub(crate) kind: u32,
+    padding: [u32; 3],
 }
 
-fn hit_quad(corner: V3, u: V3, v: V3, ray: &Ray, t_max: f32) -> Option<(f32, V3, bool)> {
-    let n = u.cross(v);
-    let normal = n.norm();
-    let denom = normal.dot(ray.d);
-    if denom.abs() < 1e-8 {
-        return None;
+const fn sphere(x: f32, z: f32, radius: f32, color: [f32; 3], kind: u32, param: f32) -> Sphere {
+    Sphere {
+        center: [x, radius, z],
+        radius,
+        color,
+        param,
+        kind,
+        padding: [0; 3],
     }
-    let d = normal.dot(corner);
-    let t = (d - normal.dot(ray.o)) / denom;
-    if t < EPS || t > t_max {
-        return None;
+}
+
+// Metal uses reflection spread, glass uses index of refraction and absorption per unit.
+pub(crate) const SPHERES: [Sphere; 6] = [
+    sphere(-0.99, -0.35, 1.12, [0.98, 0.52, 0.12], METAL, 0.035),
+    sphere(1.2, 0.21, 0.94, [0.65, 0.095, 0.055], GLASS, 1.50),
+    sphere(-2.19, 0.78, 0.54, [0.82, 0.065, 0.026], DIFFUSE, 0.0),
+    sphere(-0.25, 1.21, 0.40, [0.83, 0.77, 0.66], DIFFUSE, 0.0),
+    sphere(0.68, 1.53, 0.205, [0.98, 0.52, 0.12], METAL, 0.012),
+    sphere(2.61, -0.72, 0.48, [0.30, 0.48, 0.60], METAL, 0.09),
+];
+
+impl Sphere {
+    pub(crate) fn position(&self) -> V3 {
+        V3::new(self.center[0], self.center[1], self.center[2])
     }
-    let p = ray.o + ray.d * t;
-    let planar = p - corner;
-    let n_sq = n.dot(n);
-    let alpha = planar.cross(v).dot(n) / n_sq;
-    let beta = u.cross(planar).dot(n) / n_sq;
-    if alpha < 0.0 || alpha > 1.0 || beta < 0.0 || beta > 1.0 {
-        return None;
+
+    // All directions are unit length, including the shadow rays.
+    fn intersect(&self, ray: &Ray, limit: f32) -> Option<f32> {
+        let oc = ray.o - self.position();
+        let hb = oc.dot(ray.d);
+        let disc = hb * hb - (oc.dot(oc) - self.radius * self.radius);
+        if disc < 0.0 {
+            return None;
+        }
+        let root = disc.sqrt();
+        let near = -hb - root;
+        let t = if near < EPS { -hb + root } else { near };
+        (t >= EPS && t < limit).then_some(t)
     }
-    let front = denom < 0.0;
-    let norm = if front { normal } else { -normal };
-    Some((t, norm, front))
+}
+
+pub(crate) fn occluded(ray: &Ray, distance: f32) -> bool {
+    SPHERES.iter().any(|s| s.intersect(ray, distance).is_some())
 }
 
 pub(crate) fn trace_scene(ray: &Ray) -> Option<Hit> {
-    let mut closest = INF;
-    let mut result: Option<Hit> = None;
-    const HW: f32 = 4.2;
-    const HD: f32 = 3.0;
-    const RH: f32 = 5.6;
-
-    macro_rules! check {
-        ($test:expr, $mat:expr) => {
-            if let Some((t, normal, front)) = $test {
-                if t < closest {
-                    closest = t;
-                    result = Some(Hit {
-                        t,
-                        pos: ray.o + ray.d * t,
-                        normal,
-                        mat_id: $mat,
-                        front,
-                    });
-                }
-            }
-        };
+    let mut result = None;
+    let mut closest = f32::INFINITY;
+    if ray.d.y < 0.0 {
+        let t = -ray.o.y / ray.d.y;
+        if t >= EPS {
+            closest = t;
+            result = Some(Hit {
+                t,
+                normal: V3::new(0.0, 1.0, 0.0),
+                front: true,
+                sphere: None,
+            });
+        }
     }
-
-    // Room shell
-    check!(
-        hit_quad(
-            V3::new(-HW, 0.0, -HD),
-            V3::new(2.0 * HW, 0.0, 0.0),
-            V3::new(0.0, 0.0, 2.0 * HD),
-            ray,
-            closest
-        ),
-        9
-    );
-    check!(
-        hit_quad(
-            V3::new(-HW, RH, -HD),
-            V3::new(2.0 * HW, 0.0, 0.0),
-            V3::new(0.0, 0.0, 2.0 * HD),
-            ray,
-            closest
-        ),
-        10
-    );
-    check!(
-        hit_quad(
-            V3::new(-HW, 0.0, -HD),
-            V3::new(2.0 * HW, 0.0, 0.0),
-            V3::new(0.0, RH, 0.0),
-            ray,
-            closest
-        ),
-        11
-    );
-    check!(
-        hit_quad(
-            V3::new(-HW, 0.0, -HD),
-            V3::new(0.0, 0.0, 2.0 * HD),
-            V3::new(0.0, RH, 0.0),
-            ray,
-            closest
-        ),
-        1
-    );
-    check!(
-        hit_quad(
-            V3::new(HW, 0.0, -HD),
-            V3::new(0.0, 0.0, 2.0 * HD),
-            V3::new(0.0, RH, 0.0),
-            ray,
-            closest
-        ),
-        2
-    );
-    // Area light
-    check!(
-        hit_quad(
-            V3::new(-1.3, RH - 0.02, -0.9),
-            V3::new(2.6, 0.0, 0.0),
-            V3::new(0.0, 0.0, 1.8),
-            ray,
-            closest
-        ),
-        3
-    );
-    // Spheres
-    check!(hit_sphere(V3::new(1.5, 1.0, 0.2), 1.0, ray, closest), 5);
-    check!(hit_sphere(V3::new(-1.8, 0.8, -0.4), 0.8, ray, closest), 4);
-    check!(hit_sphere(V3::new(2.7, 0.42, -1.6), 0.42, ray, closest), 8);
-    check!(hit_sphere(V3::new(-1.5, 0.55, 1.5), 0.55, ray, closest), 6);
-    check!(hit_sphere(V3::new(0.2, 0.35, 1.9), 0.35, ray, closest), 7);
-    check!(hit_sphere(V3::new(-3.0, 0.3, 1.4), 0.3, ray, closest), 16);
-    // Boxes (metal pillar + diffuse riser)
-    check!(
-        hit_box(
-            V3::new(-3.2, 0.0, -2.4),
-            V3::new(-2.4, 2.2, -1.6),
-            ray,
-            closest
-        ),
-        14
-    );
-    check!(
-        hit_box(V3::new(2.0, 0.0, 1.4), V3::new(2.8, 0.5, 2.2), ray, closest),
-        15
-    );
-    let _ = closest;
+    for sphere in SPHERES {
+        if let Some(t) = sphere.intersect(ray, closest) {
+            let outward = (ray.o + ray.d * t - sphere.position()).norm();
+            let front = ray.d.dot(outward) < 0.0;
+            closest = t;
+            result = Some(Hit {
+                t,
+                normal: if front { outward } else { -outward },
+                front,
+                sphere: Some(sphere),
+            });
+        }
+    }
     result
 }
 
-fn hit_box(bmin: V3, bmax: V3, ray: &Ray, t_max: f32) -> Option<(f32, V3, bool)> {
-    let inv = V3::new(1.0 / ray.d.x, 1.0 / ray.d.y, 1.0 / ray.d.z);
-    let t0 = (bmin - ray.o) * inv;
-    let t1 = (bmax - ray.o) * inv;
-    let tsmall = V3::new(t0.x.min(t1.x), t0.y.min(t1.y), t0.z.min(t1.z));
-    let tbig = V3::new(t0.x.max(t1.x), t0.y.max(t1.y), t0.z.max(t1.z));
-    let tn = tsmall.x.max(tsmall.y).max(tsmall.z);
-    let tf = tbig.x.min(tbig.y).min(tbig.z);
-    if tn > tf || tf < EPS {
-        return None;
-    }
-    let (t, on_far) = if tn < EPS { (tf, true) } else { (tn, false) };
-    if t < EPS || t > t_max {
-        return None;
-    }
-    let mut n = if !on_far {
-        if tn == tsmall.x {
-            V3::new(-ray.d.x.signum(), 0.0, 0.0)
-        } else if tn == tsmall.y {
-            V3::new(0.0, -ray.d.y.signum(), 0.0)
-        } else {
-            V3::new(0.0, 0.0, -ray.d.z.signum())
-        }
-    } else if tf == tbig.x {
-        V3::new(ray.d.x.signum(), 0.0, 0.0)
-    } else if tf == tbig.y {
-        V3::new(0.0, ray.d.y.signum(), 0.0)
-    } else {
-        V3::new(0.0, 0.0, ray.d.z.signum())
-    };
-    let front = ray.d.dot(n) < 0.0;
-    if !front {
-        n = -n;
-    }
-    Some((t, n, front))
-}
+#[cfg(test)]
+mod tests {
+    use super::{GLASS, Ray, SPHERES, occluded, trace_scene};
+    use crate::vec3::V3;
 
-pub(crate) fn checker(p: V3) -> V3 {
-    let ix = (p.x * 0.7).floor() as i32;
-    let iz = (p.z * 0.7).floor() as i32;
-    if (ix + iz) & 1 == 0 {
-        V3::new(0.82, 0.80, 0.76)
-    } else {
-        V3::new(0.18, 0.19, 0.22)
+    #[test]
+    fn spheres_rest_on_the_floor_without_overlapping() {
+        for (index, sphere) in SPHERES.iter().enumerate() {
+            assert_eq!(sphere.center[1], sphere.radius);
+            for other in &SPHERES[..index] {
+                assert!(
+                    (other.position() - sphere.position()).len() > other.radius + sphere.radius
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn glass_exit_uses_the_far_root_and_inward_normal() -> Result<(), &'static str> {
+        let glass = SPHERES
+            .iter()
+            .find(|s| s.kind == GLASS)
+            .ok_or("missing glass")?;
+        let ray = Ray {
+            o: glass.position(),
+            d: V3::new(0.0, 1.0, 0.0),
+        };
+        let hit = trace_scene(&ray).ok_or("missing exit")?;
+        assert!(!hit.front);
+        assert!((hit.t - glass.radius).abs() < 1e-5);
+        assert!(hit.normal.dot(ray.d) < -0.999);
+        assert!(!occluded(&ray, glass.radius * 0.5));
+        assert!(occluded(&ray, glass.radius * 1.5));
+        Ok(())
     }
 }

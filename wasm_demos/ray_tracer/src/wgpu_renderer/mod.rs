@@ -1,5 +1,4 @@
 mod accumulation;
-mod camera;
 mod dom;
 mod frame;
 mod pipelines;

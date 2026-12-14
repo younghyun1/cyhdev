@@ -6,7 +6,6 @@ use web_sys::ImageData;
 use crate::browser;
 use crate::camera::build_camera;
 use crate::cpu_state::State;
-use crate::view;
 
 /// Tracing time per frame; the rest of a 60 Hz frame is left to the browser.
 const FRAME_BUDGET_MS: f64 = 12.0;
@@ -21,33 +20,11 @@ impl State {
         } else {
             self.next_pixel as f64 / total_pixels as f64
         };
-        let text = format!(
-            "CPU iter {} ({:.1}%) | pass {:.2} ms | passes/s {:.2} | samples/s {:.2}M | rays/s {:.2}M | rays/pass {}",
-            self.iteration,
-            progress * 100.0,
-            self.last_pass_ms,
-            self.passes_per_sec,
-            self.samples_per_sec / 1_000_000.0,
-            self.rays_per_sec / 1_000_000.0,
-            self.last_pass_rays
-        );
-
-        let scale = view::render_scale(self.window.device_pixel_ratio());
-        let pad = (8.0 * scale).max(8.0);
-        let font_px = (12.0 * scale).max(12.0);
-        self.ctx.set_font(&format!(
-            "{}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
-            font_px as u32
+        self.hud.update("CPU", self.iteration, || format!(
+            "resolution: {}x{}\npass: {:.1}%\npass ms: {:.2}\npasses/s: {:.2}\nsamples/s: {:.2}M\nrays/s: {:.2}M\nrays/pass: {}",
+            self.render_w, self.render_h, progress * 100.0, self.last_pass_ms, self.passes_per_sec,
+            self.samples_per_sec / 1_000_000.0, self.rays_per_sec / 1_000_000.0, self.last_pass_rays
         ));
-        self.ctx.set_text_baseline("top");
-
-        let width = ((text.len() as f64) * font_px * 0.62 + pad * 2.0).max(260.0);
-        let height = font_px + pad * 1.6;
-
-        self.ctx.set_fill_style_str("rgba(0, 0, 0, 0.55)");
-        self.ctx.fill_rect(pad, pad, width, height);
-        self.ctx.set_fill_style_str("rgba(245, 245, 245, 0.95)");
-        let _ = self.ctx.fill_text(&text, pad * 1.5, pad * 1.3);
     }
 
     /// Traces as many pixels as fit in the frame budget and shows the result.

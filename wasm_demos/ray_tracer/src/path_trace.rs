@@ -1,48 +1,22 @@
-//! Light transport for the CPU path tracer: direct light sampling, material
-//! scattering, and the tone mapping applied to accumulated radiance.
+//! Light transport and tone mapping for the CPU fallback.
 
-use crate::materials::get_mat;
 use crate::rng::Rng;
-use crate::scene::{EPS, Ray, checker, trace_scene};
+use crate::scene::{DIFFUSE, EPS, GLASS, METAL, Ray, trace_scene};
+use crate::studio::{direct, environment, floor_color, hoop};
 use crate::vec3::V3;
 
 const MAX_BOUNCE: u32 = 10;
 
-// Next event estimation: sample the ceiling area light directly.
-fn sample_light(p: V3, n: V3, rng: &mut Rng) -> V3 {
-    let q = V3::new(-1.3, 5.6 - 0.02, -0.9)
-        + V3::new(2.6, 0.0, 0.0) * rng.f32()
-        + V3::new(0.0, 0.0, 1.8) * rng.f32();
-    let to = q - p;
-    let dist2 = to.dot(to);
-    let dist = dist2.sqrt();
-    let wi = to * (1.0 / dist);
-    let cos_s = n.dot(wi);
-    let cos_l = V3::new(0.0, -1.0, 0.0).dot(-wi);
-    if cos_s <= 0.0 || cos_l <= 0.0 {
-        return V3::splat(0.0);
-    }
-    let shadow = Ray {
-        o: p + n * EPS,
-        d: wi,
-    };
-    match trace_scene(&shadow) {
-        Some(h) if h.mat_id == 3 => {
-            let g = (cos_s * cos_l) / dist2;
-            V3::new(18.0, 16.2, 12.6) * (g * 4.68 / std::f32::consts::PI)
-        }
-        _ => V3::splat(0.0),
-    }
-}
-
-// ---- Fresnel ----
 fn schlick(cosine: f32, ior: f32) -> f32 {
-    let mut r0 = (1.0 - ior) / (1.0 + ior);
-    r0 *= r0;
+    let r0 = ((1.0 - ior) / (1.0 + ior)).powi(2);
     r0 + (1.0 - r0) * (1.0 - cosine).powi(5)
 }
 
-// ---- Path trace ----
+fn glossy(direction: V3, normal: V3, spread: f32, rng: &mut Rng) -> V3 {
+    let jitter = V3::new(rng.f32() - 0.5, rng.f32() - 0.5, rng.f32() - 0.5);
+    (direction.reflect(normal) + jitter * spread).norm()
+}
+
 pub(crate) fn path_trace(primary: &Ray, rng: &mut Rng) -> (V3, u32) {
     let mut ray = Ray {
         o: primary.o,
@@ -50,89 +24,81 @@ pub(crate) fn path_trace(primary: &Ray, rng: &mut Rng) -> (V3, u32) {
     };
     let mut throughput = V3::splat(1.0);
     let mut radiance = V3::splat(0.0);
-    let mut rays = 0u32;
-    let mut specular = true;
+    let mut rays = 0;
+    let mut specular = false;
 
     for bounce in 0..MAX_BOUNCE {
-        rays = rays.wrapping_add(1);
+        rays += 1;
         let hit = match trace_scene(&ray) {
             Some(h) => h,
-            None => break,
-        };
-
-        let mat = get_mat(hit.mat_id);
-
-        // Emissive: main light (id 3) is covered by NEE on diffuse paths, so only
-        // add it directly on specular/camera arrival to avoid double counting.
-        if mat.kind == 3 {
-            if specular || hit.mat_id != 3 {
-                radiance = radiance + throughput * mat.albedo * mat.param;
-            }
-            break;
-        }
-
-        match mat.kind {
-            0 => {
-                // Diffuse + direct light sampling
-                let albedo = if hit.mat_id == 9 {
-                    checker(hit.pos)
-                } else {
-                    mat.albedo
-                };
-                radiance = radiance + throughput * albedo * sample_light(hit.pos, hit.normal, rng);
-                ray.o = hit.pos + hit.normal * EPS;
-                ray.d = rng.cos_hemisphere(hit.normal);
-                throughput = throughput * albedo;
-                specular = false;
-            }
-            1 => {
-                // Metal
-                let reflected = ray.d.norm().reflect(hit.normal);
-                let fuzz = mat.param;
-                ray.o = hit.pos + hit.normal * EPS;
-                ray.d = (reflected
-                    + V3::new(rng.f32() - 0.5, rng.f32() - 0.5, rng.f32() - 0.5) * fuzz)
-                    .norm();
-                if ray.d.dot(hit.normal) < 0.0 {
-                    break;
-                }
-                throughput = throughput * mat.albedo;
-                specular = true;
-            }
-            2 => {
-                // Dielectric
-                let ratio = if hit.front {
-                    1.0 / mat.param
-                } else {
-                    mat.param
-                };
-                let unit = ray.d.norm();
-                let cos_theta = (-unit).dot(hit.normal).min(1.0);
-                let sin_theta = (1.0 - cos_theta * cos_theta).max(0.0).sqrt();
-                let cannot_refract = ratio * sin_theta > 1.0;
-                let should_reflect = schlick(cos_theta, ratio) > rng.f32();
-
-                if cannot_refract || should_reflect {
-                    ray.d = unit.reflect(hit.normal);
-                } else {
-                    ray.d = unit.refract(hit.normal, ratio);
-                }
-                ray.o = hit.pos + ray.d * EPS;
-                specular = true;
-            }
-            _ => break,
-        }
-
-        // Russian roulette
-        if bounce > 4 {
-            let p = throughput.max_comp().max(0.05);
-            if rng.f32() > p {
+            None => {
+                radiance = radiance
+                    + throughput * (hoop(&ray, f32::INFINITY) + environment(&ray, specular));
                 break;
             }
-            throughput = throughput / p;
+        };
+        radiance = radiance + throughput * hoop(&ray, hit.t);
+        let p = ray.o + ray.d * hit.t;
+        let n = hit.normal;
+        let cosine = (-ray.d).dot(n).clamp(0.0, 1.0);
+        ray.o = p + n * EPS;
+        specular = true;
+        if let Some(sphere) = hit.sphere {
+            let [r, g, b] = sphere.color;
+            let tint = V3::new(r, g, b);
+            match sphere.kind {
+                DIFFUSE => {
+                    throughput = throughput * tint;
+                    radiance = radiance + throughput * direct(p, n, rng);
+                    ray.d = rng.cos_hemisphere(n);
+                    specular = false;
+                }
+                METAL => {
+                    ray.d = glossy(ray.d, n, sphere.param, rng);
+                    if ray.d.dot(n) <= 0.0 {
+                        break;
+                    }
+                    throughput =
+                        throughput * (tint + (V3::splat(1.0) - tint) * (1.0 - cosine).powi(5));
+                }
+                GLASS => {
+                    // Beer-Lambert absorption applies only to the distance travelled inside.
+                    if !hit.front {
+                        throughput = throughput
+                            * V3::new((-r * hit.t).exp(), (-g * hit.t).exp(), (-b * hit.t).exp());
+                    }
+                    let ratio = if hit.front {
+                        1.0 / sphere.param
+                    } else {
+                        sphere.param
+                    };
+                    if ratio * ratio * (1.0 - cosine * cosine) > 1.0
+                        || schlick(cosine, ratio) > rng.f32()
+                    {
+                        ray.d = ray.d.reflect(n);
+                    } else {
+                        ray.d = ray.d.refract(n, ratio).norm();
+                        ray.o = p - n * EPS;
+                    }
+                }
+                _ => break,
+            }
+        } else {
+            // Directly light the slate base and continue through the glossy top coat.
+            let coat = 0.14 + 0.86 * (1.0 - cosine).powi(5);
+            radiance = radiance + throughput * floor_color(p) * direct(p, n, rng) * (1.0 - coat);
+            throughput = throughput * coat;
+            ray.d = glossy(ray.d, n, 0.028, rng);
+            ray.d.y = ray.d.y.abs();
+        }
+        if bounce > 4 {
+            let probability = throughput.max_comp().clamp(0.05, 1.0);
+            if rng.f32() > probability {
+                break;
+            }
+            throughput = throughput / probability;
         }
     }
-
     (radiance, rays)
 }
 
@@ -148,5 +114,41 @@ pub(crate) fn tonemap(c: V3) -> V3 {
         x: mapped.x.powf(1.0 / 2.2),
         y: mapped.y.powf(1.0 / 2.2),
         z: mapped.z.powf(1.0 / 2.2),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_BOUNCE, path_trace, tonemap};
+    use crate::camera::{build_camera, make_ray};
+    use crate::rng::Rng;
+
+    #[test]
+    fn orbit_views_render_finite_radiance_and_contrast() {
+        let mut rng = Rng(42);
+        for (yaw, pitch) in [
+            (0.5, 0.19),
+            (std::f32::consts::FRAC_PI_2, 1.3),
+            (std::f32::consts::PI, 0.0),
+            (-1.5, 0.5),
+        ] {
+            let camera = build_camera(64, 36, yaw, pitch);
+            let mut dark = 1.0_f32;
+            let mut bright = 0.0_f32;
+            for y in 0..36 {
+                for x in 0..64 {
+                    let ray = make_ray(x, y, &camera, &mut rng);
+                    let (color, rays) = path_trace(&ray, &mut rng);
+                    assert!((1..=MAX_BOUNCE).contains(&rays));
+                    for channel in [color.x, color.y, color.z] {
+                        assert!(channel.is_finite() && channel >= 0.0);
+                    }
+                    let level = tonemap(color).max_comp();
+                    dark = dark.min(level);
+                    bright = bright.max(level);
+                }
+            }
+            assert!(bright - dark > 0.5);
+        }
     }
 }

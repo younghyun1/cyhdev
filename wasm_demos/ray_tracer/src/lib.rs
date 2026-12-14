@@ -10,7 +10,7 @@ mod camera;
 mod cpu_frame;
 mod cpu_renderer;
 mod cpu_state;
-mod materials;
+mod hud;
 mod orbit;
 // Only the GPU renderer budgets passes; host builds keep it for its tests.
 #[cfg(any(target_arch = "wasm32", test))]
@@ -18,6 +18,7 @@ mod pass_budget;
 mod path_trace;
 mod rng;
 mod scene;
+mod studio;
 mod vec3;
 mod view;
 // wgpu's canvas surface exists only on wasm32; host builds keep the CPU path

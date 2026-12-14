@@ -11,6 +11,10 @@ pub(crate) struct V3 {
 }
 
 impl V3 {
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn uniform(self) -> [f32; 4] {
+        [self.x, self.y, self.z, 0.0]
+    }
     pub(crate) fn new(x: f32, y: f32, z: f32) -> Self {
         Self { x, y, z }
     }

@@ -1,8 +1,8 @@
 //! One animation frame of the GPU renderer: trace passes into the
 //! accumulation targets, present, and the statistics shown above the image.
 
-use super::camera::build_camera;
-use super::state::{CAMERA_LENS_RADIUS, GpuState, MAX_BOUNCE, Uniforms};
+use super::state::{GpuState, MAX_BOUNCE, Uniforms};
+use crate::camera::{APERTURE, DISTANCE, build_camera};
 
 impl GpuState {
     fn update_stats(&mut self, pass_ms: f64) {
@@ -44,11 +44,10 @@ impl GpuState {
     }
 
     pub(super) fn update_hud(&self) {
-        self.hud.set_text_content(Some(&format!(
-            "backend: wgpu(webgl2)\nresolution: {}x{}\niteration: {}\npass ms: {:.2}\npasses/frame: {}\nframe ms: {:.2}\npasses/s: {:.2}\nsamples/s: {:.2}M\nrays/s (est): {:.2}M\nrays/pass (est): {}\ntotal rays (est): {}\ndrag: orbit camera",
+        self.hud.update("WebGL2", self.iteration, || format!(
+            "resolution: {}x{}\npass ms: {:.2}\npasses/frame: {}\nframe ms: {:.2}\npasses/s: {:.2}\nsamples/s: {:.2}M\nrays/s (est): {:.2}M\nrays/pass (est): {}\ntotal rays (est): {}",
             self.surface_config.width,
             self.surface_config.height,
-            self.iteration,
             self.stats.last_pass_ms,
             self.stats.last_frame_passes,
             self.stats.last_frame_ms,
@@ -57,7 +56,7 @@ impl GpuState {
             self.stats.rays_per_sec_est / 1_000_000.0,
             self.stats.rays_per_pass_est,
             self.stats.total_rays_est,
-        )));
+        ));
     }
 
     fn write_uniforms(&mut self) {
@@ -68,16 +67,12 @@ impl GpuState {
         let uniforms = Uniforms {
             resolution: [w as f32, h as f32, 0.0, 0.0],
             seed_data: [self.seed_salt, self.iteration, self.frame, 0],
-            cam_eye: [cam.eye[0], cam.eye[1], cam.eye[2], 0.0],
-            cam_forward: [cam.forward[0], cam.forward[1], cam.forward[2], 0.0],
-            cam_right: [cam.right[0], cam.right[1], cam.right[2], 0.0],
-            cam_up: [cam.up[0], cam.up[1], cam.up[2], 0.0],
-            cam_params: [
-                cam.tan_half_fov_x,
-                cam.tan_half_fov_y,
-                cam.focus_dist,
-                CAMERA_LENS_RADIUS,
-            ],
+            cam_eye: cam.eye.uniform(),
+            cam_forward: cam.forward.uniform(),
+            cam_right: cam.right.uniform(),
+            cam_up: cam.up.uniform(),
+            cam_params: [cam.half_width, cam.half_height, DISTANCE, APERTURE],
+            spheres: crate::scene::SPHERES,
         };
         self.queue
             .write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&uniforms));

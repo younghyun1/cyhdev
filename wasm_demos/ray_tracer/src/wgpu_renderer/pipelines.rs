@@ -135,7 +135,11 @@ impl Pipelines {
             },
             fragment: Some(wgpu::FragmentState {
                 module: &present_shader,
-                entry_point: Some("fs_main"),
+                entry_point: Some(if surface_format.has_srgb_suffix() {
+                    "fs_srgb"
+                } else {
+                    "fs_main"
+                }),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: surface_format,
                     blend: None,
