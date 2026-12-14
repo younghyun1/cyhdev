@@ -1,5 +1,5 @@
 //! Progressive path tracer for the browser. The GPU renderer draws through
-//! WebGL2; when it cannot start, the CPU renderer takes over on a 2D canvas.
+//! WebGPU or WebGL2; when it cannot start, the CPU renderer takes over on a 2D canvas.
 
 use wasm_bindgen::prelude::*;
 #[cfg(target_arch = "wasm32")]
@@ -42,7 +42,7 @@ pub fn start() {
     spawn_local(async move {
         if let Err(e) = wgpu_renderer::run::start().await {
             browser::log(&format!(
-                "wgpu(webgl2) init failed, falling back to CPU renderer: {}",
+                "GPU init failed, falling back to CPU renderer: {}",
                 e
             ));
             start_cpu();

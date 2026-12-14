@@ -231,14 +231,12 @@ fn vs_main(@builtin(vertex_index) index: u32) -> VsOut {
     return out;
 }
 
-@fragment
-fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    let px = vec2<u32>(u32(in.pos.x), u32(in.pos.y));
-    var rng_state = px.x ^ (px.y * 4093u) ^ (u.seed_data.z * 26699u) ^ u.seed_data.x;
+fn trace_pixel(px: vec2<u32>, count: u32) -> vec4<f32> {
+    var rng_state = px.x ^ (px.y * 4093u) ^ (count * 26699u) ^ u.seed_data.x;
     rng_state = pcg_hash(&rng_state);
 
     let jitter = vec2<f32>(rand1(&rng_state), rand1(&rng_state)) - vec2<f32>(0.5);
-    let pixel = in.pos.xy + jitter;
+    let pixel = vec2<f32>(px) + 0.5 + jitter;
 
     let ndc_x = ((2.0 * pixel.x) / u.resolution.x - 1.0) * u.cam_params.x;
     let ndc_y = ((2.0 * pixel.y) / u.resolution.y - 1.0) * u.cam_params.y;
@@ -253,14 +251,30 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // reflections out over time with a golden-ratio sequence per pixel.
     var phase_seed = px.x + px.y * u32(u.resolution.x);
     phase_seed = pcg_hash(&phase_seed);
-    let draw = fract(rand1(&phase_seed) + f32(u.seed_data.y % 4096u) * 0.61803399);
+    let draw = fract(rand1(&phase_seed) + f32(count % 4096u) * 0.61803399);
     let sample_hit = path_trace(origin, dir, draw, &rng_state);
-    let sample_color = min(sample_hit.rgb, vec3<f32>(FIREFLY_CLAMP));
-    let prev = textureLoad(prev_accum, vec2<i32>(i32(px.x), i32(px.y)), 0).rgb;
-    let n = f32(u.seed_data.y);
-    let accum = (prev * n + sample_color) / (n + 1.0);
+    return vec4<f32>(min(sample_hit.rgb, vec3<f32>(FIREFLY_CLAMP)), sample_hit.a);
+}
+
+// WebGL2 submits one sample at a time. WebGPU keeps a batch in registers
+// and writes the running mean to the other texture once per frame.
+fn accumulate(px: vec2<u32>) -> vec4<f32> {
+    let count = u.seed_data.y;
+    var mean = vec3<f32>(0.0);
+    if (count > 0u) { mean = textureLoad(prev_accum, vec2<i32>(px), 0).rgb; }
+    var surface = -2.0;
+    for (var i = 0u; i < u.seed_data.w; i++) {
+        let result = trace_pixel(px, count + i);
+        mean += (result.rgb - mean) / (f32(count + i) + 1.0);
+        surface = result.a;
+    }
     // The integer part labels the surface. The fraction fades the preview
     // out smoothly without another texture or uniform binding.
-    let fade = 0.5 * smoothstep(64.0, 512.0, n);
-    return vec4<f32>(accum, sample_hit.a + fade);
+    let fade = 0.5 * smoothstep(64.0, 512.0, f32(count));
+    return vec4<f32>(mean, surface + fade);
+}
+
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    return accumulate(vec2<u32>(in.pos.xy));
 }

@@ -6,8 +6,22 @@
 const TRACE_WGSL: &str = include_str!("shaders/trace.wgsl");
 const PRESENT_WGSL: &str = include_str!("shaders/present.wgsl");
 
+pub(super) enum TracePipeline {
+    Compute(wgpu::ComputePipeline),
+    Fragment(wgpu::RenderPipeline),
+}
+
+impl TracePipeline {
+    pub(super) fn name(&self) -> &'static str {
+        match self {
+            Self::Compute(_) => "WebGPU",
+            Self::Fragment(_) => "WebGL2",
+        }
+    }
+}
+
 pub(super) struct Pipelines {
-    pub(super) trace_pipeline: wgpu::RenderPipeline,
+    pub(super) trace_pipeline: TracePipeline,
     pub(super) present_pipeline: wgpu::RenderPipeline,
     pub(super) trace_bind_group_layout: wgpu::BindGroupLayout,
     pub(super) present_bind_group_layout: wgpu::BindGroupLayout,
@@ -15,34 +29,55 @@ pub(super) struct Pipelines {
 }
 
 impl Pipelines {
-    pub(super) fn new(device: &wgpu::Device, surface_format: wgpu::TextureFormat) -> Self {
+    pub(super) fn new(
+        device: &wgpu::Device,
+        surface_format: wgpu::TextureFormat,
+        compute: bool,
+    ) -> Self {
+        let visibility = if compute {
+            wgpu::ShaderStages::COMPUTE
+        } else {
+            wgpu::ShaderStages::FRAGMENT
+        };
+        let mut entries = vec![
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility,
+                count: None,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility,
+                count: None,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+            },
+        ];
+        if compute {
+            entries.push(wgpu::BindGroupLayoutEntry {
+                binding: 2,
+                visibility,
+                count: None,
+                ty: wgpu::BindingType::StorageTexture {
+                    access: wgpu::StorageTextureAccess::WriteOnly,
+                    format: wgpu::TextureFormat::Rgba32Float,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                },
+            });
+        }
         let trace_bind_group_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("trace bind layout"),
-                entries: &[
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 0,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Texture {
-                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                            view_dimension: wgpu::TextureViewDimension::D2,
-                            multisampled: false,
-                        },
-                        count: None,
-                    },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 1,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Uniform,
-                            has_dynamic_offset: false,
-                            min_binding_size: None,
-                        },
-                        count: None,
-                    },
-                ],
+                entries: &entries,
             });
-
         let present_bind_group_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("present bind layout"),
@@ -79,7 +114,11 @@ impl Pipelines {
 
         let trace_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("trace shader"),
-            source: wgpu::ShaderSource::Wgsl(TRACE_WGSL.into()),
+            source: wgpu::ShaderSource::Wgsl(if compute {
+                format!("{TRACE_WGSL}\n{}", include_str!("shaders/compute.wgsl")).into()
+            } else {
+                TRACE_WGSL.into()
+            }),
         });
         let present_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("present shader"),
@@ -92,31 +131,46 @@ impl Pipelines {
                 bind_group_layouts: &[Some(&trace_bind_group_layout)],
                 immediate_size: 0,
             });
-        let trace_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("trace pipeline"),
-            layout: Some(&trace_pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &trace_shader,
-                entry_point: Some("vs_main"),
-                buffers: &[],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &trace_shader,
-                entry_point: Some("fs_main"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: wgpu::TextureFormat::Rgba16Float,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            }),
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            multiview_mask: None,
-            cache: None,
-        });
+        let trace_pipeline = if compute {
+            TracePipeline::Compute(device.create_compute_pipeline(
+                &wgpu::ComputePipelineDescriptor {
+                    label: Some("trace compute pipeline"),
+                    layout: Some(&trace_pipeline_layout),
+                    module: &trace_shader,
+                    entry_point: Some("cs_main"),
+                    compilation_options: Default::default(),
+                    cache: None,
+                },
+            ))
+        } else {
+            TracePipeline::Fragment(device.create_render_pipeline(
+                &wgpu::RenderPipelineDescriptor {
+                    label: Some("trace pipeline"),
+                    layout: Some(&trace_pipeline_layout),
+                    vertex: wgpu::VertexState {
+                        module: &trace_shader,
+                        entry_point: Some("vs_main"),
+                        buffers: &[],
+                        compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &trace_shader,
+                        entry_point: Some("fs_main"),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: wgpu::TextureFormat::Rgba16Float,
+                            blend: None,
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                        compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    }),
+                    primitive: wgpu::PrimitiveState::default(),
+                    depth_stencil: None,
+                    multisample: wgpu::MultisampleState::default(),
+                    multiview_mask: None,
+                    cache: None,
+                },
+            ))
+        };
 
         let present_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {

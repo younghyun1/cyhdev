@@ -17,6 +17,7 @@ impl GpuState {
         window: Window,
         canvas: HtmlCanvasElement,
         hud: crate::hud::Hud,
+        compute: bool,
     ) -> Result<Self, String> {
         let perf = browser::performance(&window)?;
         let (css_width, css_height) = browser::viewport_css_size(&window)
@@ -26,7 +27,11 @@ impl GpuState {
         canvas.set_height(height);
 
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::GL,
+            backends: if compute {
+                wgpu::Backends::BROWSER_WEBGPU
+            } else {
+                wgpu::Backends::GL
+            },
             ..wgpu::InstanceDescriptor::new_without_display_handle()
         });
 
@@ -44,7 +49,12 @@ impl GpuState {
             .await
             .map_err(|e| format!("request_adapter failed: {e}"))?;
 
-        let limits = wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits());
+        let limits = if compute {
+            wgpu::Limits::default()
+        } else {
+            wgpu::Limits::downlevel_webgl2_defaults()
+        }
+        .using_resolution(adapter.limits());
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 required_features: wgpu::Features::empty(),
@@ -94,6 +104,7 @@ impl GpuState {
             view_formats: vec![],
             desired_maximum_frame_latency: 2,
         };
+        let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
         surface.configure(&device, &surface_config);
 
         let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -109,17 +120,20 @@ impl GpuState {
             trace_bind_group_layout,
             present_bind_group_layout,
             sampler,
-        } = Pipelines::new(&device, surface_config.format);
+        } = Pipelines::new(&device, surface_config.format, compute);
 
         let (accum_targets, trace_bind_groups, present_bind_groups) = Self::create_accum_resources(
             &device,
-            width,
-            height,
+            (width, height),
             &trace_bind_group_layout,
             &present_bind_group_layout,
             &sampler,
             &uniform_buffer,
+            compute,
         );
+        if let Some(error) = validation.pop().await {
+            return Err(format!("renderer setup: {error}"));
+        }
 
         let mut state = Self {
             window,
@@ -141,7 +155,6 @@ impl GpuState {
             present_bind_groups,
             read_idx: 0,
             write_idx: 1,
-            frame: 0,
             iteration: 0,
             seed_salt: 0xA53B_1F27,
             orbit: OrbitDrag::initial(),

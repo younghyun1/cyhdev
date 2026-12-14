@@ -3,6 +3,10 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
@@ -30,12 +34,14 @@ fn install_input_handlers(
         added.map_err(|_| format!("failed to add {event} listener"))
     };
 
-    let pressed = state.clone();
+    let pressed = Rc::downgrade(state);
     listen(
         canvas,
         "mousedown",
         Closure::new(move |event: MouseEvent| {
-            if event.button() == 0 {
+            if event.button() == 0
+                && let Some(pressed) = pressed.upgrade()
+            {
                 pressed
                     .borrow_mut()
                     .orbit
@@ -44,18 +50,25 @@ fn install_input_handlers(
         }),
     )?;
 
-    let released = state.clone();
+    let released = Rc::downgrade(state);
     listen(
         window,
         "mouseup",
-        Closure::new(move |_: MouseEvent| released.borrow_mut().orbit.release()),
+        Closure::new(move |_: MouseEvent| {
+            if let Some(state) = released.upgrade() {
+                state.borrow_mut().orbit.release();
+            }
+        }),
     )?;
 
-    let moved = state.clone();
+    let moved = Rc::downgrade(state);
     listen(
         window,
         "mousemove",
         Closure::new(move |event: MouseEvent| {
+            let Some(moved) = moved.upgrade() else {
+                return;
+            };
             let mut state = moved.borrow_mut();
             if state
                 .orbit
@@ -72,13 +85,44 @@ fn install_input_handlers(
 }
 
 pub(crate) async fn start() -> Result<(), String> {
+    start_gpu(wgpu::util::is_browser_webgpu_supported().await).await
+}
+
+async fn start_gpu(try_compute: bool) -> Result<(), String> {
     let window = browser::window()?;
     let document = browser::document(&window)?;
-    let (canvas, hud) = create_canvas_and_hud(&document)?;
-    let state = Rc::new(RefCell::new(
-        GpuState::new(window.clone(), canvas.clone(), hud).await?,
-    ));
-
+    // A canvas cannot switch context types. Recreate it if WebGPU setup fails
+    // after obtaining a context, before installing any input listeners.
+    let start_backend = async |compute| {
+        let (canvas, hud) = create_canvas_and_hud(&document)?;
+        GpuState::new(window.clone(), canvas, hud, compute).await
+    };
+    let renderer = if try_compute {
+        match start_backend(true).await {
+            Ok(state) => state,
+            Err(error) => {
+                browser::log(&format!("WebGPU unavailable, trying WebGL2: {error}"));
+                start_backend(false).await?
+            }
+        }
+    } else {
+        start_backend(false).await?
+    };
+    let lost = Arc::new(AtomicBool::new(false));
+    let signal = lost.clone();
+    let compute = matches!(
+        renderer.trace_pipeline,
+        super::pipelines::TracePipeline::Compute(_)
+    );
+    if compute {
+        renderer.device.set_device_lost_callback(move |_, message| {
+            browser::log(&format!("WebGPU device lost: {message}"));
+            signal.store(true, Ordering::Relaxed);
+        });
+    }
+    let canvas = renderer.canvas.clone();
+    let backend = renderer.trace_pipeline.name();
+    let state = Rc::new(RefCell::new(renderer));
     install_input_handlers(&canvas, &window, &state)?;
 
     let (width, height) = {
@@ -86,11 +130,25 @@ pub(crate) async fn start() -> Result<(), String> {
         (state.surface_config.width, state.surface_config.height)
     };
     browser::run_animation_loop(&window, move |frame_time_ms| {
+        if lost.load(Ordering::Relaxed) {
+            wasm_bindgen_futures::spawn_local(recover_webgl());
+            return false;
+        }
         state.borrow_mut().draw_frame(frame_time_ms);
+        true
     })?;
 
     browser::log(&format!(
-        "[ray-tracer/wgpu-webgl2] running at full resolution {width}x{height}"
+        "[ray-tracer/{backend}] running at full resolution {width}x{height}"
     ));
     Ok(())
+}
+
+// A browser can lose a WebGPU device on first presentation even after a
+// successful adapter probe. Downgrade once, without retrying the lost backend.
+async fn recover_webgl() {
+    if let Err(error) = start_gpu(false).await {
+        browser::log(&format!("WebGL2 recovery failed: {error}"));
+        crate::start_cpu();
+    }
 }

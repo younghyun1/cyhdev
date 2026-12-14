@@ -6,7 +6,12 @@ use crate::browser;
 use crate::view;
 
 impl GpuState {
-    fn create_accum_texture(device: &wgpu::Device, width: u32, height: u32) -> AccumTarget {
+    fn create_accum_texture(
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+        compute: bool,
+    ) -> AccumTarget {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("accum texture"),
             size: wgpu::Extent3d {
@@ -17,8 +22,17 @@ impl GpuState {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba16Float,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            format: if compute {
+                wgpu::TextureFormat::Rgba32Float
+            } else {
+                wgpu::TextureFormat::Rgba16Float
+            },
+            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                | if compute {
+                    wgpu::TextureUsages::STORAGE_BINDING
+                } else {
+                    wgpu::TextureUsages::RENDER_ATTACHMENT
+                },
             view_formats: &[],
             // WebGL2 cannot bind a view whose dimension differs from the one
             // fixed at creation; both shaders sample this texture as
@@ -34,83 +48,63 @@ impl GpuState {
 
     pub(super) fn create_accum_resources(
         device: &wgpu::Device,
-        width: u32,
-        height: u32,
+        (width, height): (u32, u32),
         trace_layout: &wgpu::BindGroupLayout,
         present_layout: &wgpu::BindGroupLayout,
         sampler: &wgpu::Sampler,
         uniform_buffer: &wgpu::Buffer,
+        compute: bool,
     ) -> ([AccumTarget; 2], [wgpu::BindGroup; 2], [wgpu::BindGroup; 2]) {
         let targets = [
-            Self::create_accum_texture(device, width, height),
-            Self::create_accum_texture(device, width, height),
+            Self::create_accum_texture(device, width, height, compute),
+            Self::create_accum_texture(device, width, height, compute),
         ];
 
-        let trace_bg0 = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("trace bg 0"),
-            layout: trace_layout,
-            entries: &[
+        let trace_groups = std::array::from_fn(|i| {
+            let mut entries = vec![
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&targets[0].view),
+                    resource: wgpu::BindingResource::TextureView(&targets[i].view),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: uniform_buffer.as_entire_binding(),
                 },
-            ],
+            ];
+            if compute {
+                entries.push(wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&targets[1 - i].view),
+                });
+            }
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("trace group"),
+                layout: trace_layout,
+                entries: &entries,
+            })
         });
-        let trace_bg1 = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("trace bg 1"),
-            layout: trace_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&targets[1].view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: uniform_buffer.as_entire_binding(),
-                },
-            ],
+        let present_groups = std::array::from_fn(|i| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("present group"),
+                layout: present_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&targets[i].view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(sampler),
+                    },
+                ],
+            })
         });
-
-        let present_bg0 = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("present bg 0"),
-            layout: present_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&targets[0].view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(sampler),
-                },
-            ],
-        });
-        let present_bg1 = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("present bg 1"),
-            layout: present_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&targets[1].view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(sampler),
-                },
-            ],
-        });
-
-        (targets, [trace_bg0, trace_bg1], [present_bg0, present_bg1])
+        (targets, trace_groups, present_groups)
     }
 
     /// Discards every accumulated sample and restarts the statistics window.
     pub(super) fn clear_accumulation(&mut self) {
         self.iteration = 0;
-        self.frame = 0;
         self.read_idx = 0;
         self.write_idx = 1;
         self.seed_salt = self.seed_salt.wrapping_add(0x9E37_79B9);
@@ -129,30 +123,7 @@ impl GpuState {
         self.stats.samples_per_sec = 0.0;
         self.stats.rays_per_sec_est = 0.0;
 
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("clear accum"),
-            });
-        for target in &self.accum_targets {
-            let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("clear pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &target.view,
-                    resolve_target: None,
-                    depth_slice: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-        }
-        self.queue.submit(Some(encoder.finish()));
+        // The first pass overwrites every pixel without reading the old image.
     }
 
     /// Reconfigures the surface and reallocates both accumulation targets
@@ -179,12 +150,15 @@ impl GpuState {
 
         let (targets, trace_bgs, present_bgs) = Self::create_accum_resources(
             &self.device,
-            new_w,
-            new_h,
+            (new_w, new_h),
             &self.trace_bind_group_layout,
             &self.present_bind_group_layout,
             &self.sampler,
             &self.uniform_buffer,
+            matches!(
+                self.trace_pipeline,
+                super::pipelines::TracePipeline::Compute(_)
+            ),
         );
         self.accum_targets = targets;
         self.trace_bind_groups = trace_bgs;

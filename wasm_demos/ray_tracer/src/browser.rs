@@ -48,30 +48,30 @@ fn request_animation_frame(
     }
 }
 
-/// Calls `frame` on every animation frame for the life of the page, with the
+/// Calls `frame` on every animation frame until it returns false, with the
 /// frame's timestamp in milliseconds. That timestamp is the same for every
 /// callback of one frame and advances by whole display refreshes, so its
 /// differences measure missed refreshes without the jitter of when a callback
 /// happens to run.
 ///
-/// The callback holds the slot that owns it, so it is never freed; that is
-/// intended, since nothing stops the renderer before the page goes away. If
-/// the browser refuses a later request the loop ends with a console message
-/// and the last frame stays on screen.
+/// Stop scheduling and release the callback on device loss or a rejected frame.
 pub(crate) fn run_animation_loop(
     window: &Window,
-    mut frame: impl FnMut(f64) + 'static,
+    mut frame: impl FnMut(f64) -> bool + 'static,
 ) -> Result<(), String> {
     let slot: Rc<RefCell<Option<AnimationFrameCallback>>> = Rc::new(RefCell::new(None));
     let next = slot.clone();
     let loop_window = window.clone();
     let callback: AnimationFrameCallback = Closure::new(move |timestamp_ms: f64| {
-        frame(timestamp_ms);
-        if let Some(callback) = next.borrow().as_ref()
-            && let Err(error) = request_animation_frame(&loop_window, callback)
+        if frame(timestamp_ms)
+            && let Some(callback) = next.borrow().as_ref()
         {
-            log(&format!("ray tracer stopped: {error}"));
+            match request_animation_frame(&loop_window, callback) {
+                Ok(()) => return,
+                Err(error) => log(&format!("ray tracer stopped: {error}")),
+            }
         }
+        next.borrow_mut().take();
     });
     request_animation_frame(window, &callback)?;
     *slot.borrow_mut() = Some(callback);

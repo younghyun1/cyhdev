@@ -74,7 +74,10 @@ pub(crate) fn start() -> Result<(), String> {
     )));
 
     install_orbit_drag(&canvas, &window, &state)?;
-    browser::run_animation_loop(&window, move |_| state.borrow_mut().frame())?;
+    browser::run_animation_loop(&window, move |_| {
+        state.borrow_mut().frame();
+        true
+    })?;
 
     browser::log(&format!(
         "CPU ray tracer running at {}x{}; drag to orbit the camera",

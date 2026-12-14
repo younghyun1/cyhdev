@@ -1,18 +1,20 @@
 //! One animation frame of the GPU renderer: trace passes into the
 //! accumulation targets, present, and the statistics shown above the image.
 
+use super::pipelines::TracePipeline;
 use super::state::{GpuState, MAX_BOUNCE, Uniforms};
 use crate::camera::{APERTURE, DISTANCE, build_camera};
 
 impl GpuState {
-    fn update_stats(&mut self, pass_ms: f64) {
+    fn update_stats(&mut self, pass_ms: f64, passes: u32) {
         self.stats.last_pass_ms = pass_ms;
-        self.stats.window_passes = self.stats.window_passes.wrapping_add(1);
+        self.stats.window_passes = self.stats.window_passes.wrapping_add(passes);
 
         let samples = self.surface_config.width as u64 * self.surface_config.height as u64;
+        self.stats.rays_per_pass_est = samples * MAX_BOUNCE as u64;
+        let samples = samples * u64::from(passes);
         let rays_est = samples * MAX_BOUNCE as u64;
 
-        self.stats.rays_per_pass_est = rays_est;
         self.stats.total_samples = self.stats.total_samples.wrapping_add(samples);
         self.stats.total_rays_est = self.stats.total_rays_est.wrapping_add(rays_est);
 
@@ -32,8 +34,8 @@ impl GpuState {
             self.stats.window_rays_est = 0;
             web_sys::console::log_1(
                 &format!(
-                    "[ray-tracer/wgpu-webgl2] pass {:.2}ms | passes/s {:.2} | samples/s {:.2}M | rays/s(est) {:.2}M",
-                    self.stats.last_pass_ms,
+                    "[ray-tracer/{}] pass {:.2}ms | passes/s {:.2} | samples/s {:.2}M | rays/s(est) {:.2}M",
+                    self.trace_pipeline.name(), self.stats.last_pass_ms,
                     self.stats.passes_per_sec,
                     self.stats.samples_per_sec / 1_000_000.0,
                     self.stats.rays_per_sec_est / 1_000_000.0
@@ -44,7 +46,7 @@ impl GpuState {
     }
 
     pub(super) fn update_hud(&self) {
-        self.hud.update("WebGL2", self.iteration, || format!(
+        self.hud.update(self.trace_pipeline.name(), self.iteration, || format!(
             "resolution: {}x{}\npass ms: {:.2}\npasses/frame: {}\nframe ms: {:.2}\npasses/s: {:.2}\nsamples/s: {:.2}M\nrays/s (est): {:.2}M\nrays/pass (est): {}\ntotal rays (est): {}",
             self.surface_config.width,
             self.surface_config.height,
@@ -59,14 +61,14 @@ impl GpuState {
         ));
     }
 
-    fn write_uniforms(&mut self) {
+    fn write_uniforms(&mut self, passes: u32) {
         let w = self.surface_config.width;
         let h = self.surface_config.height;
         let cam = build_camera(w, h, self.orbit.yaw(), self.orbit.pitch());
 
         let uniforms = Uniforms {
             resolution: [w as f32, h as f32, 0.0, 0.0],
-            seed_data: [self.seed_salt, self.iteration, self.frame, 0],
+            seed_data: [self.seed_salt, self.iteration, 0, passes],
             cam_eye: cam.eye.uniform(),
             cam_forward: cam.forward.uniform(),
             cam_right: cam.right.uniform(),
@@ -78,40 +80,54 @@ impl GpuState {
             .write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&uniforms));
     }
 
-    fn trace_one_pass(&mut self) -> f64 {
-        self.write_uniforms();
+    fn trace_batch(&mut self, passes: u32) -> f64 {
+        self.write_uniforms(passes);
         let pass_start = self.perf.now();
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("trace encoder"),
             });
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("trace pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &self.accum_targets[self.write_idx].view,
-                    resolve_target: None,
-                    depth_slice: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            pass.set_pipeline(&self.trace_pipeline);
-            pass.set_bind_group(0, &self.trace_bind_groups[self.read_idx], &[]);
-            pass.draw(0..3, 0..1);
+        match &self.trace_pipeline {
+            TracePipeline::Compute(pipeline) => {
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("trace batch"),
+                    timestamp_writes: None,
+                });
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(0, &self.trace_bind_groups[self.read_idx], &[]);
+                pass.dispatch_workgroups(
+                    self.surface_config.width.div_ceil(8),
+                    self.surface_config.height.div_ceil(8),
+                    1,
+                );
+            }
+            TracePipeline::Fragment(pipeline) => {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("trace pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &self.accum_targets[self.write_idx].view,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(0, &self.trace_bind_groups[self.read_idx], &[]);
+                pass.draw(0..3, 0..1);
+            }
         }
         self.queue.submit(Some(encoder.finish()));
         std::mem::swap(&mut self.read_idx, &mut self.write_idx);
-        self.iteration = self.iteration.wrapping_add(1);
-        self.frame = self.frame.wrapping_add(1);
-        self.perf.now() - pass_start
+        self.iteration = self.iteration.wrapping_add(passes);
+        (self.perf.now() - pass_start) / f64::from(passes)
     }
 
     fn present_current_surface(&mut self) {
@@ -189,7 +205,7 @@ impl GpuState {
         };
         self.last_frame_start = frame_time_ms;
 
-        // GPU work is async on WebGL2, so per-pass CPU timing is meaningless;
+        // GPU work is asynchronous, so per-pass CPU timing is meaningless;
         // the budget adapts to the gap between frames instead. One pass per
         // frame while dragging keeps camera latency low, and those light
         // frames say nothing about how many passes fit, so they are not fed
@@ -203,9 +219,13 @@ impl GpuState {
         let frame_start = self.perf.now();
         let mut passes_this_frame = 0u32;
         while passes_this_frame < target_passes {
-            let pass_ms = self.trace_one_pass();
-            passes_this_frame = passes_this_frame.wrapping_add(1);
-            self.update_stats(pass_ms);
+            let count = match self.trace_pipeline {
+                TracePipeline::Compute(_) => target_passes,
+                TracePipeline::Fragment(_) => 1,
+            };
+            let pass_ms = self.trace_batch(count);
+            passes_this_frame += count;
+            self.update_stats(pass_ms, count);
         }
 
         self.present_current_surface();

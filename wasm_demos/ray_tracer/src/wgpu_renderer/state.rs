@@ -59,7 +59,7 @@ pub(super) struct GpuState {
     pub(super) queue: wgpu::Queue,
     pub(super) surface_config: wgpu::SurfaceConfiguration,
 
-    pub(super) trace_pipeline: wgpu::RenderPipeline,
+    pub(super) trace_pipeline: super::pipelines::TracePipeline,
     pub(super) present_pipeline: wgpu::RenderPipeline,
     pub(super) uniform_buffer: wgpu::Buffer,
 
@@ -73,7 +73,6 @@ pub(super) struct GpuState {
 
     pub(super) read_idx: usize,
     pub(super) write_idx: usize,
-    pub(super) frame: u32,
     pub(super) iteration: u32,
     pub(super) seed_salt: u32,
 
