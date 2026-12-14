@@ -97,6 +97,7 @@ impl GpuState {
                 });
                 pass.set_pipeline(pipeline);
                 pass.set_bind_group(0, &self.trace_bind_groups[self.read_idx], &[]);
+                pass.set_bind_group(1, &self.surfaces, &[]);
                 pass.dispatch_workgroups(
                     self.surface_config.width.div_ceil(8),
                     self.surface_config.height.div_ceil(8),
@@ -122,6 +123,7 @@ impl GpuState {
                 });
                 pass.set_pipeline(pipeline);
                 pass.set_bind_group(0, &self.trace_bind_groups[self.read_idx], &[]);
+                pass.set_bind_group(1, &self.surfaces, &[]);
                 pass.draw(0..3, 0..1);
             }
         }

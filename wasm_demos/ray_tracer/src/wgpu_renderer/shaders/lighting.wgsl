@@ -70,5 +70,43 @@ fn floor_color(p: vec3<f32>) -> vec3<f32> {
         tick = abs(sin(angle*60.0)) < 0.15 && (r > 2.93 || abs(sin(angle*12.0)) < 0.05);
     }
     let brass = tick || abs(r - 3.02) < 0.012 || abs(r - 3.11) < 0.006;
-    return select(vec3<f32>(0.042, 0.079, 0.103), vec3<f32>(0.40, 0.22, 0.08), brass);
+    let stone = textureSampleLevel(masks,tiled,p.xz*0.24,0.0).r;
+    let tile = mix(vec3<f32>(0.009,0.008,0.029),vec3<f32>(0.10,0.061,0.18),stone);
+    return select(tile, vec3<f32>(0.40, 0.22, 0.08), brass);
+}
+
+@group(1) @binding(0) var masks: texture_2d<f32>;
+@group(1) @binding(1) var tiled: sampler;
+
+fn sphere_finish(s: Sphere, n: vec3<f32>, cosine: f32) -> vec3<f32> {
+    switch s.kind.y {
+        case 1u: {
+            let curl = sin(n.x*4.0 + sin(n.y*5.0+n.z*3.0)*1.7);
+            let phase = 9.0*cosine + 1.9*curl + 2.4*n.y + 0.4*n.z;
+            return 0.52 + cos(vec3<f32>(phase,phase+2.1,phase+4.2))*0.46;
+        }
+        case 2u: {
+            let band = sin(25.0*n.y + 8.0*n.z + 4.0*sin(n.x*5.0 + n.y*2.0));
+            let vein = pow(0.5+0.5*band,3.0);
+            return mix(vec3<f32>(0.005,0.060,0.057),vec3<f32>(0.14,0.92,0.52),vein);
+        }
+        case 3u: {
+            let uv = vec2<f32>(n.x*0.34+n.z*0.18,n.y*0.38+0.5);
+            let grain = textureSampleLevel(masks,tiled,uv,0.0).a;
+            return mix(vec3<f32>(0.030,0.009,0.067),s.color,grain);
+        }
+        default: { return s.color; }
+    }
+}
+
+fn column_finish(p: vec3<f32>, n: vec3<f32>, height: f32) -> vec3<f32> {
+    let rim = min(height-p.y,p.y);
+    if (rim < 0.044 || abs(rim-0.10) < 0.009) { return vec3<f32>(0.9473,0.7835,0.305); }
+    let longitude = atan2(n.z,n.x)/PI2;
+    if (p.x < -2.0) {
+        let grain = textureSampleLevel(masks,tiled,vec2<f32>(longitude,p.y*0.36),0.0).g;
+        return mix(vec3<f32>(0.10,0.013,0.040),vec3<f32>(0.86,0.26,0.092),grain*grain);
+    }
+    let patina = textureSampleLevel(masks,tiled,vec2<f32>(longitude,p.y*0.48),0.0).b;
+    return mix(vec3<f32>(0.012,0.085,0.164),vec3<f32>(0.084,0.68,0.54),patina);
 }

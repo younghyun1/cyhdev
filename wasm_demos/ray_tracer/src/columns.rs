@@ -44,15 +44,6 @@ pub(crate) fn intersect(ray: &Ray, column: [f32; 4], limit: f32) -> Option<(f32,
     Some((t, (offset + d * t).norm()))
 }
 
-pub(crate) fn finish(y: f32, height: f32) -> V3 {
-    let rim = (height - y).min(y);
-    if rim < 0.044 || (rim - 0.10).abs() < 0.009 {
-        V3::new(0.96, 0.50, 0.14)
-    } else {
-        V3::new(0.12, 0.30, 0.42)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

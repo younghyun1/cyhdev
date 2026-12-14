@@ -61,6 +61,7 @@ pub(super) struct GpuState {
     pub(super) surface_config: wgpu::SurfaceConfiguration,
 
     pub(super) trace_pipeline: super::pipelines::TracePipeline,
+    pub(super) surfaces: wgpu::BindGroup,
     pub(super) present_pipeline: wgpu::RenderPipeline,
     pub(super) uniform_buffer: wgpu::Buffer,
 

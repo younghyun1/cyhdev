@@ -11,6 +11,7 @@ mod columns;
 mod cpu_frame;
 mod cpu_renderer;
 mod cpu_state;
+mod finishes;
 mod hud;
 mod microfacet;
 mod orbit;

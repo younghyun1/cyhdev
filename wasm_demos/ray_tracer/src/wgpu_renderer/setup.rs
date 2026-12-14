@@ -116,11 +116,12 @@ impl GpuState {
 
         let Pipelines {
             trace_pipeline,
+            surfaces,
             present_pipeline,
             trace_bind_group_layout,
             present_bind_group_layout,
             sampler,
-        } = Pipelines::new(&device, surface_config.format, compute);
+        } = Pipelines::new(&device, &queue, surface_config.format, compute);
 
         let (accum_targets, trace_bind_groups, present_bind_groups) = Self::create_accum_resources(
             &device,
@@ -145,6 +146,7 @@ impl GpuState {
             queue,
             surface_config,
             trace_pipeline,
+            surfaces,
             present_pipeline,
             uniform_buffer,
             trace_bind_group_layout,

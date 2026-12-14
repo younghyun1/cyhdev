@@ -1,6 +1,7 @@
 //! Studio geometry shared by the CPU tracer and the GPU uniform buffer.
 
 use crate::columns::{self, COLUMNS};
+use crate::finishes::{COPPER, FILM, GOLD, MALACHITE, MARBLE, SILVER};
 use crate::vec3::V3;
 
 pub(crate) struct Ray {
@@ -36,7 +37,8 @@ pub(crate) struct Sphere {
     pub(crate) color: [f32; 3],
     pub(crate) param: f32,
     pub(crate) kind: u32,
-    padding: [u32; 3],
+    pub(crate) finish: u32,
+    padding: [u32; 2],
 }
 
 const fn sphere(x: f32, z: f32, radius: f32, color: [f32; 3], kind: u32, param: f32) -> Sphere {
@@ -46,7 +48,8 @@ const fn sphere(x: f32, z: f32, radius: f32, color: [f32; 3], kind: u32, param: 
         color,
         param,
         kind,
-        padding: [0; 3],
+        finish: 0,
+        padding: [0; 2],
     }
 }
 
@@ -59,18 +62,22 @@ const fn on_column(index: usize, radius: f32, color: [f32; 3], kind: u32) -> Sph
 
 // Metal uses GGX slope roughness. Glass uses index of refraction and absorption per unit.
 pub(crate) const SPHERES: [Sphere; 9] = [
-    sphere(-0.99, -0.35, 1.12, [0.98, 0.52, 0.12], METAL, 0.007),
-    sphere(1.2, 0.21, 0.94, [0.65, 0.095, 0.055], GLASS, 1.50),
-    sphere(-2.19, 0.78, 0.54, [0.82, 0.065, 0.026], DIFFUSE, 0.0),
-    sphere(-0.25, 1.21, 0.40, [0.83, 0.77, 0.66], DIFFUSE, 0.0),
-    sphere(0.68, 1.53, 0.205, [0.98, 0.52, 0.12], METAL, 0.004),
-    sphere(2.61, -0.72, 0.48, [0.30, 0.48, 0.60], METAL, 0.018),
-    on_column(2, 0.245, [0.97, 0.57, 0.21], METAL),
+    sphere(-0.99, -0.35, 1.12, GOLD, METAL, 0.007).coated(FILM),
+    sphere(1.2, 0.21, 0.94, [0.15, 0.56, 0.095], GLASS, 1.50),
+    sphere(-2.19, 0.78, 0.54, [0.82, 0.065, 0.026], DIFFUSE, 0.0).coated(MALACHITE),
+    sphere(-0.25, 1.21, 0.40, [0.97, 0.84, 0.98], DIFFUSE, 0.0).coated(MARBLE),
+    sphere(0.68, 1.53, 0.205, GOLD, METAL, 0.004),
+    sphere(2.61, -0.72, 0.48, SILVER, METAL, 0.018),
+    on_column(2, 0.245, COPPER, METAL),
     on_column(6, 0.28, [0.88, 0.69, 0.45], DIFFUSE),
     on_column(8, 0.18, [0.88, 0.10, 0.04], DIFFUSE),
 ];
 
 impl Sphere {
+    const fn coated(mut self, finish: u32) -> Self {
+        self.finish = finish;
+        self
+    }
     pub(crate) fn position(&self) -> V3 {
         V3::new(self.center[0], self.center[1], self.center[2])
     }

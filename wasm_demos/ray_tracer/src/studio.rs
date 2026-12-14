@@ -85,6 +85,6 @@ pub(crate) fn floor_color(p: V3) -> V3 {
     if tick || (r - 3.02).abs() < 0.012 || (r - 3.11).abs() < 0.006 {
         V3::new(0.40, 0.22, 0.08)
     } else {
-        V3::new(0.042, 0.079, 0.103)
+        crate::finishes::tile(p)
     }
 }

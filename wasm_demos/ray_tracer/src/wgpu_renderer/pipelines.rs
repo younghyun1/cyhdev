@@ -26,6 +26,7 @@ impl TracePipeline {
 
 pub(super) struct Pipelines {
     pub(super) trace_pipeline: TracePipeline,
+    pub(super) surfaces: wgpu::BindGroup,
     pub(super) present_pipeline: wgpu::RenderPipeline,
     pub(super) trace_bind_group_layout: wgpu::BindGroupLayout,
     pub(super) present_bind_group_layout: wgpu::BindGroupLayout,
@@ -35,6 +36,7 @@ pub(super) struct Pipelines {
 impl Pipelines {
     pub(super) fn new(
         device: &wgpu::Device,
+        queue: &wgpu::Queue,
         surface_format: wgpu::TextureFormat,
         compute: bool,
     ) -> Self {
@@ -43,6 +45,7 @@ impl Pipelines {
         } else {
             wgpu::ShaderStages::FRAGMENT
         };
+        let (surface_layout, surfaces) = super::surfaces::create(device, queue, visibility);
         let mut entries = vec![
             wgpu::BindGroupLayoutEntry {
                 binding: 0,
@@ -132,7 +135,7 @@ impl Pipelines {
         let trace_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("trace pipeline layout"),
-                bind_group_layouts: &[Some(&trace_bind_group_layout)],
+                bind_group_layouts: &[Some(&trace_bind_group_layout), Some(&surface_layout)],
                 immediate_size: 0,
             });
         let trace_pipeline = if compute {
@@ -214,6 +217,7 @@ impl Pipelines {
 
         Self {
             trace_pipeline,
+            surfaces,
             present_pipeline,
             trace_bind_group_layout,
             present_bind_group_layout,

@@ -52,7 +52,7 @@ pub(crate) fn path_trace(primary: &Ray, rng: &mut Rng) -> (V3, u32) {
         match hit.surface {
             Surface::Ball(sphere) => {
                 let [r, g, b] = sphere.color;
-                let tint = V3::new(r, g, b);
+                let tint = crate::finishes::sphere(sphere.finish, n, cosine, V3::new(r, g, b));
                 match sphere.kind {
                     DIFFUSE => {
                         throughput = throughput * tint;
@@ -99,7 +99,7 @@ pub(crate) fn path_trace(primary: &Ray, rng: &mut Rng) -> (V3, u32) {
                 }
             }
             Surface::Column(height) => {
-                let tint = crate::columns::finish(p.y, height);
+                let tint = crate::finishes::column(p, n, height);
                 radiance = radiance + throughput * tint * direct(p, n, rng) * 0.22;
                 throughput = throughput * tint * 0.78;
                 ray.d = ray.d.reflect(visible_normal(ray.d, n, 0.012, rng));

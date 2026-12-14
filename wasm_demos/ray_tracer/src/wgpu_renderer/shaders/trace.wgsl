@@ -165,9 +165,7 @@ fn path_trace(ro0: vec3<f32>, rd0: vec3<f32>, primary_fresnel: f32, state: ptr<f
             if (p.y < c.w - 0.00001) {
                 n = normalize(vec3<f32>(p.x - c.x, 0.0, p.z - c.y));
             }
-            let rim = min(c.w-p.y,p.y);
-            let brass = rim < 0.044 || abs(rim-0.10) < 0.009;
-            let tint = select(vec3<f32>(0.12,0.30,0.42), vec3<f32>(0.96,0.50,0.14), brass);
+            let tint = column_finish(p,n,c.w);
             radiance += throughput * tint * direct(p,n,state) * 0.22;
             throughput *= tint * 0.78;
             ro = p + n * EPS;
@@ -182,7 +180,7 @@ fn path_trace(ro0: vec3<f32>, rd0: vec3<f32>, primary_fresnel: f32, state: ptr<f
             let cosine = clamp(dot(-rd, n), 0.0, 1.0);
             ro = p + n * EPS;
             if (s.kind.x == MAT_DIFFUSE) {
-                throughput *= s.color;
+                throughput *= sphere_finish(s,n,cosine);
                 radiance += throughput * direct(p, n, state);
                 rd = sample_cos_hemisphere(n, state);
                 specular = false;
@@ -191,7 +189,7 @@ fn path_trace(ro0: vec3<f32>, rd0: vec3<f32>, primary_fresnel: f32, state: ptr<f
                 let incidence = clamp(dot(-rd,facet),0.0,1.0);
                 rd = reflect(rd,facet);
                 if (dot(rd, n) <= 0.0) { break; }
-                throughput *= mix(s.color, vec3<f32>(1.0), pow(1.0 - incidence, 5.0)) * shadow(dot(rd,n),s.param);
+                throughput *= mix(sphere_finish(s,n,cosine), vec3<f32>(1.0), pow(1.0 - incidence, 5.0)) * shadow(dot(rd,n),s.param);
             } else if (s.kind.x == MAT_DIELECTRIC) {
                 if (!front) {
                     throughput *= exp(-s.color * hit.t);
