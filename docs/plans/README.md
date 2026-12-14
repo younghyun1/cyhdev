@@ -13,6 +13,7 @@ For resumable work, follow the status and handoff fields in [documentation instr
 
 ## Completed
 
+- [Path tracer scene and framing](2026-12-14-path-tracer.md)
 - [Workspace improvement pass, December 6](2026-12-06-improvement-pass.md)
 - [Dependency upgrade, December 6](2026-12-06-dependency-upgrade.md)
 - [Backend query round-trip pass](2026-11-27-query-pipelining.md)

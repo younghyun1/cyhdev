@@ -1,6 +1,6 @@
 # Browser Rust demos
 
-`block_breaker` and `ray_tracer` are workspace `cdylib` packages targeting `wasm32-unknown-unknown`. Each package has a browser host `index.html`. In `ray_tracer`, `src/wgpu_renderer/` owns the GPU renderer and its WGSL shaders, `src/cpu_renderer.rs` with `cpu_state.rs` and `cpu_frame.rs` the CPU fallback, and `view.rs`, `orbit.rs`, and `pass_budget.rs` the browser-free rules both share. In `block_breaker`, `ball.rs` and `bricks.rs` hold the browser-free game rules. They are separate from the EU5 submodule and the backend's uploaded-WASM service.
+`block_breaker` and `ray_tracer` are workspace `cdylib` packages targeting `wasm32-unknown-unknown`. Each package has a browser host `index.html`. In `ray_tracer`, `src/wgpu_renderer/` owns the WebGPU compute and WebGL2 fragment paths and shared WGSL. `src/cpu_renderer.rs`, `cpu_state.rs` and `cpu_frame.rs` own CPU fallback. Both use the same camera, orbit, viewport, HUD and geometry data. Keep Rust light transport and WGSL in sync. `pass_budget.rs` controls GPU work only. In `block_breaker`, `ball.rs` and `bricks.rs` hold the browser-free game rules. They are separate from the EU5 submodule and the backend's uploaded-WASM service.
 
 Load Rust conventions for changes. Preserve browser event lifetimes, canvas sizing, animation cleanup, and graphics fallback behavior; test interaction in a browser when those change. Do not treat host-native compilation as proof of browser compatibility.
 
