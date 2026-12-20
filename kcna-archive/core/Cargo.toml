@@ -19,7 +19,7 @@ diesel-derive-enum = { version = "2.1.0", default-features = false, features = [
 # Already in the tree through Tantivy; used to copy index files into memory
 # without a second transient heap copy of each file.
 memmap2 = "0.9.12"
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 serde_json.workspace = true
 # zstd-compression is the stored-text codec of the snapshot; lz4 stays enabled
 # so an index written before the snapshot format can still be opened and
