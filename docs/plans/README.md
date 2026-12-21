@@ -6,7 +6,6 @@ For resumable work, follow the status and handoff fields in [documentation instr
 
 ## Current Plans
 
-- [Sillok TLS routing](2026-12-20-sillok-tls.md)
 - [PGO and BOLT instrumented build fix and campaign resume](2026-12-06-pgo-bolt-instrumented-build-and-resume.md)
 - [Port the EU5 Location Filter from Slint to iced](2026-11-24-eu5-iced-port.md)
 - [Minecraft live integration fixes](2026-09-28-minecraft-live-fixes.md)
@@ -14,6 +13,7 @@ For resumable work, follow the status and handoff fields in [documentation instr
 
 ## Completed
 
+- [Sillok TLS routing](2026-12-20-sillok-tls.md)
 - [Path tracer materials and portal](2026-12-14-prism-studio.md)
 - [Path tracer scene and framing](2026-12-14-path-tracer.md)
 - [Workspace improvement pass, December 6](2026-12-06-improvement-pass.md)
