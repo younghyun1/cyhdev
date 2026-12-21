@@ -23,6 +23,7 @@ use super::{
     http_redirect::{Ports, redirect_http_to_https},
     http_server::{HttpConnectionLimits, ProtocolTimeouts, configure_protocols},
     shutdown::{DRAIN_DEADLINE, server_shutdown_hooks, wait_for_signal},
+    sillok_tls::Route,
     state::ServerState,
 };
 
@@ -47,6 +48,8 @@ pub async fn server_init_proc(start: tokio::time::Instant) -> anyhow::Result<()>
         "HTTP_REDIRECT_PORT must differ from HOST_PORT"
     );
     let request_policy = super::request_rate_limit::from_environment(host_ip)?;
+    let limits = HttpConnectionLimits::from_env()?;
+    let route = Route::from_env(limits.max_total)?;
     info!(
         event = "http_request_limits_configured",
         refill_interval_micros = request_policy.refill_interval().as_micros(),
@@ -160,7 +163,6 @@ pub async fn server_init_proc(start: tokio::time::Instant) -> anyhow::Result<()>
     task_init(state.clone()).await?;
 
     // Both listeners share one admission budget because both consume descriptors.
-    let limits = HttpConnectionLimits::from_env()?;
     let limiter =
         ConnectionLimiter::new("http_connections", limits.max_total, limits.max_per_client);
     let https_handle = Handle::new();
@@ -184,7 +186,10 @@ pub async fn server_init_proc(start: tokio::time::Instant) -> anyhow::Result<()>
     let mut https_server = axum_server::bind_rustls(host_socket_addr, config)
         // HTTP/2 headers and DATA can be separate writes; avoid waiting for delayed TCP ACKs.
         // Admission runs before TCP_NODELAY and TLS so refused sockets cost nothing more.
-        .map(|acceptor| acceptor.acceptor(LimitedAcceptor::new(NoDelayAcceptor::new(), limiter)))
+        .map(|acceptor| {
+            let tcp = LimitedAcceptor::new(NoDelayAcceptor::new(), limiter);
+            acceptor.acceptor(tcp.with_tls_route(route))
+        })
         .handle(https_handle.clone());
     configure_protocols(https_server.http_builder(), ProtocolTimeouts::PRODUCTION);
 

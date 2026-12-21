@@ -9,5 +9,8 @@ mod request_rate_limit;
 pub mod runtime;
 pub mod server_init;
 pub mod shutdown;
+mod sillok_tls;
+#[cfg(test)]
+mod sillok_tls_tests;
 mod smtp_transport;
 pub mod state; // Server state

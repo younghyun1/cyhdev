@@ -29,6 +29,7 @@ This folder holds workspace-level implementation notes, plans, and engineering c
 - [December 6 improvement pass: reviewed fixes across every area, packed Geo-IP tables](plans/2026-12-06-improvement-pass.md)
 - [December 6 dependency upgrade](plans/2026-12-06-dependency-upgrade.md)
 - [December 6 PGO and BOLT instrumented build fix and campaign resume](plans/2026-12-06-pgo-bolt-instrumented-build-and-resume.md)
+- [Sillok TLS routing](plans/2026-12-20-sillok-tls.md)
 - `architecture/be/` - backend architecture and boundary conventions.
 - `design/fe/` - frontend interaction and visual design.
 - `plans/` - implementation plans before code changes begin.

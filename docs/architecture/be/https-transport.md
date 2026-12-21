@@ -2,6 +2,12 @@
 
 The HTTPS listener wraps its Rustls acceptor with axum-server's `NoDelayAcceptor`, which sets `TCP_NODELAY` on each accepted TCP socket before TLS negotiation. Preserve this setting when changing listener construction. HTTP/2 headers and DATA can be emitted separately; leaving Nagle's algorithm enabled can delay response completion while waiting for a TCP acknowledgement. This setting applies to the entire HTTPS listener, including map tiles, APIs, and static assets. Connection admission runs before this acceptor and TLS; protocol timeouts, connection caps, and shutdown draining are described in [HTTP and database runtime bounds](http-runtime-bounds.md).
 
+## Optional Sillok routing
+
+Set `CYHDEV_SILLOK_SOCKET` to an absolute Unix socket path to forward the exact TLS server name `sillok.cyhdev.com`. Leave the variable unset to bypass inspection. The website process needs permission to traverse the socket directory and connect to the socket. Sillok owns its certificate, TLS policy and HTTP handlers. Both routes pass through the same TCP admission and `TCP_NODELAY` checks. Website requests retain the original peer address. The relay sees a local socket peer, so per-IP controls must remain on the TCP listener.
+
+The acceptor gives rustls five seconds and 64 KiB to parse the ClientHello. It replays the complete prefix to the selected endpoint, including bytes beyond that message. The local connect and initial write have a combined two-second deadline. The relay can occupy one quarter of the listener capacity, with a minimum of one and a maximum of 128 connections. A missing socket or exhausted capacity closes the selected connection. No relay traffic falls through to the website. Remove the setting and restart the listener to disable forwarding.
+
 ## Evidence
 
 On 2026-09-17, sequential requests over a reused localhost connection to the live server returned HTTP/2 headers in less than 1 ms but completed a 59,571-byte tile response in roughly 43 ms. Reused HTTP/1.1 responses completed in roughly 0.4 ms. Inspection of axum-server 0.8.0 showed that the default Rustls acceptor uses a no-op TCP acceptor and does not enable `TCP_NODELAY`.
