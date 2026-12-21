@@ -12,7 +12,9 @@ use tokio::{
 pub async fn serve(runtime: PathBuf) -> anyhow::Result<()> {
     let cert = CertificateDer::from_pem_slice(&std::fs::read(runtime.join("tls-cert.pem"))?)?;
     let key = PrivateKeyDer::from_pem_slice(&std::fs::read(runtime.join("tls-key.pem"))?)?;
-    let config = rustls::ServerConfig::builder()
+    let provider = rustls::crypto::aws_lc_rs::default_provider();
+    let config = rustls::ServerConfig::builder_with_provider(Arc::new(provider))
+        .with_safe_default_protocol_versions()?
         .with_no_client_auth()
         .with_single_cert(vec![cert], key)?;
     let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
